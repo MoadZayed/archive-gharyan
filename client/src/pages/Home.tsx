@@ -8,6 +8,7 @@ import Footer from "@/components/Footer";
 import Logo from "@/components/Logo";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import HeroVideo from "../components/HeroVideo";
 
 
 export default function Home() {
@@ -28,8 +29,7 @@ export default function Home() {
   return (
     <div className="min-h-screen transition-colors duration-1000 overflow-x-hidden relative" style={{ backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }} dir="rtl">
       
-      {/* CSS Fallback Background */}
-      <div className="three-background-fallback" />
+      <HeroVideo />
 
       {/* Floating Theme Toggle */}
       <ThemeToggle className="fixed top-4 left-4 z-[100]" />
