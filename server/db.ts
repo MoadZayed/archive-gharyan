@@ -10,6 +10,7 @@ import {
 } from "../drizzle/schema";
 import { ENV } from './_core/env';
 import mysql from "mysql2/promise";
+import { serverCache } from "./cache";
 
 // -------------------- Pool & Schema Initialization --------------------
 let _db: ReturnType<typeof drizzle<typeof schema>> | null = null;
@@ -366,6 +367,10 @@ export async function getAllAcademicFiles(
   limit = 20, offset = 0,
   filters?: { search?: string; fileType?: string; year?: number; subject?: string; doctorName?: string; subjects?: string[]; }
 ) {
+  const cacheKey = `files_${isAdmin}_${studentDbId}_${limit}_${offset}_${JSON.stringify(filters || {})}`;
+  const cached = serverCache.get<any[]>(cacheKey);
+  if (cached) return cached;
+
   const db = await getDb();
   if (!db) return [];
 
@@ -405,7 +410,7 @@ export async function getAllAcademicFiles(
     totalVotes: sql<number>`SUM(${fileVotes.voteType})`.as('totalVotes')
   }).from(fileVotes).groupBy(fileVotes.fileID).as('v');
 
-  return db.select({
+  const result = await db.select({
     id: academicFiles.id, fileName: academicFiles.fileName,
     fileType: academicFiles.fileType, subject: academicFiles.subject,
     courseCode: academicFiles.courseCode, year: academicFiles.year,
@@ -426,6 +431,9 @@ export async function getAllAcademicFiles(
     .where(and(...whereConditions))
     .orderBy(desc(academicFiles.createdAt))
     .limit(limit).offset(offset);
+
+  serverCache.set(cacheKey, result, 30);
+  return result;
 }
 
 export async function incrementFileViews(id: number) {
@@ -596,6 +604,10 @@ export async function getStudentComments(studentID: number) {
 
 // -------------------- Stats --------------------
 export async function getAdminStats() {
+  const cacheKey = 'admin_stats';
+  const cached = serverCache.get<any>(cacheKey);
+  if (cached) return cached;
+
   const db = await getDb();
   if (!db) return { students: 0, files: 0, comments: 0 };
   const [s, f, c] = await Promise.all([
@@ -603,7 +615,9 @@ export async function getAdminStats() {
     db.select({ count: sql<number>`count(*)` }).from(academicFiles).where(isNull(academicFiles.deletedAt)),
     db.select({ count: sql<number>`count(*)` }).from(comments),
   ]);
-  return { students: Number(s[0].count), files: Number(f[0].count), comments: Number(c[0].count) };
+  const result = { students: Number(s[0].count), files: Number(f[0].count), comments: Number(c[0].count) };
+  serverCache.set(cacheKey, result, 60);
+  return result;
 }
 
 export async function getPublicPlatformStats() {
@@ -617,6 +631,10 @@ export async function getPublicPlatformStats() {
 }
 
 export async function getAdvancedSystemStats() {
+  const cacheKey = 'advanced_stats';
+  const cached = serverCache.get<any>(cacheKey);
+  if (cached) return cached;
+
   const db = await getDb();
   if (!db) return null;
 
@@ -628,10 +646,12 @@ export async function getAdvancedSystemStats() {
   const topSubjects = await db.select({ subject: academicFiles.subject, count: sql<number>`count(*)` }).from(academicFiles).where(isNull(academicFiles.deletedAt)).groupBy(academicFiles.subject).orderBy(sql`count(*) DESC`).limit(5);
   const last7Days = await db.select({ date: sql<string>`DATE(${academicFiles.createdAt})`, count: sql<number>`count(*)` }).from(academicFiles).where(and(isNull(academicFiles.deletedAt), sql`${academicFiles.createdAt} >= DATE_SUB(NOW(), INTERVAL 7 DAY)`)).groupBy(sql`DATE(${academicFiles.createdAt})`).orderBy(sql`DATE(${academicFiles.createdAt}) ASC`);
 
-  return {
+  const result = {
     totalStudents: Number(s[0].count), totalFiles: Number(f[0].count),
     totalStorageBytes: Number(totalStorage[0].total), topSubjects, dailyUploads: last7Days
   };
+  serverCache.set(cacheKey, result, 60);
+  return result;
 }
 
 // -------------------- Admin Listing --------------------

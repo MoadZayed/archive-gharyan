@@ -16,6 +16,12 @@ export default function NotificationBell() {
     },
   });
 
+  const acceptAiProposal = trpc.files.acceptAiProposal.useMutation({
+    onSuccess: () => {
+      utils.notifications.getUnreadNotifications.invalidate();
+    }
+  });
+
   const unreadCount = notifications?.length || 0;
 
   const handleOpenChange = (open: boolean) => {
@@ -45,14 +51,31 @@ export default function NotificationBell() {
         <ScrollArea className="h-[350px]">
           {notifications && notifications.length > 0 ? (
             <div className="flex flex-col">
-              {notifications.map((n) => (
-                <div key={n.id} className="p-4 border-b last:border-0 hover:bg-muted/50 transition-colors group">
-                  <p className="text-sm font-bold text-foreground leading-relaxed mb-1">{n.message}</p>
-                  <p className="text-[10px] text-muted-foreground font-medium">
-                    {formatDistanceToNow(new Date(n.createdAt), { addSuffix: true, locale: ar })}
-                  </p>
-                </div>
-              ))}
+              {notifications.map((n) => {
+                const isProposal = n.message.startsWith('[AI_PROPOSAL]|');
+                let fileId = '', fileName = '', proposalText = '', textMessage = n.message;
+                if (isProposal) {
+                  const parts = n.message.split('|');
+                  fileId = parts[1];
+                  fileName = parts[2];
+                  proposalText = parts.slice(3).join('|');
+                  textMessage = `اقتراح للذكاء الاصطناعي لملف "${fileName}":\n${proposalText}`;
+                }
+                
+                return (
+                  <div key={n.id} className="p-4 border-b last:border-0 hover:bg-muted/50 transition-colors group">
+                    <p className="text-sm font-bold text-foreground leading-relaxed mb-1 whitespace-pre-wrap">{textMessage}</p>
+                    {isProposal && (
+                      <div className="flex gap-2 mt-2 mb-2">
+                         <Button size="sm" onClick={(e) => { e.stopPropagation(); acceptAiProposal.mutate({ fileId: Number(fileId), notificationId: n.id, proposal: proposalText }); }}>اعتماد وتطبيق الاقتراح</Button>
+                      </div>
+                    )}
+                    <p className="text-[10px] text-muted-foreground font-medium">
+                      {formatDistanceToNow(new Date(n.createdAt), { addSuffix: true, locale: ar })}
+                    </p>
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <div className="flex flex-col items-center justify-center h-[300px] text-center p-8">

@@ -125,6 +125,7 @@ const studentProcedure = publicProcedure.use(async ({ ctx, next }) => {
           studentData?.verificationStatus || (isAdmin ? "VERIFIED" : "PENDING"),
         isOAuth: false,
         isAdmin,
+        moderatorPermissions: studentData?.role === 'moderator' ? studentData?.moderatorPermissions : decoded.moderatorPermissions,
       },
     },
   });
@@ -182,6 +183,7 @@ const optionalStudentProcedure = publicProcedure.use(async ({ ctx, next }) => {
           studentData?.verificationStatus || (isAdmin ? "VERIFIED" : "PENDING"),
         isOAuth: false,
         isAdmin,
+        moderatorPermissions: studentData?.role === 'moderator' ? studentData?.moderatorPermissions : decoded.moderatorPermissions,
       },
     },
   });
@@ -1067,6 +1069,26 @@ export const appRouter = router({
 
         await updateAcademicFile(input.fileId, updateData);
 
+        return { success: true };
+      }),
+
+    acceptAiProposal: studentProcedure
+      .input(z.object({ fileId: z.number(), notificationId: z.number(), proposal: z.string() }))
+      .mutation(async ({ input, ctx }) => {
+        const file = await getAcademicFileById(input.fileId);
+        if (!file) throw new TRPCError({ code: "NOT_FOUND" });
+        if (!ctx.student.isAdmin && file.uploadedByStudentID !== ctx.student.studentDbId) {
+           throw new TRPCError({ code: "FORBIDDEN" });
+        }
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        
+        const newDesc = file.description ? `${file.description}\n\n[تحليل الذكاء الاصطناعي]: ${input.proposal}` : `[تحليل الذكاء الاصطناعي]: ${input.proposal}`;
+        await updateAcademicFile(input.fileId, { description: newDesc });
+        
+        const { notifications } = await import("../drizzle/schema");
+        await db.update(notifications).set({ isRead: true }).where(eq(notifications.id, input.notificationId));
+        
         return { success: true };
       }),
 

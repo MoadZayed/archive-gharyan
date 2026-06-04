@@ -1,4 +1,5 @@
 import { getDb } from "./db";
+import { Worker, isMainThread } from "worker_threads";
 import { eq, and, asc } from "drizzle-orm";
 import { aiJobs, academicFiles, notifications } from "../drizzle/schema";
 import { invokeLLM } from "./_core/llm";
@@ -95,16 +96,11 @@ async function processNextJob() {
 
     // 6. Update file description
     if (summary) {
-      const newDesc = file.description ? `${file.description}\n\n[تحليل الذكاء الاصطناعي]: ${summary}` : `[تحليل الذكاء الاصطناعي]: ${summary}`;
-      await db.update(academicFiles)
-        .set({ description: newDesc })
-        .where(eq(academicFiles.id, file.id));
-        
-      // Notify uploader
+      // Notify uploader with proposal
       await db.insert(notifications).values({
         userId: file.uploadedByStudentID,
         type: "SYSTEM",
-        message: `اكتمل تحليل الذكاء الاصطناعي لملفك "${file.fileName}". تمت إضافة الوصف بنجاح.`,
+        message: `[AI_PROPOSAL]|${file.id}|${file.fileName}|${summary}`,
       } as any);
     }
 
@@ -125,21 +121,36 @@ async function processNextJob() {
   }
 }
 
-let workerInterval: NodeJS.Timeout | null = null;
+let workerInstance: Worker | null = null;
 
 export function startAIWorker() {
-  if (workerInterval) return;
-  console.log("🚀 [AI Worker] Starting background job processor...");
+  if (workerInstance) return;
+  console.log("🚀 [AI Worker] Starting background job processor in separate thread...");
   
-  workerInterval = setInterval(async () => {
-    await processNextJob();
-  }, 10000); // Check every 10 seconds
+  workerInstance = new Worker(new URL(import.meta.url));
+  
+  workerInstance.on('error', (err) => {
+    console.error("❌ [AI Worker Thread Error]:", err);
+  });
+  
+  workerInstance.on('exit', (code) => {
+    if (code !== 0) {
+      console.error(`❌ [AI Worker Thread] stopped with exit code ${code}`);
+    }
+  });
 }
 
 export function stopAIWorker() {
-  if (workerInterval) {
-    clearInterval(workerInterval);
-    workerInterval = null;
-    console.log("🛑 [AI Worker] Stopped.");
+  if (workerInstance) {
+    workerInstance.terminate();
+    workerInstance = null;
+    console.log("🛑 [AI Worker Thread] Stopped.");
   }
+}
+
+if (!isMainThread) {
+  console.log("🚀 [AI Worker Thread] Loop started.");
+  setInterval(async () => {
+    await processNextJob();
+  }, 10000);
 }
