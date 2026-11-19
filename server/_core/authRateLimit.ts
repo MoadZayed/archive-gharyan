@@ -8,7 +8,7 @@ import { verifyToken } from "../auth";
  * 1. auth.login (Students):
  *    - Counts FAILED attempts only (successful logins are NOT counted).
  *    - Two independent keys per 15-minute window:
- *      a) IP key (`login:ip:<ip>`): max 20 failed attempts / 15 min
+ *      a) IP key (`login:ip:<ip>`): max 60 failed attempts / 15 min
  *      b) IP + studentID key (`login:ip_student:<ip>:<studentID>`): max 6 failed attempts / 15 min.
  *
  * 2. auth.adminLogin (Admin — completely isolated from student counters):
@@ -26,8 +26,10 @@ import { verifyToken } from "../auth";
  */
 
 export const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+export const RATE_LIMIT_SWEEP_INTERVAL_MS = 60 * 1000; // 60 seconds cleanup timer
+export const MAX_RATE_LIMIT_BUCKETS = 10_000; // Hard cap on in-memory Map entries to prevent memory exhaustion
 
-export const LOGIN_IP_MAX_FAILED = 20;
+export const LOGIN_IP_MAX_FAILED = 60;
 export const LOGIN_IP_STUDENT_MAX_FAILED = 6;
 export const ADMIN_LOGIN_IP_MAX_FAILED = 5;
 export const AUTH_ACTION_IP_MAX = 10;
@@ -43,20 +45,48 @@ type Bucket = { count: number; resetAt: number };
 const buckets = new Map<string, Bucket>();
 const adminBuckets = new Map<string, Bucket>();
 
+function sweepExpiredBuckets(store: Map<string, Bucket>, now: number): number {
+  let deleted = 0;
+  for (const [key, bucket] of store) {
+    if (bucket.resetAt <= now) {
+      store.delete(key);
+      deleted++;
+    }
+  }
+  return deleted;
+}
+
+function enforceMaxMapCapacity(store: Map<string, Bucket>, now: number): void {
+  if (store.size < MAX_RATE_LIMIT_BUCKETS) return;
+  sweepExpiredBuckets(store, now);
+  while (store.size >= MAX_RATE_LIMIT_BUCKETS) {
+    const oldestKey = store.keys().next().value;
+    if (oldestKey === undefined) break;
+    store.delete(oldestKey);
+  }
+}
+
 const sweeper = setInterval(() => {
   const now = Date.now();
-  for (const [key, bucket] of buckets) {
-    if (bucket.resetAt <= now) buckets.delete(key);
-  }
-  for (const [key, bucket] of adminBuckets) {
-    if (bucket.resetAt <= now) adminBuckets.delete(key);
-  }
-}, 60 * 1000);
+  sweepExpiredBuckets(buckets, now);
+  sweepExpiredBuckets(adminBuckets, now);
+}, RATE_LIMIT_SWEEP_INTERVAL_MS);
 sweeper.unref();
 
 export function resetAuthRateLimitBuckets(): void {
   buckets.clear();
   adminBuckets.clear();
+}
+
+export function getRateLimitStoreStats() {
+  return {
+    storageType: "in-memory Map<string, { count: number; resetAt: number }>",
+    bucketsSize: buckets.size,
+    adminBucketsSize: adminBuckets.size,
+    maxBucketsPerMap: MAX_RATE_LIMIT_BUCKETS,
+    sweepIntervalMs: RATE_LIMIT_SWEEP_INTERVAL_MS,
+    windowMs: RATE_LIMIT_WINDOW_MS,
+  };
 }
 
 export function getClientIp(req: Request): string {
@@ -76,6 +106,7 @@ function getActiveBucket(store: Map<string, Bucket>, key: string, now: number): 
 function incrementBucket(store: Map<string, Bucket>, key: string, now: number): Bucket {
   let bucket = getActiveBucket(store, key, now);
   if (!bucket) {
+    enforceMaxMapCapacity(store, now);
     bucket = { count: 0, resetAt: now + RATE_LIMIT_WINDOW_MS };
     store.set(key, bucket);
   }

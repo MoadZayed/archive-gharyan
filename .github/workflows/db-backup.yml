@@ -35,5 +35,41 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run TiDB TLS Export, Gzip Upload & 30-Day Retention Cleanup
+      - name: Run TiDB TLS Export, Gzip Upload (SSE-B2) & 30-Day Retention Cleanup
         run: node scripts/backup-db.mjs
+
+      - name: Send Failure Alert Email on Backup Failure
+        if: failure()
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          BACKUP_ALERT_EMAIL: ${{ secrets.BACKUP_ALERT_EMAIL }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node -e '
+            import("nodemailer").then(async ({ default: nodemailer }) => {
+              const host = process.env.SMTP_HOST;
+              const user = process.env.SMTP_USER;
+              const pass = process.env.SMTP_PASS;
+              const to = process.env.BACKUP_ALERT_EMAIL || user;
+              if (!host || !user || !pass || !to) {
+                console.warn("[BackupAlert] SMTP secrets not configured; relying on GitHub Actions native failure email.");
+                return;
+              }
+              const transporter = nodemailer.createTransport({
+                host,
+                port: Number(process.env.SMTP_PORT) || 587,
+                secure: Number(process.env.SMTP_PORT) === 465,
+                auth: { user, pass },
+              });
+              await transporter.sendMail({
+                from: `"GITA Backup Monitor" <${user}>`,
+                to,
+                subject: "🚨 [GITA] فشل النسخ الاحتياطي اليومي لقاعدة البيانات (TiDB -> B2)",
+                text: `فشلت مهمة النسخ الاحتياطي اليومي لقاعدة بيانات GITA.\nيرجى مراجعة سجل التنفيذ فوراً:\n${process.env.GITHUB_RUN_URL}`,
+              });
+              console.log("[BackupAlert] Failure notification email sent.");
+            });
+          '

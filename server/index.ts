@@ -270,6 +270,21 @@ async function startServer() {
     app.get("/health", healthHandler);
     app.get("/api/health", healthHandler);
 
+    // ✅ IP Debug Endpoint — strictly disabled by default unless DEBUG_IP=1
+    app.get("/debug/ip", (req: express.Request, res: express.Response) => {
+      if (process.env.DEBUG_IP !== "1") {
+        res.status(404).json({ error: "المسار غير موجود (404 Not Found)" });
+        return;
+      }
+      res.json({
+        ip: req.ip,
+        ips: req.ips,
+        xForwardedFor: req.headers["x-forwarded-for"] || null,
+        remoteAddress: req.socket?.remoteAddress || null,
+        trustProxy: app.get("trust proxy"),
+      });
+    });
+
     // ✅ Admin-only endpoint to export students to .xlsx (id، الاسم، رقم القيد، الإيميل، التخصص، التاريخ)
     app.get("/api/admin/students/export.xlsx", async (req, res) => {
       try {

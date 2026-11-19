@@ -11,7 +11,6 @@ export const OFFICE_OPENXML_MIME_TYPES = new Set<string>([
 
 export const ALLOWED_UPLOAD_MIME_TYPES = [
   "application/pdf",
-  "application/msword",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -151,11 +150,6 @@ export async function verifyMagicBytes(
   const detected = await fileTypeFromBuffer(buf);
   if (!detected) {
     return { valid: false };
-  }
-
-  // Legacy .doc (OLE2 Compound File Binary) is reported by file-type as application/x-cfb
-  if (declaredMimeType === "application/msword" && detected.mime === "application/x-cfb") {
-    return { valid: true, detectedMime: detected.mime, detectedExt: detected.ext };
   }
 
   return {

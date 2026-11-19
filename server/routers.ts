@@ -1324,15 +1324,6 @@ export const appRouter = router({
         })
       )
       .mutation(async ({ input, ctx }) => {
-        const ALLOWED_MIME_TYPES = [
-          "application/pdf",
-          "application/msword",
-          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-          "image/jpeg",
-          "image/png",
-          "image/webp"
-        ];
-        
         if (!(ALLOWED_UPLOAD_MIME_TYPES as readonly string[]).includes(input.mimeType)) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "نوع الملف غير مدعوم" });
         }

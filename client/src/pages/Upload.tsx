@@ -142,11 +142,13 @@ export default function Upload() {
       "application/pdf", 
       "image/jpeg", 
       "image/png", 
-      "application/msword", 
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      "image/webp",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ];
     if (!allowedTypes.includes(file.type)) {
-      toast.error("عذراً، يسمح فقط بملفات PDF أو صور JPG/PNG أو مستندات Word (DOC/DOCX)");
+      toast.error("عذراً، يسمح فقط بملفات PDF أو صور JPG/PNG/WEBP أو مستندات Office الحديثة (DOCX/XLSX/PPTX)");
       e.target.value = "";
       return;
     }

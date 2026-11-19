@@ -15,10 +15,15 @@ import { computeDatabaseChecksums } from "./backup-db.mjs";
 
 export async function restoreSqlDumpToConnection(conn, compressedBuffer) {
   const sql = zlib.gunzipSync(compressedBuffer).toString("utf8");
-  const statements = sql
-    .split(/;\r?\n/)
+  const withoutCommentLines = sql
+    .split(/\r?\n/)
+    .filter((line) => !line.trimStart().startsWith("--"))
+    .join("\n");
+
+  const statements = withoutCommentLines
+    .split(/;\s*(?:\r?\n|$)/)
     .map((s) => s.trim())
-    .filter((s) => s.length > 0 && !s.startsWith("--"));
+    .filter((s) => s.length > 0);
 
   for (const stmt of statements) {
     await conn.query(stmt);

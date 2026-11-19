@@ -3,9 +3,57 @@ import zlib from "node:zlib";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { S3Client, PutObjectCommand, ListObjectsV2Command, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import {
+  S3Client,
+  PutObjectCommand,
+  ListObjectsV2Command,
+  DeleteObjectCommand,
+  GetBucketAclCommand,
+} from "@aws-sdk/client-s3";
 
 const RETENTION_DAYS = 30;
+
+/**
+ * All 21 schema tables ordered topologically from parent tables (Tier 0)
+ * to dependent child tables (Tier 1 & Tier 2) so CREATE TABLE and INSERT INTO
+ * always satisfy Foreign Key constraints, while DROP TABLE runs in reverse order.
+ */
+export const FK_ORDERED_TABLES = [
+  // Tier 0: Independent or self-referential base tables
+  "users",
+  "students",
+  "studentCourses",
+  "loginAttempts",
+  "semesters",
+  "announcements",
+  "adminNotifications",
+  // Tier 1: Tables referencing `students`
+  "academicFiles",
+  "semesterVotes",
+  "userCourses",
+  "notifications",
+  "collections",
+  "apiKeys",
+  "professorInviteCodes",
+  // Tier 2: Tables referencing `academicFiles` / `collections` / `students`
+  "fileVotes",
+  "comments",
+  "favorites",
+  "aiJobs",
+  "collectionItems",
+  "reviews",
+  "citations",
+];
+
+export function sortTablesByFkOrder(tableNames) {
+  const rank = new Map(FK_ORDERED_TABLES.map((name, idx) => [name, idx]));
+  return [...tableNames].sort((a, b) => {
+    const rA = rank.has(a) ? rank.get(a) : 999;
+    const rB = rank.has(b) ? rank.get(b) : 999;
+    if (rA !== rB) return rA - rB;
+    return a.localeCompare(b);
+  });
+}
 
 function requireEnv(name) {
   const val = process.env[name]?.trim();
@@ -47,53 +95,70 @@ export async function computeDatabaseChecksums(conn) {
 }
 
 /**
- * Exports all tables and rows from a connection into a UTF-8 (utf8mb4) SQL dump
- * using mysql2's official `mysql.escape()` serializer so Arabic text, single/double quotes,
- * backslashes, 4-byte emojis, NULLs, and multi-kilobyte texts round-trip losslessly.
+ * Exports all tables and rows from a connection inside a SINGLE consistent snapshot transaction
+ * (`REPEATABLE READ` + `START TRANSACTION WITH CONSISTENT SNAPSHOT`) into a UTF-8 (utf8mb4) SQL dump
+ * ordered by Foreign Key dependencies and serialized via `mysql.escape()`.
  */
 export async function generateSqlDumpFromConnection(conn) {
-  const lines = [
-    "-- GITA TiDB Cloud Logical Backup (utf8mb4)",
-    `-- Generated at: ${new Date().toISOString()}`,
-    "SET NAMES utf8mb4;",
-    "SET FOREIGN_KEY_CHECKS = 0;",
-    "",
-  ];
+  await conn.query("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+  await conn.query("START TRANSACTION WITH CONSISTENT SNAPSHOT");
 
-  const [tableRows] = await conn.query(
-    `SELECT table_name AS tableName FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name`
-  );
+  try {
+    const lines = [
+      "-- GITA TiDB Cloud Logical Backup (utf8mb4 | Consistent Snapshot | FK-Ordered)",
+      `-- Generated at: ${new Date().toISOString()}`,
+      "SET NAMES utf8mb4;",
+      "SET FOREIGN_KEY_CHECKS = 0;",
+      "",
+    ];
 
-  for (const row of tableRows) {
-    const tableName = row.tableName || row.TABLE_NAME || Object.values(row)[0];
-    const [createRows] = await conn.query(`SHOW CREATE TABLE \`${tableName}\``);
-    const createSql =
-      createRows[0]["Create Table"] ||
-      createRows[0]["CREATE TABLE"] ||
-      Object.values(createRows[0])[1];
+    const [tableRows] = await conn.query(
+      `SELECT table_name AS tableName FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name`
+    );
 
-    lines.push(`-- Table: ${tableName}`);
-    lines.push(`DROP TABLE IF EXISTS \`${tableName}\`;`);
-    lines.push(`${createSql};`);
+    const rawNames = tableRows.map((row) => row.tableName || row.TABLE_NAME || Object.values(row)[0]);
+    const orderedTables = sortTablesByFkOrder(rawNames);
+    const reverseDropOrder = [...orderedTables].reverse();
 
-    const [dataRows] = await conn.query(`SELECT * FROM \`${tableName}\` ORDER BY 1`);
-    if (dataRows.length > 0) {
-      const cols = Object.keys(dataRows[0])
-        .map((c) => `\`${c}\``)
-        .join(", ");
-      const valuesList = dataRows.map(
-        (r) => `(${Object.values(r).map((v) => mysql.escape(v)).join(", ")})`
-      );
-      lines.push(`INSERT INTO \`${tableName}\` (${cols}) VALUES\n${valuesList.join(",\n")};`);
+    lines.push("-- Step 1: Drop child tables before parent tables (Reverse FK Topological Order)");
+    for (const tableName of reverseDropOrder) {
+      lines.push(`DROP TABLE IF EXISTS \`${tableName}\`;`);
     }
     lines.push("");
-  }
 
-  lines.push("SET FOREIGN_KEY_CHECKS = 1;");
-  return {
-    sql: lines.join("\n"),
-    tableCount: tableRows.length,
-  };
+    lines.push("-- Step 2: Create and populate parent tables before child tables (Forward FK Topological Order)");
+    for (const tableName of orderedTables) {
+      const [createRows] = await conn.query(`SHOW CREATE TABLE \`${tableName}\``);
+      const createSql =
+        createRows[0]["Create Table"] ||
+        createRows[0]["CREATE TABLE"] ||
+        Object.values(createRows[0])[1];
+
+      lines.push(`-- Table: ${tableName}`);
+      lines.push(`${createSql};`);
+
+      const [dataRows] = await conn.query(`SELECT * FROM \`${tableName}\` ORDER BY 1`);
+      if (dataRows.length > 0) {
+        const cols = Object.keys(dataRows[0])
+          .map((c) => `\`${c}\``)
+          .join(", ");
+        const valuesList = dataRows.map(
+          (r) => `(${Object.values(r).map((v) => mysql.escape(v)).join(", ")})`
+        );
+        lines.push(`INSERT INTO \`${tableName}\` (${cols}) VALUES\n${valuesList.join(",\n")};`);
+      }
+      lines.push("");
+    }
+
+    lines.push("SET FOREIGN_KEY_CHECKS = 1;");
+    return {
+      sql: lines.join("\n"),
+      tableCount: orderedTables.length,
+      orderedTables,
+    };
+  } finally {
+    await conn.query("COMMIT");
+  }
 }
 
 export async function generateSqlDump(databaseUrl) {
@@ -146,6 +211,16 @@ async function main() {
     credentials: { accessKeyId, secretAccessKey },
   });
 
+  // Verify the backup bucket is strictly private before uploading sensitive data (emails + password hashes)
+  const acl = await s3.send(new GetBucketAclCommand({ Bucket: bucket }));
+  const isPublicAcl = (acl.Grants || []).some((g) => {
+    const uri = g.Grantee?.URI || "";
+    return uri.includes("AllUsers") || uri.includes("AuthenticatedUsers");
+  });
+  if (isPublicAcl) {
+    throw new Error(`Security abort: B2_BACKUP_BUCKET_NAME (${bucket}) has public ACL grants. Backup bucket MUST be private.`);
+  }
+
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const key = `backups/gita-db-${stamp}.sql.gz`;
 
@@ -155,9 +230,10 @@ async function main() {
       Key: key,
       Body: compressed,
       ContentType: "application/gzip",
+      ServerSideEncryption: "AES256", // Enforce Server-Side Encryption (SSE-B2 AES-256)
     })
   );
-  console.log(`[Backup] Uploaded to B2 backup bucket under key: ${key}`);
+  console.log(`[Backup] Uploaded encrypted (SSE-B2 AES256) archive to private B2 backup bucket under key: ${key}`);
 
   // Enforce 30-day retention policy
   const cutoff = new Date(Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000);
