@@ -1,11 +1,14 @@
 console.log("🛣️ [Startup] Routers Module Loading...");
+import { fileTypeFromBuffer } from "file-type";
 import { statsRouter } from "./statsRouter";
 import { systemRouter } from "./_core/systemRouter";
-import { publicProcedure, router } from "./_core/trpc";
+import { publicProcedure, router, GENERIC_SERVER_ERROR_MSG } from "./_core/trpc";
 import { z } from "zod";
+// Routers moved down to avoid circular dependency with studentProcedure
 import {
   getStudentByID,
   getStudentByDbId,
+  getStudentByEmail,
   createStudent,
   updateStudent,
   getAllAcademicFiles,
@@ -47,14 +50,28 @@ import {
   verifyPassword,
   generateToken,
   verifyToken,
+  DUMMY_BCRYPT_HASH,
+  generateResetToken,
+  verifyResetToken,
+  hashResetToken,
 } from "./auth";
-import { storagePut, storageGetSignedUrl, storageDelete, storageGetSignedPutUrl, storageHeadObject } from "./storage";
+import {
+  storagePut,
+  storageGetSignedUrl,
+  storageDelete,
+  storageGetSignedPutUrl,
+  storageHeadObject,
+  storageGetFirstBytes,
+  verifyMagicBytes,
+  ALLOWED_UPLOAD_MIME_TYPES,
+  MAX_UPLOAD_SIZE_BYTES,
+} from "./storage";
 import { TRPCError } from "@trpc/server";
 import crypto from "crypto";
 import { invokeLLM } from "./_core/llm";
 import type { InvokeResult } from "./_core/llm";
-import { eq, sql, and } from "drizzle-orm";
-import { academicFiles, students } from "../drizzle/schema";
+import { eq, sql, and, isNull } from "drizzle-orm";
+import { academicFiles, students, adminNotifications, notifications } from "../drizzle/schema";
 import DOMPurify from "isomorphic-dompurify";
 
 const sanitize = (text: string) =>
@@ -75,127 +92,20 @@ function extractAssistantText(result: InvokeResult): string {
   return "";
 }
 
-const studentProcedure = publicProcedure.use(async ({ ctx, next }) => {
-  if (ctx.user) {
-    const isAdmin = ctx.user.role === "admin" || ctx.user.openId === ENV.ownerOpenId;
-    return next({
-      ctx: {
-        ...ctx,
-        student: {
-          studentID: ctx.user.openId,
-          studentDbId: ctx.user.id,
-          role: ctx.user.role || "student",
-          verificationStatus:
-            ctx.user.role === "admin" || ctx.user.openId === ENV.ownerOpenId
-              ? "VERIFIED"
-              : "PENDING",
-          isOAuth: true,
-          isAdmin,
-        },
-      },
-    });
-  }
-  const token = 
-    ctx.req.headers.authorization?.replace("Bearer ", "") || 
-    (ctx.req.headers.cookie?.match(/(?:^|;\s*)auth_token=([^;]*)/)?.[1]);
-  
-  if (!token) throw new TRPCError({ code: "UNAUTHORIZED", message: "يرجى تسجيل الدخول" });
-  const decoded = verifyToken(token);
-  if (!decoded) throw new TRPCError({ code: "UNAUTHORIZED", message: "انتهت صلاحية الجلسة" });
+import { studentProcedure, optionalStudentProcedure, verifiedProcedure } from "./_core/procedures";
 
-  if (decoded.studentDbId === -1 || (decoded.studentDbId as string | number) === "super-admin") {
-    return next({
-      ctx: {
-        ...ctx,
-        student: { ...decoded, verificationStatus: "VERIFIED", isOAuth: false, isAdmin: true },
-      },
-    });
-  }
+const INVALID_CREDENTIALS_MSG = "بيانات الدخول غير صحيحة";
 
-  const studentData =
-    typeof decoded.studentDbId === "number" ? await getStudentByDbId(decoded.studentDbId) : null;
-  const isAdmin = studentData?.role === "admin" || decoded.role === "admin";
-  return next({
-    ctx: {
-      ...ctx,
-      student: {
-        ...decoded,
-        role: studentData?.role || decoded.role || "student",
-        verificationStatus:
-          studentData?.verificationStatus || (isAdmin ? "VERIFIED" : "PENDING"),
-        isOAuth: false,
-        isAdmin,
-        moderatorPermissions: studentData?.role === 'moderator' ? studentData?.moderatorPermissions : decoded.moderatorPermissions,
-      },
-    },
+function rethrowOrWrapServerError(tag: string, err: unknown): never {
+  if (err instanceof TRPCError && err.code !== "INTERNAL_SERVER_ERROR") {
+    throw err;
+  }
+  console.error(`❌ [${tag}] Unexpected server/database error:`, err);
+  throw new TRPCError({
+    code: "INTERNAL_SERVER_ERROR",
+    message: GENERIC_SERVER_ERROR_MSG,
   });
-});
-
-const optionalStudentProcedure = publicProcedure.use(async ({ ctx, next }) => {
-  if (ctx.user) {
-    const isAdmin = ctx.user.role === "admin" || ctx.user.openId === ENV.ownerOpenId;
-    return next({
-      ctx: {
-        ...ctx,
-        student: {
-          studentID: ctx.user.openId,
-          studentDbId: ctx.user.id,
-          role: ctx.user.role || "student",
-          verificationStatus: isAdmin ? "VERIFIED" : "PENDING",
-          isOAuth: true,
-          isAdmin,
-        },
-      },
-    });
-  }
-  const token = 
-    ctx.req.headers.authorization?.replace("Bearer ", "") || 
-    (ctx.req.headers.cookie?.match(/(?:^|;\s*)auth_token=([^;]*)/)?.[1]);
-    
-  if (!token) return next({ ctx: { ...ctx, student: null } });
-  const decoded = verifyToken(token);
-  if (!decoded) return next({ ctx: { ...ctx, student: null } });
-
-  if (decoded.studentDbId === -1 || (decoded.studentDbId as string | number) === "super-admin") {
-    return next({
-      ctx: {
-        ...ctx,
-        student: {
-          ...decoded,
-          verificationStatus: "VERIFIED",
-          isOAuth: false,
-          isAdmin: true,
-        },
-      },
-    });
-  }
-
-  const studentData =
-    typeof decoded.studentDbId === "number" ? await getStudentByDbId(decoded.studentDbId) : null;
-  const isAdmin = studentData?.role === "admin" || decoded.role === "admin";
-  return next({
-    ctx: {
-      ...ctx,
-      student: {
-        ...decoded,
-        role: studentData?.role || decoded.role || "student",
-        verificationStatus:
-          studentData?.verificationStatus || (isAdmin ? "VERIFIED" : "PENDING"),
-        isOAuth: false,
-        isAdmin,
-        moderatorPermissions: studentData?.role === 'moderator' ? studentData?.moderatorPermissions : decoded.moderatorPermissions,
-      },
-    },
-  });
-});
-
-const verifiedProcedure = studentProcedure.use(async ({ ctx, next }) => {
-  if (!ctx.student) throw new TRPCError({ code: "UNAUTHORIZED" });
-  if (ctx.student.isAdmin) return next();
-  if (ctx.student.verificationStatus !== "VERIFIED")
-    throw new TRPCError({ code: "FORBIDDEN", message: "حسابك قيد المراجعة حالياً" });
-  return next();
-});
+}
 
 export const authRouter = router({
   version: publicProcedure.query(() => "1.0.1"),
@@ -225,96 +135,278 @@ export const authRouter = router({
       z.object({
         studentID: z.string(),
         fullName: z.string(),
-        email: z.string(),
+        email: z.string().email("يجب إدخال بريد إلكتروني صحيح").optional(), // REQUIRED: password reset depends on email
         password: z.string(),
         securityQuestion: z.string(),
         securityAnswer: z.string(),
         role: z.enum(["student", "professor"]).default("student"),
+        inviteCode: z.string().optional(),
       })
     )
     .mutation(async ({ input }) => {
-      const existing = await getStudentByID(input.studentID);
-      if (existing) throw new TRPCError({ code: "CONFLICT", message: "رقم القيد مسجل مسبقاً" });
-      const passwordHash = await hashPassword(input.password);
-      const securityAnswerHash = await hashPassword(input.securityAnswer.trim().toLowerCase());
-      await createStudent(
-        input.studentID,
-        passwordHash,
-        sanitize(input.fullName),
-        sanitize(input.email),
-        input.securityQuestion,
-        securityAnswerHash,
-        input.role
-      );
-      const student = await getStudentByID(input.studentID);
-      if (!student) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      return {
-        success: true,
-        message: "تم إرسال طلب التسجيل بنجاح، يرجى انتظار موافقة الإدارة قبل تسجيل الدخول. سيتم إخطارك عند قبول طلبك.",
-      };
+      try {
+        let verifiedInviteCodeId: number | null = null;
+        if (input.role === "professor") {
+          const { getDb } = await import("./db");
+          const db_inst = await getDb();
+          if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: GENERIC_SERVER_ERROR_MSG });
+          const { professorInviteCodes } = await import("../drizzle/schema");
+          
+          const invite = await db_inst.select().from(professorInviteCodes).where(
+            and(
+              eq(professorInviteCodes.code, input.inviteCode || ""),
+              eq(professorInviteCodes.status, "active")
+            )
+          );
+          if (invite.length === 0) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "كود الدعوة غير صحيح أو ملغى." });
+          }
+          verifiedInviteCodeId = invite[0].id;
+
+          if (!input.studentID || input.studentID.trim() === "") {
+            input.studentID = `PROF-${Date.now()}`;
+          }
+        }
+        
+        const existing = await getStudentByID(input.studentID);
+        if (existing) throw new TRPCError({ code: "CONFLICT", message: "رقم القيد مسجل مسبقاً" });
+        const existingEmail = input.email ? await getStudentByEmail(input.email) : null;
+        if (existingEmail) throw new TRPCError({ code: "CONFLICT", message: "البريد الإلكتروني مسجل مسبقاً" });
+        const passwordHash = await hashPassword(input.password);
+        const securityAnswerHash = await hashPassword(input.securityAnswer.trim().toLowerCase());
+        await createStudent(
+          input.studentID,
+          passwordHash,
+          sanitize(input.fullName),
+          input.securityQuestion,
+          securityAnswerHash,
+          input.role,
+          input.email ? sanitize(input.email) : undefined
+        );
+        const student = await getStudentByID(input.studentID);
+        if (!student) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: GENERIC_SERVER_ERROR_MSG });
+
+        if (verifiedInviteCodeId) {
+          const { getDb } = await import("./db");
+          const db_inst = await getDb();
+          if (db_inst) {
+            const { professorInviteCodes } = await import("../drizzle/schema");
+            await db_inst.update(professorInviteCodes)
+              .set({ status: "used", usedByStudentId: student.id, usedAt: new Date() })
+              .where(eq(professorInviteCodes.id, verifiedInviteCodeId));
+          }
+        }
+
+        // Send Notification to Admin
+        const db_inst = await getDb();
+        if (db_inst) {
+          await db_inst.insert(adminNotifications).values({
+            type: "NEW_STUDENT",
+            title: "طالب جديد ينتظر المراجعة",
+            message: `انضم الطالب ${input.fullName} (${input.studentID}) للمنصة وهو بانتظار الاعتماد.`,
+            referenceId: student.id.toString(),
+          });
+        }
+
+        return {
+          success: true,
+          message: "تم إرسال طلب التسجيل بنجاح، يرجى انتظار موافقة الإدارة قبل تسجيل الدخول. سيتم إخطارك عند قبول طلبك.",
+        };
+      } catch (err) {
+        rethrowOrWrapServerError("auth.register", err);
+      }
+    }),
+
+  forgotPassword: publicProcedure
+    .input(z.object({ email: z.string().email("يجب إدخال بريد إلكتروني صحيح") }))
+    .mutation(async ({ input }) => {
+      try {
+        const student = await getStudentByEmail(input.email);
+        if (!student) {
+          // Always return success even if email not found to prevent email enumeration
+          return { success: true, message: "إذا كان البريد مسجلاً لدينا، ستصلك رسالة الاستعادة قريباً." };
+        }
+
+        const frontendUrl = process.env.FRONTEND_URL?.trim();
+        if (!frontendUrl) {
+          throw new Error("FRONTEND_URL environment variable is required to build password reset link");
+        }
+
+        // Generate dedicated reset token (purpose="reset", never valid as session token)
+        const token = generateResetToken(student.id);
+        const tokenSha256 = hashResetToken(token);
+
+        // Store only SHA-256 hash of the reset token in the database with 15m expiry
+        await updateStudent(student.id, {
+          resetToken: tokenSha256,
+          resetTokenExpiry: new Date(Date.now() + 15 * 60 * 1000),
+        });
+
+        const { sendResetEmail } = await import("./mailer");
+        const frontendBase = frontendUrl.replace(/\/+$/, "");
+        const resetLink = `${frontendBase}/reset-password?token=${token}`;
+        await sendResetEmail(student.email!, resetLink);
+
+        return { success: true, message: "إذا كان البريد مسجلاً لدينا، ستصلك رسالة الاستعادة قريباً." };
+      } catch (err) {
+        rethrowOrWrapServerError("auth.forgotPassword", err);
+      }
+    }),
+
+  resetPassword: publicProcedure
+    .input(z.object({ token: z.string(), newPassword: z.string().min(6, "كلمة المرور يجب أن تكون 6 أحرف على الأقل") }))
+    .mutation(async ({ input }) => {
+      try {
+        const decoded = verifyResetToken(input.token);
+        if (!decoded) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "الرابط منتهي الصلاحية أو غير صالح" });
+        }
+        const studentId = decoded.id;
+        const tokenSha256 = hashResetToken(input.token);
+
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: GENERIC_SERVER_ERROR_MSG });
+
+        const [student] = await db.select().from(students).where(and(eq(students.id, studentId), isNull(students.deletedAt))).limit(1);
+
+        if (!student || !student.resetToken || student.resetToken !== tokenSha256 || !student.resetTokenExpiry || student.resetTokenExpiry < new Date()) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "الرابط منتهي الصلاحية أو غير صالح" });
+        }
+
+        const passwordHash = await hashPassword(input.newPassword);
+        // Single-use enforcement: atomically match resetToken hash and clear it
+        const updateRes = await db
+          .update(students)
+          .set({
+            passwordHash,
+            resetToken: null,
+            resetTokenExpiry: null,
+          })
+          .where(and(eq(students.id, studentId), eq(students.resetToken, tokenSha256)));
+
+        if (!updateRes[0] || updateRes[0].affectedRows === 0) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "الرابط منتهي الصلاحية أو غير صالح" });
+        }
+
+        return { success: true, message: "تم تغيير كلمة المرور بنجاح" };
+      } catch (err) {
+        rethrowOrWrapServerError("auth.resetPassword", err);
+      }
     }),
 
   login: publicProcedure
     .input(z.object({ studentID: z.string(), password: z.string() }))
     .mutation(async ({ input }) => {
-      const student = await getStudentByID(input.studentID);
-      if (!student) throw new TRPCError({ code: "NOT_FOUND", message: "رقم القيد غير مسجل" });
-
-      // Check lockout FIRST
-      if (student.lockoutUntil && student.lockoutUntil > new Date()) {
-        const remaining = Math.ceil((student.lockoutUntil.getTime() - Date.now()) / 60000);
-        throw new TRPCError({ code: "FORBIDDEN", message: `الحساب مقفل مؤقتاً. حاول مرة أخرى بعد ${remaining} دقيقة` });
-      }
-
-      // Verify password
-      const valid = await verifyPassword(input.password, student.passwordHash || "");
-      if (!valid) {
-        const attempts = (student.failedAttempts || 0) + 1;
-        const isNowLocked = attempts >= 5;
-        await updateStudent(student.id, {
-          failedAttempts: attempts,
-          lockoutUntil: isNowLocked ? new Date(Date.now() + 15 * 60 * 1000) : null,
-        });
-        if (isNowLocked) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "تم قفل حسابك لمدة 15 دقيقة بسبب محاولات دخول متكررة فاشلة" });
+      try {
+        const isEmail = input.studentID.includes("@");
+        const student = isEmail ? await getStudentByEmail(input.studentID) : await getStudentByID(input.studentID);
+        if (!student) {
+          // Run dummy bcrypt compare so non-existent accounts have the same response time
+          await verifyPassword(input.password, DUMMY_BCRYPT_HASH);
+          throw new TRPCError({ code: "UNAUTHORIZED", message: INVALID_CREDENTIALS_MSG });
         }
-        throw new TRPCError({ code: "UNAUTHORIZED", message: `كلمة المرور خاطئة (${attempts}/5 محاولات)` });
-      }
 
-      // Check registration status BEFORE marking successful login
-      const regStatus = (student as any).registrationStatus;
-      if (regStatus === "rejected") {
-        throw new TRPCError({ code: "FORBIDDEN", message: `تم رفض طلب تسجيلك: ${(student as any).rejectionReason || "بدون سبب مسجل"}` });
-      }
-      if (regStatus === "suspended") {
-        throw new TRPCError({ code: "FORBIDDEN", message: "تم تعليق حسابك، يرجى التواصل مع الإدارة" });
-      }
+        // Always verify password FIRST before revealing any account state (lockout/pending/rejected)
+        const valid = student.passwordHash
+          ? await verifyPassword(input.password, student.passwordHash)
+          : (await verifyPassword(input.password, DUMMY_BCRYPT_HASH)) && false;
 
-      // Check account lock (manual lock by admin)
-      if (student.isAccountLocked) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "تم تعطيل حسابك من قبل الإدارة" });
+        if (!valid) {
+          const attempts = (student.failedAttempts || 0) + 1;
+          const isNowLocked = attempts >= 5;
+          await updateStudent(student.id, {
+            failedAttempts: attempts,
+            lockoutUntil: isNowLocked ? new Date(Date.now() + 15 * 60 * 1000) : student.lockoutUntil,
+          });
+          if (isNowLocked && (!student.lockoutUntil || student.lockoutUntil <= new Date())) {
+            const db_inst = await getDb();
+            if (db_inst) {
+              await db_inst.insert(adminNotifications).values({
+                type: "SYSTEM_ERROR",
+                title: "تنبيه أمني: محاولات دخول فاشلة",
+                message: `تم قفل حساب الطالب ${student.fullName} (${student.studentID}) مؤقتاً بسبب 5 محاولات دخول فاشلة متتالية.`,
+                referenceId: student.id.toString(),
+              });
+            }
+          }
+          // Do not reveal account existence or lockout on wrong password
+          throw new TRPCError({ code: "UNAUTHORIZED", message: INVALID_CREDENTIALS_MSG });
+        }
+
+        // Password is valid — now check lockout, registration status, and manual lock
+        if (student.lockoutUntil && student.lockoutUntil > new Date()) {
+          const remaining = Math.ceil((student.lockoutUntil.getTime() - Date.now()) / 60000);
+          throw new TRPCError({ code: "FORBIDDEN", message: `الحساب مقفل مؤقتاً. حاول مرة أخرى بعد ${remaining} دقيقة` });
+        }
+
+        const regStatus = (student as any).registrationStatus;
+        if (regStatus === "pending") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "حسابك قيد المراجعة من قبل الإدارة" });
+        }
+        if (regStatus === "rejected") {
+          throw new TRPCError({ code: "FORBIDDEN", message: `تم رفض طلب تسجيلك: ${(student as any).rejectionReason || "بدون سبب مسجل"}` });
+        }
+        if (regStatus === "suspended") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "تم تعليق حسابك، يرجى التواصل مع الإدارة" });
+        }
+
+        if (student.isAccountLocked) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "تم تعطيل حسابك من قبل الإدارة" });
+        }
+
+        // Success: reset attempts and record login
+        await updateStudent(student.id, {
+          failedAttempts: 0,
+          lockoutUntil: null,
+          lastInteractionAt: new Date(),
+          lastLoginAt: new Date()
+        });
+
+        const emailVal = (student.email || "").trim().toLowerCase();
+        const requiresEmailUpdate =
+          !emailVal ||
+          emailVal.endsWith("@placeholder.local") ||
+          emailVal.endsWith("@temp.local") ||
+          emailVal.endsWith("@example.com");
+
+        return {
+          success: true,
+          token: generateToken(student.studentID!, student.id, student.role, "180d", student.moderatorPermissions, student.isModerator),
+          requiresEmailUpdate,
+          student: {
+            id: student.id,
+            studentID: student.studentID,
+            fullName: student.fullName,
+            role: student.role,
+            isAdmin: student.role === "admin",
+            moderatorPermissions: student.moderatorPermissions || null,
+            isModerator: student.isModerator,
+            requiresEmailUpdate,
+          },
+        };
+      } catch (err) {
+        rethrowOrWrapServerError("auth.login", err);
       }
+    }),
 
-      // Success: reset attempts and record login
-      await updateStudent(student.id, {
-        failedAttempts: 0,
-        lockoutUntil: null,
-        lastInteractionAt: new Date(),
-        lastLoginAt: new Date()
-      });
-
-      return {
-        success: true,
-        token: generateToken(student.studentID!, student.id, student.role, "180d", student.moderatorPermissions),
-        student: {
-          id: student.id,
-          studentID: student.studentID,
-          fullName: student.fullName,
-          role: student.role,
-          isAdmin: student.role === "admin",
-          moderatorPermissions: student.moderatorPermissions || null,
-        },
-      };
+  updateEmail: studentProcedure
+    .input(z.object({ email: z.string().email("يجب إدخال بريد إلكتروني صحيح") }))
+    .mutation(async ({ input, ctx }) => {
+      try {
+        const id = ctx.student.studentDbId;
+        if (typeof id !== "number" || id <= 0) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "معرف غير صالح" });
+        }
+        const normalized = sanitize(input.email.trim().toLowerCase());
+        const existing = await getStudentByEmail(normalized);
+        if (existing && existing.id !== id) {
+          throw new TRPCError({ code: "CONFLICT", message: "البريد الإلكتروني مسجل مسبقاً" });
+        }
+        await updateStudent(id, { email: normalized });
+        return { success: true };
+      } catch (err) {
+        rethrowOrWrapServerError("auth.updateEmail", err);
+      }
     }),
 
 
@@ -341,6 +433,27 @@ export const authRouter = router({
 
   me: optionalStudentProcedure.query(async ({ ctx }) => {
     if (!ctx.student) return null;
+
+    // Admin bypass: adminLogin issues tokens with studentDbId = -1
+    // These don't exist in the DB, so handle them directly from JWT claims
+    if (ctx.student.studentDbId === -1 && ctx.student.role === "admin") {
+      return {
+        ...ctx.student,
+        id: -1,
+        fullName: "المدير العام",
+        onboardingCompleted: true,
+        enrolledCourses: [],
+        verificationStatus: "VERIFIED",
+        coursesUpdatedAt: null,
+        petals: 0,
+        registrationStatus: "approved",
+        rejectionReason: null,
+        moderatorPermissions: null,
+        isModerator: false,
+        isAdmin: true,
+      };
+    }
+
     const student =
       typeof ctx.student.studentDbId === "number"
         ? await getStudentByDbId(ctx.student.studentDbId)
@@ -356,8 +469,33 @@ export const authRouter = router({
       registrationStatus: student?.registrationStatus ?? "pending",
       rejectionReason: student?.rejectionReason ?? null,
       moderatorPermissions: (student as any)?.moderatorPermissions ?? (ctx.student as any).moderatorPermissions ?? null,
+      isModerator: student?.isModerator ?? false,
+      isAdmin: student?.role === "admin",
+      professorOnboardingCompleted: student?.professorOnboardingCompleted ?? false,
+      professorName: student?.professorName ?? null,
     };
   }),
+
+  switchProfile: studentProcedure
+    .input(z.object({ targetProfile: z.enum(["student", "moderator"]) }))
+    .mutation(async ({ input, ctx }) => {
+      const student = await getStudentByDbId(ctx.student.studentDbId as number);
+      if (!student) throw new TRPCError({ code: "NOT_FOUND" });
+      
+      if (input.targetProfile === "moderator" && !student.isModerator && student.role !== "admin") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك حساب إشراف" });
+      }
+
+      // If switching to moderator, we use their system role (which should be moderator or admin).
+      // If switching to student, we force role to be 'student' for this session.
+      const sessionRole = input.targetProfile === "moderator" ? student.role : "student";
+      
+      return {
+        success: true,
+        token: generateToken(student.studentID!, student.id, sessionRole, "180d", student.moderatorPermissions, student.isModerator),
+        role: sessionRole
+      };
+    }),
 
 
   logout: publicProcedure.mutation(async () => ({ success: true })),
@@ -405,51 +543,82 @@ export const authRouter = router({
       return { securityQuestion: student.securityQuestion };
     }),
 
-  resetPassword: publicProcedure
-    .input(
-      z.union([
-        z.object({ token: z.string(), newPassword: z.string().min(6) }),
-        z.object({
-          studentID: z.string(),
-          securityAnswer: z.string(),
-          newPassword: z.string().min(6),
-        }),
-      ])
-    )
-    .mutation(async ({ input }) => {
-      if ("token" in input) {
-        const row = await getStudentByResetToken(input.token);
-        if (!row?.resetTokenExpiry || row.resetTokenExpiry < new Date()) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "الرابط غير صالح" });
-        }
-        await updateStudent(row.id, {
-          passwordHash: await hashPassword(input.newPassword),
-          resetToken: null,
-          resetTokenExpiry: null,
-        });
-        return { success: true };
-      }
-      const student = await getStudentByID(input.studentID);
-      if (!student?.securityAnswerHash) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "الحساب غير موجود" });
-      }
-      const ok = await verifyPassword(
-        input.securityAnswer.trim().toLowerCase(),
-        student.securityAnswerHash
-      );
-      if (!ok) {
-        throw new TRPCError({ code: "UNAUTHORIZED", message: "إجابة السؤال غير صحيحة" });
-      }
-      await updateStudent(student.id, { passwordHash: await hashPassword(input.newPassword) });
-      return { success: true };
-    }),
 });
 
+import { collectionsRouter } from "./routers/collectionsRouter";
+import { reviewsRouter } from "./routers/reviewsRouter";
+import { citationsRouter } from "./routers/citationsRouter";
+import { analyticsRouter } from "./routers/analyticsRouter";
+import { notificationsRouter } from "./routers/notificationsRouter";
+import { commentsRouter } from "./routers/comments.ts";
+import { professorRouter } from "./routers/professor";
 export const appRouter = router({
   system: systemRouter,
   auth: authRouter,
 
   admin: router({
+    generateInvites: studentProcedure
+      .input(z.object({ count: z.number().min(1).max(100) }))
+      .mutation(async ({ input, ctx }) => {
+        if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
+        const { getDb } = await import("./db");
+        const db_inst = await getDb();
+        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const { professorInviteCodes } = await import("../drizzle/schema");
+        
+        const newCodes: string[] = [];
+        for (let i = 0; i < input.count; i++) {
+          const randomPart = Math.random().toString(36).substring(2, 6).toUpperCase();
+          const randomPart2 = Math.random().toString(36).substring(2, 6).toUpperCase();
+          newCodes.push(`PROF-${randomPart}-${randomPart2}`);
+        }
+        
+        await db_inst.insert(professorInviteCodes).values(
+          newCodes.map(code => ({ code, status: "active" as const }))
+        );
+        
+        return { success: true, codes: newCodes };
+      }),
+    listAllInvites: studentProcedure
+      .query(async ({ ctx }) => {
+        if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
+        const { getDb } = await import("./db");
+        const db_inst = await getDb();
+        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const { professorInviteCodes, students } = await import("../drizzle/schema");
+        const { eq, desc } = await import("drizzle-orm");
+        
+        const records = await db_inst
+          .select({
+            id: professorInviteCodes.id,
+            code: professorInviteCodes.code,
+            status: professorInviteCodes.status,
+            createdAt: professorInviteCodes.createdAt,
+            usedAt: professorInviteCodes.usedAt,
+            studentName: students.fullName,
+          })
+          .from(professorInviteCodes)
+          .leftJoin(students, eq(professorInviteCodes.usedByStudentId, students.id))
+          .orderBy(desc(professorInviteCodes.createdAt));
+          
+        return records;
+      }),
+    revokeInvite: studentProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ input, ctx }) => {
+        if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
+        const { getDb } = await import("./db");
+        const db_inst = await getDb();
+        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const { professorInviteCodes } = await import("../drizzle/schema");
+        const { eq } = await import("drizzle-orm");
+        
+        await db_inst.update(professorInviteCodes)
+          .set({ status: "revoked" })
+          .where(eq(professorInviteCodes.id, input.id));
+          
+        return { success: true };
+      }),
     getDashboardStats: studentProcedure.query(async ({ ctx }) => {
       if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
       return await getAdminStats();
@@ -548,6 +717,37 @@ export const appRouter = router({
         await deleteStudentFromDb(input.studentDbId);
         return { success: true };
       }),
+    updateModeratorStatus: studentProcedure
+      .input(z.object({ studentDbId: z.number(), isModerator: z.boolean() }))
+      .mutation(async ({ input, ctx }) => {
+        if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
+        const db_inst = await getDb();
+        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+
+        if (input.isModerator) {
+          const modCountResult = await db_inst
+            .select({ count: sql<number>`count(*)` })
+            .from(students)
+            .where(and(eq(students.isModerator, true), isNull(students.deletedAt)));
+          
+          const currentCount = modCountResult[0]?.count || 0;
+          if (currentCount >= 5) {
+            throw new TRPCError({ 
+              code: "FORBIDDEN", 
+              message: "لا يمكنك إضافة أكثر من 5 مشرفين كحد أقصى. يرجى إزالة مشرف آخر أولاً." 
+            });
+          }
+        }
+
+        await db_inst
+          .update(students)
+          .set({ 
+            isModerator: input.isModerator,
+            role: input.isModerator ? "moderator" : "student" // Also update system role to match for legacy compat
+          })
+          .where(eq(students.id, input.studentDbId));
+        return { success: true };
+      }),
     bulkUploadFiles: studentProcedure
       .input(
         z.object({
@@ -573,15 +773,29 @@ export const appRouter = router({
         if (typeof adminId !== "number" && adminId !== "super-admin") {
           throw new TRPCError({ code: "BAD_REQUEST", message: `ID غير صالح: ${typeof adminId}` });
         }
-        const numericAdminId = (adminId as string | number) === "super-admin" ? -1 : adminId;
+        const numericAdminId = (adminId as string | number) === "super-admin" ? -1 : (adminId as number);
 
         const academicYear = `${input.metadata.year}-${input.metadata.year + 1}`;
         let count = 0;
+        let skipped = 0;
         for (const f of input.files) {
           const buf = Buffer.from(f.fileContent, "base64");
+          
+          // ✅ Server-Side Magic Number Validation
+          const detectedType = await fileTypeFromBuffer(buf);
+          if (detectedType) {
+            const forbiddenMimes = ["application/x-msdownload", "application/x-executable", "application/x-sh", "application/x-bat", "application/vnd.microsoft.portable-executable"];
+            if (forbiddenMimes.includes(detectedType.mime)) {
+              throw new TRPCError({ code: "BAD_REQUEST", message: `الملف المرفوع غير مسموح به أمنياً: ${f.fileName}` });
+            }
+          }
+
           const fileHash = crypto.createHash("sha256").update(buf).digest("hex");
           const dup = await getFileByHash(fileHash);
-          if (dup) continue;
+          if (dup) {
+            skipped++;
+            continue;
+          }
           const store = await storagePut(`admin-seed/${f.fileName}`, buf, f.mimeType);
           await createAcademicFile({
             fileName: f.fileName,
@@ -601,10 +815,12 @@ export const appRouter = router({
             description: undefined,
             lectureNumber: null,
             isApproved: true,
+            status: "approved",
+            approvedAt: new Date(),
           } as Parameters<typeof createAcademicFile>[0]);
           count++;
         }
-        return { count };
+        return { count, skipped };
       }),
 
     // --- MODERATOR & APPROVAL ENDPOINTS ---
@@ -622,7 +838,7 @@ export const appRouter = router({
       const db_inst = await getDb();
       if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       
-      const pending = await db_inst.select().from(students).where(eq(students.registrationStatus, 'pending'));
+      const pending = await db_inst.select().from(students).where(and(eq(students.registrationStatus, 'pending'), isNull(students.deletedAt)));
       
       if (ctx.student.isAdmin) return pending;
       
@@ -633,6 +849,7 @@ export const appRouter = router({
         role: s.role,
         registrationStatus: s.registrationStatus,
         createdAt: s.createdAt,
+        studentID: undefined as string | undefined,
       }));
     }),
 
@@ -650,9 +867,10 @@ export const appRouter = router({
         
         await db_inst.update(students).set({
           registrationStatus: 'approved',
+          verificationStatus: 'VERIFIED',
           isApproved: true,
           approvedAt: new Date(),
-          approvedBy: typeof ctx.student.studentDbId === 'number' ? ctx.student.studentDbId : -1
+          approvedBy: typeof ctx.student.studentDbId === 'number' && ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null
         }).where(eq(students.id, input.userId));
         return { success: true, message: "تم قبول الطالب بنجاح" };
       }),
@@ -705,15 +923,23 @@ export const appRouter = router({
           status: 'approved',
           isApproved: true,
           approvedAt: new Date(),
-          approvedBy: typeof ctx.student.studentDbId === 'number' ? ctx.student.studentDbId : -1
+          approvedBy: typeof ctx.student.studentDbId === 'number' && ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null
         }).where(and(eq(academicFiles.id, input.fileId), eq(academicFiles.status, 'pending')));
 
         if (updateResult[0].affectedRows > 0) {
            const fileToApprove = await db_inst.select().from(academicFiles).where(eq(academicFiles.id, input.fileId)).limit(1);
-           if (fileToApprove[0]) {
+           if (fileToApprove[0] && fileToApprove[0].uploadedByStudentID != null) {
               const studentInfo = await db_inst.select().from(students).where(eq(students.id, fileToApprove[0].uploadedByStudentID)).limit(1);
               if (studentInfo[0]) {
                 await db_inst.update(students).set({ petals: studentInfo[0].petals + 1 }).where(eq(students.id, studentInfo[0].id));
+                // Add notification
+                const { notifications } = await import("../drizzle/schema");
+                await db_inst.insert(notifications).values({
+                  studentId: studentInfo[0].id,
+                  type: 'file_approved',
+                  title: `تمت الموافقة على ملفك 🎉`,
+                  body: `تمت الموافقة على ملفك "${fileToApprove[0].fileName}" وهو متاح الآن للجميع!`,
+                });
               }
            }
         }
@@ -732,12 +958,25 @@ export const appRouter = router({
         const db_inst = await getDb();
         if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
         
-        await db_inst.update(academicFiles).set({
+        const updateResult = await db_inst.update(academicFiles).set({
           status: 'rejected',
           rejectionReason: input.reason,
           rejectedAt: new Date(),
-          rejectedBy: typeof ctx.student.studentDbId === 'number' ? ctx.student.studentDbId : -1
+          rejectedBy: typeof ctx.student.studentDbId === 'number' && ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null
         }).where(eq(academicFiles.id, input.fileId));
+
+        if (updateResult[0].affectedRows > 0) {
+           const fileToReject = await db_inst.select().from(academicFiles).where(eq(academicFiles.id, input.fileId)).limit(1);
+           if (fileToReject[0] && fileToReject[0].uploadedByStudentID != null) {
+               const { notifications } = await import("../drizzle/schema");
+               await db_inst.insert(notifications).values({
+                 studentId: fileToReject[0].uploadedByStudentID,
+                 type: 'file_rejected',
+                 title: `تم رفض ملفك`,
+                 body: `نأسف، تم رفض ملفك "${fileToReject[0].fileName}". السبب: ${input.reason}`,
+               });
+           }
+        }
         return { success: true, message: "تم رفض الملف" };
       }),
 
@@ -748,7 +987,7 @@ export const appRouter = router({
       const db_inst = await getDb();
       if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       
-      const mods = await db_inst.select().from(students).where(eq(students.role, 'moderator'));
+      const mods = await db_inst.select().from(students).where(and(eq(students.role, 'moderator'), isNull(students.deletedAt)));
       return mods.map(m => ({
         ...m,
         email: m.email ? `${m.email.substring(0, 3)}***@***.com` : null
@@ -813,12 +1052,48 @@ export const appRouter = router({
       .input(z.object({ moderatorId: z.number() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
-        const db_inst = await getDb();
-        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-        
-        await db_inst.delete(students).where(eq(students.id, input.moderatorId));
+        await deleteStudentFromDb(input.moderatorId);
         return { success: true };
       }),
+
+    getNotifications: studentProcedure.query(async ({ ctx }) => {
+      if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
+      const db_inst = await getDb();
+      if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+
+      const { inArray, desc } = await import("drizzle-orm");
+      const notifications = await db_inst
+        .select()
+        .from(adminNotifications)
+        .where(inArray(adminNotifications.type, ['NEW_STUDENT', 'NEW_FILE', 'SYSTEM_ERROR']))
+        .orderBy(desc(adminNotifications.createdAt))
+        .limit(50);
+      
+      return notifications;
+    }),
+
+    markNotificationAsRead: studentProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ input, ctx }) => {
+        if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
+        const db_inst = await getDb();
+        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+
+        await db_inst
+          .delete(adminNotifications)
+          .where(eq(adminNotifications.id, input.id));
+        return { success: true };
+      }),
+
+    markAllNotificationsAsRead: studentProcedure.mutation(async ({ ctx }) => {
+      if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
+      const db_inst = await getDb();
+      if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+
+      await db_inst
+        .delete(adminNotifications);
+      return { success: true };
+    }),
   }),
 
   announcements: router({
@@ -859,6 +1134,64 @@ export const appRouter = router({
   }),
 
   files: router({
+    getMyPrivateFiles: studentProcedure.query(async ({ ctx }) => {
+      const { getDb } = await import("./db");
+      const db_inst = await getDb();
+      if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const { academicFiles } = await import("../drizzle/schema");
+      const { eq, and, desc } = await import("drizzle-orm");
+      
+      const files = await db_inst.select()
+        .from(academicFiles)
+        .where(
+          and(
+            eq(academicFiles.uploadedByStudentID, ctx.student.studentDbId as number),
+            eq(academicFiles.visibility, "private")
+          )
+        )
+        .orderBy(desc(academicFiles.id));
+      return files;
+    }),
+    makePublic: studentProcedure
+      .input(z.object({ fileId: z.number() }))
+      .mutation(async ({ input, ctx }) => {
+        const { getDb } = await import("./db");
+        const db_inst = await getDb();
+        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const { academicFiles } = await import("../drizzle/schema");
+        const { eq } = await import("drizzle-orm");
+        
+        const file = await getAcademicFileById(input.fileId);
+        if (!file || file.uploadedByStudentID !== ctx.student.studentDbId) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "لا تملك صلاحية تعديل هذا الملف" });
+        }
+        
+        await db_inst.update(academicFiles)
+          .set({ visibility: "public", isApproved: false, status: "pending" })
+          .where(eq(academicFiles.id, input.fileId));
+        return { success: true };
+      }),
+    deleteMyPrivateFile: studentProcedure
+      .input(z.object({ fileId: z.number() }))
+      .mutation(async ({ input, ctx }) => {
+        const { getDb } = await import("./db");
+        const db_inst = await getDb();
+        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const { academicFiles } = await import("../drizzle/schema");
+        const { eq } = await import("drizzle-orm");
+        
+        const file = await getAcademicFileById(input.fileId);
+        if (!file || file.uploadedByStudentID !== ctx.student.studentDbId || file.visibility !== "private") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "لا تملك صلاحية لحذف هذا الملف" });
+        }
+        
+        if (file.fileKey) {
+          await storageDelete(file.fileKey);
+        }
+        
+        await db_inst.delete(academicFiles).where(eq(academicFiles.id, input.fileId));
+        return { success: true };
+      }),
     list: optionalStudentProcedure
       .input(
         z.object({
@@ -870,7 +1203,7 @@ export const appRouter = router({
           doctorName: z.string().optional(),
           limit: z.number().default(20),
           offset: z.number().default(0),
-        })
+        }).optional()
       )
       .query(async ({ input, ctx }) => {
         const viewerId =
@@ -880,15 +1213,15 @@ export const appRouter = router({
         const files = await getAllAcademicFiles(
           false,
           viewerId,
-          input.limit,
-          input.offset,
+          input?.limit ?? 12,
+          input?.offset ?? 0,
           {
-            search: input.search,
-            fileType: input.fileType,
-            year: input.year,
-            subject: input.subject,
-            subjects: input.subjects ? input.subjects.split(",") : undefined,
-            doctorName: input.doctorName,
+            search: input?.search,
+            fileType: input?.fileType,
+            year: input?.year,
+            subject: input?.subject,
+            subjects: input?.subjects ? input.subjects.split(",") : undefined,
+            doctorName: input?.doctorName,
           }
         );
         let favSet = new Set<number>();
@@ -922,10 +1255,10 @@ export const appRouter = router({
           "image/webp"
         ];
         
-        if (!ALLOWED_MIME_TYPES.includes(input.mimeType)) {
+        if (!(ALLOWED_UPLOAD_MIME_TYPES as readonly string[]).includes(input.mimeType)) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "نوع الملف غير مدعوم" });
         }
-        if (input.fileSize > 50 * 1024 * 1024) { // 50MB limit
+        if (input.fileSize <= 0 || input.fileSize > MAX_UPLOAD_SIZE_BYTES) {
            throw new TRPCError({ code: "BAD_REQUEST", message: "حجم الملف يتجاوز الحد المسموح به (50 ميجابايت)" });
         }
         
@@ -934,13 +1267,12 @@ export const appRouter = router({
           throw new TRPCError({ code: "CONFLICT", message: "هذا الملف موجود مسبقاً في الأرشيف" });
         }
 
-        const student = await getStudentByDbId(ctx.student.studentDbId as number);
-        if (student?.registrationStatus !== 'approved' && !ctx.student.isAdmin) {
-          throw new TRPCError({ code: "UNAUTHORIZED", message: "سيتم تفعيل ميزة رفع الملفات بعد موافقة الإدارة على حسابك." });
+        if (ctx.student.verificationStatus !== 'VERIFIED' && !ctx.student.isAdmin) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "حسابك قيد المراجعة، لا يمكنك رفع الملفات حتى يتم التفعيل من الإدارة." });
         }
 
         const safePrefix = `uploads/${ctx.student.studentDbId}/`;
-        const { url, finalKey } = await storageGetSignedPutUrl(`${safePrefix}${input.fileName}`, input.mimeType);
+        const { url, finalKey } = await storageGetSignedPutUrl(`${safePrefix}${input.fileName}`, input.mimeType, input.fileSize);
         return { uploadUrl: url, fileKey: finalKey };
       }),
 
@@ -961,6 +1293,7 @@ export const appRouter = router({
           fileSize: z.number(),
           description: z.string().optional(),
           lectureNumber: z.number().nullable().optional(),
+          isPrivate: z.boolean().optional().default(false),
         })
       )
       .mutation(async ({ input, ctx }) => {
@@ -976,16 +1309,29 @@ export const appRouter = router({
            throw new TRPCError({ code: "NOT_FOUND", message: "لم يتم العثور على الملف الفعلي في التخزين، يرجى إعادة الرفع" });
         }
         if (headInfo.contentLength !== undefined && headInfo.contentLength !== input.fileSize) {
+           await storageDelete(input.fileKey);
            throw new TRPCError({ code: "BAD_REQUEST", message: "حجم الملف لا يتطابق مع الحجم المرفوع فعلياً" });
         }
         if (headInfo.contentType !== undefined && headInfo.contentType !== input.mimeType) {
+           await storageDelete(input.fileKey);
            throw new TRPCError({ code: "BAD_REQUEST", message: "نوع الملف الفعلي لا يطابق النوع المصرح به" });
+        }
+
+        // 2.b Read first bytes from B2 and verify magic bytes match declared MIME type
+        const firstBytes = await storageGetFirstBytes(input.fileKey, 4100);
+        const magicValid = await verifyMagicBytes(firstBytes, input.mimeType);
+        if (!magicValid) {
+           await storageDelete(input.fileKey);
+           throw new TRPCError({
+             code: "BAD_REQUEST",
+             message: "محتوى الملف الفعلي (Magic Bytes) لا يطابق النوع المعلن، تم حذف الملف.",
+           });
         }
 
         // 3. Dedup check (to protect against race conditions)
         const dupCheck = await getFileByHash(input.fileHash);
         if (dupCheck) {
-           throw new TRPCError({ code: "CONFLICT", message: "هذا الملف موجود مسبقاً في الأرشيف" });
+           return { duplicate: true, existingFileId: dupCheck.id };
         }
 
         const descParts = [input.description, input.semester ? `الفصل: ${input.semester}` : ""].filter(
@@ -995,6 +1341,36 @@ export const appRouter = router({
         const userInDb = typeof ctx.student.studentDbId === "number" ? await getStudentByDbId(ctx.student.studentDbId) : null;
         const reallyIsAdmin = userInDb?.role === "admin";
         
+        let visibility: "public" | "private" | "unlisted" = "public";
+        let finalIsApproved = reallyIsAdmin;
+        let finalStatus: "pending" | "approved" | "rejected" | "flagged" | "uploading" | "processing" | "failed" | "ready" = reallyIsAdmin ? "approved" : "pending";
+
+        if (input.isPrivate) {
+          const { getDb } = await import("./db");
+          const db_inst = await getDb();
+          if (db_inst) {
+            const { academicFiles } = await import("../drizzle/schema");
+            const { eq, and, sql } = await import("drizzle-orm");
+            const result = await db_inst.select({ count: sql<number>`count(*)` })
+              .from(academicFiles)
+              .where(
+                and(
+                  eq(academicFiles.uploadedByStudentID, ctx.student.studentDbId as number),
+                  eq(academicFiles.visibility, "private")
+                )
+              );
+            if (result[0].count >= 3) {
+              throw new TRPCError({
+                code: "FORBIDDEN",
+                message: "لقد وصلت للحد المسموح للملفات الخاصة (الحد الأقصى: 3 ملفات). احذف ملفاً خاصاً لإضافة ملف آخر."
+              });
+            }
+          }
+          visibility = "private";
+          finalIsApproved = true;
+          finalStatus = "approved";
+        }
+
         const fileUrl = `https://${process.env.B2_BUCKET_NAME}.s3.${process.env.B2_REGION}.backblazeb2.com/${input.fileKey}`;
 
         try {
@@ -1016,18 +1392,28 @@ export const appRouter = router({
             uploadedByStudentID: ctx.student.studentDbId as number,
             isApproved: reallyIsAdmin,
             status: reallyIsAdmin ? "approved" : "pending",
-            failReason: null
+            failReason: null,
+            source: ctx.student.role === "professor" ? "professor" : "student"
           } as Parameters<typeof createAcademicFile>[0]);
 
           const newFile = await getFileByHash(input.fileHash);
           const db = await getDb();
           
-          if (newFile && input.mimeType.startsWith("image/")) {
+          if (newFile && (input.mimeType.startsWith("image/") || input.mimeType === "application/pdf")) {
              const { aiJobs } = await import("../drizzle/schema");
              await db.insert(aiJobs).values({
                fileId: newFile.id,
                status: "pending",
              } as any);
+          }
+
+          if (newFile && !reallyIsAdmin) {
+            await db.insert(adminNotifications).values({
+              type: "NEW_FILE",
+              title: "ملف جديد بانتظار الاعتماد",
+              message: `تم رفع ملف جديد بعنوان "${input.fileName}" في مادة ${input.subject} وهو بانتظار مراجعتك.`,
+              referenceId: newFile.id.toString(),
+            });
           }
 
           return { 
@@ -1157,25 +1543,64 @@ export const appRouter = router({
         return { success: true };
       }),
 
+    preview: publicProcedure
+      .input(z.object({ fileId: z.number() }))
+      .query(async ({ input, ctx }) => {
+        const file = await getAcademicFileById(input.fileId);
+        if (!file) throw new TRPCError({ code: "NOT_FOUND", message: "الملف غير موجود" });
+
+        if (!file.isApproved || file.status !== "approved") {
+          let isAllowed = false;
+          const token = ctx.req?.headers?.authorization?.replace("Bearer ", "") || (ctx.req?.headers?.cookie?.match(/(?:^|;\s*)auth_token=([^;]*)/)?.[1]);
+          if (token) {
+            try {
+              const payload = verifyToken(token) as any;
+              if (payload && (payload.role === "admin" || payload.role === "moderator" || payload.isModerator || payload.openId === ENV.ownerOpenId || file.uploadedByStudentID === payload.studentDbId)) {
+                isAllowed = true;
+              }
+            } catch (e) {}
+          }
+          if (!isAllowed) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "غير مصرح بمعاينة ملف قيد المراجعة" });
+          }
+        }
+        
+        // No increment for preview
+        const signedUrl = await storageGetSignedUrl(file.fileKey);
+        
+        if (!signedUrl) {
+          throw new TRPCError({ 
+            code: "INTERNAL_SERVER_ERROR", 
+            message: "فشل في توليد رابط المعاينة، يرجى المحاولة لاحقاً" 
+          });
+        }
+
+        return { 
+          success: true, 
+          url: signedUrl, 
+          fileName: file.fileName 
+        };
+      }),
+
     download: publicProcedure
       .input(z.object({ fileId: z.number() }))
       .mutation(async ({ input, ctx }) => {
         const file = await getAcademicFileById(input.fileId);
         if (!file) throw new TRPCError({ code: "NOT_FOUND", message: "الملف غير موجود" });
 
-        if (!file.isApproved) {
+        if (!file.isApproved || file.status !== "approved") {
           let isAllowed = false;
           const token = ctx.req?.headers?.authorization?.replace("Bearer ", "") || (ctx.req?.headers?.cookie?.match(/(?:^|;\s*)auth_token=([^;]*)/)?.[1]);
           if (token) {
             try {
               const payload = verifyToken(token) as any;
-              if (payload && (payload.role === "admin" || payload.openId === ENV.ownerOpenId || file.uploadedByStudentID === payload.studentDbId)) {
+              if (payload && (payload.role === "admin" || payload.role === "moderator" || payload.isModerator || payload.openId === ENV.ownerOpenId || file.uploadedByStudentID === payload.studentDbId)) {
                 isAllowed = true;
               }
             } catch (e) {}
           }
           if (!isAllowed) {
-            throw new TRPCError({ code: "NOT_FOUND", message: "الملف غير موجود أو قيد المراجعة" });
+            throw new TRPCError({ code: "FORBIDDEN", message: "غير مصرح بمعاينة ملف قيد المراجعة" });
           }
         }
         
@@ -1259,28 +1684,7 @@ export const appRouter = router({
       }),
   }),
 
-  comments: router({
-    add: studentProcedure
-      .input(z.object({ fileID: z.number(), text: z.string() }))
-      .mutation(async ({ input, ctx }) => {
-        await addCommentToDb({
-          fileID: input.fileID,
-          text: sanitize(input.text),
-          studentID: ctx.student.studentDbId as number,
-        });
-        return { success: true };
-      }),
-    list: publicProcedure
-      .input(z.object({ fileID: z.number() }))
-      .query(async ({ input }) => {
-        const comments = await getCommentsByFileId(input.fileID);
-        return comments.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() }));
-      }),
-    myComments: studentProcedure.query(async ({ ctx }) => {
-      const list = await getStudentComments(ctx.student.studentDbId as number);
-      return list.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() }));
-    }),
-  }),
+
 
   stats: statsRouter,
 
@@ -1402,16 +1806,13 @@ export const appRouter = router({
     }),
   }),
 
-  notifications: router({
-    getUnreadNotifications: studentProcedure.query(async ({ ctx }) => {
-      const notes = await getUnreadNotifications(ctx.student.studentDbId as number);
-      return notes.map((n) => ({ ...n, createdAt: n.createdAt.toISOString() }));
-    }),
-    markAsRead: studentProcedure.mutation(async ({ ctx }) => {
-      await markNotificationsAsRead(ctx.student.studentDbId as number);
-      return { success: true };
-    }),
-  }),
+  notifications: notificationsRouter,
+  collections: collectionsRouter,
+  comments: commentsRouter,
+  reviews: reviewsRouter,
+  citations: citationsRouter,
+  analytics: analyticsRouter,
+  professor: professorRouter,
 });
 
 export type AppRouter = typeof appRouter;

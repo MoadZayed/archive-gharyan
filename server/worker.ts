@@ -1,9 +1,12 @@
-import { getDb } from "./db";
+import { getDb } from "./db.ts";
 import { Worker, isMainThread } from "worker_threads";
 import { eq, and, asc } from "drizzle-orm";
-import { aiJobs, academicFiles, notifications } from "../drizzle/schema";
-import { invokeLLM } from "./_core/llm";
-import { storageGetSignedUrl } from "./storage";
+import { aiJobs, academicFiles, notifications } from "../drizzle/schema.ts";
+import { invokeLLM } from "./_core/llm.ts";
+import { storageGetSignedUrl } from "./storage.ts";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const pdfParse = require("pdf-parse");
 
 function extractAssistantText(result: any): string {
   const raw = result.choices[0]?.message?.content;
@@ -23,17 +26,20 @@ async function processNextJob() {
 
   try {
     const now = new Date();
-    const staleTime = new Date(now.getTime() - 15 * 60 * 1000); // 15 minutes ago
+    const staleTime = new Date(now.getTime() - 10 * 60 * 1000); // 10 minutes ago
 
-    // 1. Find a pending job OR a stuck processing job
-    const { or, lt } = await import("drizzle-orm");
+    // 1. Reset any job stuck in 'processing' for more than 10 minutes back to 'pending'
+    const { lt } = await import("drizzle-orm");
+    await db
+      .update(aiJobs)
+      .set({ status: "pending", lockedAt: null })
+      .where(and(eq(aiJobs.status, "processing"), lt(aiJobs.lockedAt, staleTime)));
+
+    // 2. Find the oldest pending job
     const [job] = await db
       .select()
       .from(aiJobs)
-      .where(or(
-        eq(aiJobs.status, "pending"),
-        and(eq(aiJobs.status, "processing"), lt(aiJobs.lockedAt, staleTime))
-      ))
+      .where(eq(aiJobs.status, "pending"))
       .orderBy(asc(aiJobs.createdAt))
       .limit(1);
 
@@ -68,40 +74,95 @@ async function processNextJob() {
 
     console.log(`🤖 [AI Worker] Processing file ${file.id} (${file.fileName})...`);
 
-    // 4. Generate presigned URL for the LLM to access the image
+    // 4. Generate presigned URL for the LLM or worker to access the file
     const signedUrl = await storageGetSignedUrl(file.fileKey, 3600);
 
-    // 5. Invoke LLM
-    const result = await invokeLLM({
-      messages: [
-        {
-          role: "user",
-          content: [
+    let summary = "";
+
+    if (file.mimeType === "application/pdf") {
+       console.log(`📄 [AI Worker] Fetching and parsing PDF...`);
+       const pdfResp = await fetch(signedUrl);
+       if (!pdfResp.ok) throw new Error("Failed to fetch PDF from B2");
+       const arrayBuf = await pdfResp.arrayBuffer();
+       const pdfBuffer = Buffer.from(arrayBuf);
+       
+       const parsedData = await pdfParse(pdfBuffer);
+       let text = parsedData.text || "";
+       
+       // Limit text length to avoid token limits (e.g. 30,000 chars)
+       if (text.length > 30000) {
+          text = text.substring(0, 30000) + "... [تم الاقتطاع]";
+       }
+
+       console.log(`🤖 [AI Worker] Summarizing PDF (${text.length} chars)...`);
+       const result = await invokeLLM({
+          messages: [
             {
-              type: "text",
-              text: "صف محتوى هذه الصورة الأكاديمي باختصار بالعربية (اسم المادة، الموضوع، أو أي معلومات تفيد في أرشفة الملف). اكتب الملخص مباشرة بدون مقدمات.",
-            },
-            {
-              type: "image_url",
-              image_url: {
-                url: signedUrl,
-              },
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: `Analyze this academic content and output EXACTLY a valid JSON object with the following keys:
+- abstract: string (Arabic summary, max 4 lines)
+- keywords: string (JSON string array of 3-5 keywords)
+- language: string ('ar' or 'en')
+Do NOT wrap in markdown code blocks. Just the JSON object.
+\n\nContent:\n${text}`,
+                }
+              ],
             },
           ],
-        },
-      ],
-    });
+        });
+        summary = extractAssistantText(result).trim();
 
-    const summary = extractAssistantText(result).trim();
+    } else if (file.mimeType.startsWith("image/")) {
+       console.log(`🖼️ [AI Worker] Summarizing image...`);
+       const result = await invokeLLM({
+         messages: [
+           {
+             role: "user",
+             content: [
+               {
+                 type: "text",
+                 text: `Analyze this academic image and output EXACTLY a valid JSON object with the following keys:
+- abstract: string (Arabic description, max 4 lines)
+- keywords: string (JSON string array of 3-5 keywords)
+- language: string ('ar' or 'en')
+Do NOT wrap in markdown code blocks. Just the JSON object.`,
+               },
+               {
+                 type: "image_url",
+                 image_url: {
+                   url: signedUrl,
+                 },
+               },
+             ],
+           },
+         ],
+       });
+       summary = extractAssistantText(result).trim();
+    } else {
+       await db.update(aiJobs).set({ status: "failed", errorReason: "Unsupported file type" }).where(eq(aiJobs.id, job.id));
+       return;
+    }
 
-    // 6. Update file description
+    // 6. Parse JSON and update academicFiles
     if (summary) {
-      // Notify uploader with proposal
-      await db.insert(notifications).values({
-        userId: file.uploadedByStudentID,
-        type: "SYSTEM",
-        message: `[AI_PROPOSAL]|${file.id}|${file.fileName}|${summary}`,
-      } as any);
+      try {
+        let cleanJson = summary;
+        if (cleanJson.startsWith('```json')) cleanJson = cleanJson.replace(/```json/g, '').replace(/```/g, '').trim();
+        const parsed = JSON.parse(cleanJson);
+        
+        await db.update(academicFiles).set({
+          abstract: parsed.abstract || null,
+          keywords: typeof parsed.keywords === 'string' ? parsed.keywords : JSON.stringify(parsed.keywords || []),
+          language: parsed.language || 'ar',
+          extractedText: file.mimeType === "application/pdf" ? "تم استخراج النص بواسطة الذكاء الاصطناعي" : null,
+          aiProcessedAt: new Date()
+        }).where(eq(academicFiles.id, file.id));
+      } catch (e) {
+        console.error("Failed to parse AI output:", summary);
+      }
     }
 
     // 7. Mark as completed
@@ -121,30 +182,26 @@ async function processNextJob() {
   }
 }
 
-let workerInstance: Worker | null = null;
+let aiWorkerInterval: NodeJS.Timeout | null = null;
 
 export function startAIWorker() {
-  if (workerInstance) return;
-  console.log("🚀 [AI Worker] Starting background job processor in separate thread...");
+  if (aiWorkerInterval) return;
+  console.log("🚀 [AI Worker] Starting background job processor in main thread...");
   
-  workerInstance = new Worker(new URL(import.meta.url));
-  
-  workerInstance.on('error', (err) => {
-    console.error("❌ [AI Worker Thread Error]:", err);
-  });
-  
-  workerInstance.on('exit', (code) => {
-    if (code !== 0) {
-      console.error(`❌ [AI Worker Thread] stopped with exit code ${code}`);
+  aiWorkerInterval = setInterval(async () => {
+    try {
+      await processNextJob();
+    } catch (err) {
+      console.error("❌ [AI Worker Loop Error]:", err);
     }
-  });
+  }, 10000);
 }
 
 export function stopAIWorker() {
-  if (workerInstance) {
-    workerInstance.terminate();
-    workerInstance = null;
-    console.log("🛑 [AI Worker Thread] Stopped.");
+  if (aiWorkerInterval) {
+    clearInterval(aiWorkerInterval);
+    aiWorkerInterval = null;
+    console.log("🛑 [AI Worker] Stopped.");
   }
 }
 

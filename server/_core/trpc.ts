@@ -1,14 +1,47 @@
 import { NOT_ADMIN_ERR_MSG, UNAUTHED_ERR_MSG } from '@shared/const';
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
+import { ZodError } from "zod";
 import type { TrpcContext } from "./context";
+import { enforceAuthRateLimit } from "./authRateLimit";
+
+export const GENERIC_SERVER_ERROR_MSG = "حدث خطأ في الخادم، حاول لاحقاً";
 
 const t = initTRPC.context<TrpcContext>().create({
   transformer: superjson,
+  errorFormatter({ shape, error }) {
+    const isZod = error.cause instanceof ZodError;
+    const isInternal = error.code === "INTERNAL_SERVER_ERROR";
+
+    const safeMessage = isZod
+      ? shape.message
+      : isInternal
+        ? GENERIC_SERVER_ERROR_MSG
+        : shape.message;
+
+    const { stack: _stack, ...safeData } = shape.data;
+
+    return {
+      ...shape,
+      message: safeMessage,
+      data: {
+        ...(safeData as Omit<typeof shape.data, "stack">),
+        zodError: isZod ? (error.cause as ZodError).flatten() : null,
+      },
+    };
+  },
 });
 
+// Runs once per procedure — including each procedure inside a batched request.
+const authRateLimit = t.middleware(async ({ ctx, path, next }) => {
+  enforceAuthRateLimit(ctx.req, path);
+  return next();
+});
+
+const baseProcedure = t.procedure.use(authRateLimit);
+
 export const router = t.router;
-export const publicProcedure = t.procedure;
+export const publicProcedure = baseProcedure;
 
 const requireUser = t.middleware(async opts => {
   const { ctx, next } = opts;
@@ -25,9 +58,9 @@ const requireUser = t.middleware(async opts => {
   });
 });
 
-export const protectedProcedure = t.procedure.use(requireUser);
+export const protectedProcedure = baseProcedure.use(requireUser);
 
-export const adminProcedure = t.procedure.use(
+export const adminProcedure = baseProcedure.use(
   t.middleware(async opts => {
     const { ctx, next } = opts;
 

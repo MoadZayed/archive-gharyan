@@ -13,15 +13,32 @@ import { fileURLToPath } from "url";
 import { setupVite, serveStatic } from "./_core/vite";
 import * as db from "./db";
 import { startAIWorker } from "./worker";
+import { storageGetSignedUrl, storageHeadObject } from "./storage";
+
+import helmet from "helmet";
+import rateLimit from "express-rate-limit";
+
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const IS_PROD = process.env.NODE_ENV === "production";
+
 const ALLOWED_ORIGINS = [
-  "http://localhost:5173",
-  "http://localhost:4001",
-  "http://127.0.0.1:5173",
-  "http://127.0.0.1:4001",
+  ...(IS_PROD
+    ? []
+    : [
+        "http://localhost:5173",
+        "http://localhost:5174",
+        "http://localhost:5175",
+        "http://localhost:4001",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5174",
+        "http://127.0.0.1:5175",
+        "http://127.0.0.1:4001",
+      ]),
   process.env.FRONTEND_URL,
   "https://archiveitgharyan-moadzayeds-projects.vercel.app"
 ].filter(Boolean) as string[];
@@ -31,6 +48,27 @@ async function startServer() {
     console.log("🚀 [Startup] Initializing GITA Engine...");
     const app = express();
     const server = createServer(app);
+
+    // ✅ Trust the first proxy hop (Railway/Render). Without this, req.ip is the
+    // proxy's IP and every user would share one rate-limit bucket.
+    app.set("trust proxy", 1);
+
+    // ✅ Security Headers (CSP disabled temporarily until a policy is defined)
+    app.use(helmet({
+      contentSecurityPolicy: false,
+      crossOriginResourcePolicy: false, // Allow serving images/files cross-origin if needed
+    }));
+
+    // ✅ General API Rate Limiting (per IP)
+    const apiLimiter = rateLimit({
+      windowMs: 15 * 60 * 1000, // 15 minutes
+      max: 300, // 300 requests per IP per window
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: { error: "Too many requests from this IP, please try again later." }
+    });
+    app.use("/api/", apiLimiter);
+
     // ✅ Standard CORS Middleware
     app.use(cors({
       origin: (origin, callback) => {
@@ -40,9 +78,10 @@ async function startServer() {
         const isAllowedOrigin = ALLOWED_ORIGINS.indexOf(origin) !== -1;
         const isVercel = origin.endsWith('.vercel.app');
         const isRailway = origin.endsWith('.railway.app');
-        const isLocalLAN = origin.startsWith('http://192.168.') || origin.startsWith('http://10.');
+        const isRender = origin.endsWith('.onrender.com');
+        const isLocalLAN = !IS_PROD && (origin.startsWith('http://192.168.') || origin.startsWith('http://10.'));
         
-        if (isAllowedOrigin || isVercel || isRailway || isLocalLAN) {
+        if (isAllowedOrigin || isVercel || isRailway || isRender || isLocalLAN) {
           callback(null, true);
         } else {
           console.warn(`⚠️ [CORS] Origin ${origin} blocked.`);
@@ -57,6 +96,7 @@ async function startServer() {
     // ✅ Issue 1: Fix Upload Size Limits (Increase to 50MB for large PDFs/Images)
     app.use(express.json({ limit: '50mb' }));
     app.use(express.urlencoded({ limit: '50mb', extended: true }));
+
 
     // ✅ Issue 2 & 3: Serve Static Files and Ensure Directory Existence
     const isRailway = !!process.env.RAILWAY_ENVIRONMENT || !!process.env.RAILWAY_STATIC_URL;
@@ -78,6 +118,9 @@ async function startServer() {
     }));
     console.log(`📂 [Static] Serving uploads from: ${UPLOAD_DIR}`);
 
+    const cookieParser = require("cookie-parser");
+    app.use(cookieParser());
+
     // ✅ Direct HTTP download route — avoids tRPC overhead and CORS issues
     app.get("/api/files/download/:fileId", async (req, res) => {
       try {
@@ -92,13 +135,58 @@ async function startServer() {
           return;
         }
 
-        // Resolve the actual file path
-        let filePath: string;
+        // Increment download counter (fire-and-forget)
+        db.incrementFileDownloads(fileId).catch(() => {});
+
+        // Visibility & Pending Status Check (pending files are restricted to owner or admin/moderator)
+        const isPendingOrUnapproved = !file.isApproved || file.status !== "approved";
+        if ((file as any).visibility === "private" || isPendingOrUnapproved) {
+           const token =
+             req.headers.authorization?.replace("Bearer ", "") ||
+             req.cookies?.auth_token;
+           if (!token) {
+             res.status(403).json({ error: isPendingOrUnapproved ? "غير مصرح بتحميل ملف قيد المراجعة" : "هذا الملف خاص، يرجى تسجيل الدخول" });
+             return;
+           }
+           const { verifyToken } = require("./auth");
+           const decoded = verifyToken(token);
+           if (!decoded) {
+             res.status(403).json({ error: "جلسة غير صالحة أو غير مصرح بالوصول" });
+             return;
+           }
+           const isModeratorOrAdmin = decoded.role === "admin" || decoded.role === "moderator" || decoded.isModerator || decoded.studentDbId === -1 || decoded.studentDbId === "super-admin";
+           const isOwner = decoded.studentDbId === file.uploadedByStudentID;
+           if ((file as any).visibility === "private" && decoded.role !== "admin" && decoded.studentDbId !== -1 && decoded.studentDbId !== "super-admin" && !isOwner) {
+             res.status(403).json({ error: "هذا الملف خاص بصاحبه فقط" });
+             return;
+           }
+           if (isPendingOrUnapproved && !isModeratorOrAdmin && !isOwner) {
+             res.status(403).json({ error: "غير مصرح بتحميل ملف قيد المراجعة" });
+             return;
+           }
+        }
+
+        // Try B2 Cloud first if fileKey exists
         if (file.fileKey && !file.fileKey.startsWith("http")) {
-          filePath = path.join(UPLOAD_DIR, file.fileKey);
-        } else if (file.fileUrl.startsWith("/uploads/")) {
+           try {
+              const head = await storageHeadObject(file.fileKey);
+              if (head.exists) {
+                 const signedUrl = await storageGetSignedUrl(file.fileKey);
+                 res.redirect(302, signedUrl);
+                 return;
+              }
+           } catch (s3Err) {
+              console.error(`❌ [Download] Error checking B2 for key: ${file.fileKey}`, s3Err);
+           }
+        }
+
+        // Fallback for older local files
+        let filePath: string;
+        if (file.fileUrl.startsWith("/uploads/")) {
           const key = file.fileUrl.replace("/uploads/", "");
           filePath = path.join(UPLOAD_DIR, key);
+        } else if (file.fileKey && !file.fileKey.startsWith("http")) {
+          filePath = path.join(UPLOAD_DIR, file.fileKey);
         } else {
           // External URL — redirect
           res.redirect(302, file.fileUrl);
@@ -110,9 +198,6 @@ async function startServer() {
           res.status(404).json({ error: "الملف غير موجود على الخادم. يرجى التواصل مع الإدارة." });
           return;
         }
-
-        // Increment download counter (fire-and-forget)
-        db.incrementFileDownloads(fileId).catch(() => {});
 
         // Force download by setting headers explicitly
         res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(file.fileName)}"`);
@@ -133,6 +218,47 @@ async function startServer() {
       }
     });
 
+    // ✅ RSS Feed Route
+    app.get("/api/rss/public-files", async (req, res) => {
+      try {
+        const { academicFiles } = require("../drizzle/schema");
+        const { desc, eq, and } = require("drizzle-orm");
+        const dbInstance = await db.getDb();
+        const files = await dbInstance.select().from(academicFiles)
+          .where(and(eq(academicFiles.status, "approved"), eq((academicFiles as any).visibility, "public")))
+          .orderBy(desc(academicFiles.createdAt))
+          .limit(20);
+
+        let rss = `<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0">
+<channel>
+  <title>GITA Academic Archive - أحدث الملفات</title>
+  <link>${process.env.FRONTEND_URL || "https://gita.example.com"}</link>
+  <description>أحدث الملفات الأكاديمية المضافة إلى الأرشيف</description>`;
+        
+        files.forEach((f: any) => {
+          rss += `
+  <item>
+    <title><![CDATA[${f.title || f.fileName}]]></title>
+    <link>${process.env.FRONTEND_URL || "https://gita.example.com"}/files/${f.id}</link>
+    <description><![CDATA[${f.abstract || f.description || ""}]]></description>
+    <pubDate>${new Date(f.createdAt).toUTCString()}</pubDate>
+    <guid>${f.id}</guid>
+  </item>`;
+        });
+        
+        rss += `
+</channel>
+</rss>`;
+        
+        res.set("Content-Type", "application/rss+xml");
+        res.send(rss);
+      } catch (err) {
+        console.error("❌ [RSS Error]:", err);
+        res.status(500).send("Internal Server Error");
+      }
+    });
+
     // ✅ Health check (before tRPC so it's always reachable)
     app.get('/api/health', (req, res) => {
       res.json({ 
@@ -145,6 +271,20 @@ async function startServer() {
     console.log("📂 [Startup] Registering OAuth Routes...");
     registerOAuthRoutes(app);
 
+    // ✅ Strict auth rate limiting (10 / 15 min per IP) is enforced inside tRPC
+    // (server/_core/authRateLimit.ts) so batched calls like
+    // /api/trpc/auth.login,files.list cannot bypass it.
+
+    // ✅ Rate Limiting for Uploads
+    const uploadLimiter = rateLimit({
+      windowMs: 60 * 60 * 1000, // 1 hour
+      max: 20, // Limit to 20 uploads per hour
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: { error: { message: "تجاوزت الحد المسموح برفع الملفات، يرجى المحاولة بعد ساعة.", code: "TOO_MANY_REQUESTS" } }
+    });
+    app.use('/api/trpc/files.createUploadIntent', uploadLimiter);
+
     // ✅ tRPC Middleware
     console.log("🔗 [Startup] Setting up tRPC Middleware...");
     app.use(
@@ -152,6 +292,9 @@ async function startServer() {
       createExpressMiddleware({
         router: appRouter,
         createContext,
+        batching: {
+          enabled: true,
+        },
         onError({ error, path }) {
           if (error.code !== "UNAUTHORIZED" && error.code !== "FORBIDDEN") {
             console.error(`❌ [tRPC Error] at "${path}":`, error.message);
@@ -183,6 +326,28 @@ async function startServer() {
       console.log("🚀 [Production] Running as API-only backend. Static serving is handled by Vercel.");
     }
 
+    // ✅ Swagger UI
+    const swaggerUi = require('swagger-ui-express');
+    const { readFileSync } = require('fs');
+    try {
+      const swaggerDocument = JSON.parse(readFileSync('./server/swagger.json', 'utf8'));
+      app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
+      console.log("📝 [Docs] Swagger UI ready at /api/docs");
+    } catch (err) {
+      console.log("⚠️ [Docs] swagger.json not found, skipping Swagger UI.");
+    }
+
+    // ✅ 404 Handler
+    app.use((req, res, next) => {
+      res.status(404).json({ error: "المسار غير موجود (404 Not Found)" });
+    });
+
+    // ✅ Global Error Handler
+    app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+      console.error("🔥 [Global Error Handler]:", err);
+      res.status(err.status || 500).json({ error: err.message || "حدث خطأ داخلي في الخادم" });
+    });
+
     // ✅ Bind strictly to IPv4 on port 4001
     const PORT = Number(process.env.PORT) || 4001;
 
@@ -198,6 +363,10 @@ async function startServer() {
 
     // Start background jobs
     startAIWorker();
+
+    // ✅ Initialize WebSockets
+    const { initWsManager } = require('./ws');
+    initWsManager(server);
 
     server.listen({ port: PORT, host: "0.0.0.0" }, () => {
       console.log(`✨ [Ready] Backend → http://0.0.0.0:${PORT}`);

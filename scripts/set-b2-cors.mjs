@@ -3,7 +3,7 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
-const { B2_APPLICATION_KEY_ID, B2_APPLICATION_KEY, B2_BUCKET_NAME, B2_ENDPOINT, B2_REGION, VITE_APP_URL } = process.env;
+const { B2_APPLICATION_KEY_ID, B2_APPLICATION_KEY, B2_BUCKET_NAME, B2_ENDPOINT, B2_REGION, FRONTEND_URL } = process.env;
 
 if (!B2_APPLICATION_KEY_ID || !B2_APPLICATION_KEY || !B2_BUCKET_NAME || !B2_ENDPOINT) {
   console.error("❌ Missing required environment variables: B2_APPLICATION_KEY_ID, B2_APPLICATION_KEY, B2_BUCKET_NAME, or B2_ENDPOINT");
@@ -29,8 +29,8 @@ async function setCors() {
     "https://*.railway.app"
   ];
   
-  if (VITE_APP_URL) {
-    allowedOrigins.push(VITE_APP_URL);
+  if (FRONTEND_URL) {
+    allowedOrigins.push(FRONTEND_URL);
   }
 
   const corsRules = {
