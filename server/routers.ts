@@ -1625,7 +1625,7 @@ export const appRouter = router({
             } catch (e) {}
           }
           if (!isAllowed) {
-            throw new TRPCError({ code: "FORBIDDEN", message: "غير مصرح بمعاينة ملف قيد المراجعة" });
+            throw new TRPCError({ code: "FORBIDDEN", message: "غير مصرح بتحميل ملف قيد المراجعة" });
           }
         }
         
