@@ -152,12 +152,14 @@ export default function ModeratorManagementTab() {
                 </div>
 
                 <div className="flex items-center gap-2 mt-4 border-t pt-4">
-                  <Switch 
-                    checked={!isLocked} 
-                    onCheckedChange={(checked) => toggleMutation.mutate({ moderatorId: mod.id, isActive: checked })} 
-                    disabled={toggleMutation.isPending}
-                  />
-                  <span className="text-xs font-bold ml-auto">تفعيل الحساب</span>
+                  <label className="flex items-center gap-2 cursor-pointer ml-auto">
+                    <Switch 
+                      checked={!isLocked} 
+                      onCheckedChange={(checked) => toggleMutation.mutate({ moderatorId: mod.id, isActive: checked })} 
+                      disabled={toggleMutation.isPending}
+                    />
+                    <span className="text-xs font-bold">تفعيل الحساب</span>
+                  </label>
                   
                   <Button variant="outline" size="sm" onClick={() => openEdit(mod)} className="rounded-lg h-8">
                     <Edit className="h-4 w-4 ml-1"/> تعديل

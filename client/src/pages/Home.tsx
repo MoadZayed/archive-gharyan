@@ -32,9 +32,11 @@ export default function Home() {
       <div className="three-background-fallback" />
 
       {/* Floating Theme Toggle */}
-      <ThemeToggle className="fixed top-4 left-4 z-[100]" />
+      <div className="fixed left-4 z-[100]" style={{ top: 'calc(16px + var(--sat))' }}>
+        <ThemeToggle />
+      </div>
 
-      <header className="relative z-50 flex items-center justify-between px-4 md:px-12 py-8 w-full max-w-none mx-auto" dir="ltr">
+      <header className="relative z-50 flex items-center justify-between px-4 md:px-12 pb-8 w-full max-w-none mx-auto" style={{ paddingTop: 'calc(32px + var(--sat))' }} dir="ltr">
         <div></div>
         <Logo style={{ color: 'var(--accent-primary)' }} />
       </header>
@@ -65,7 +67,7 @@ export default function Home() {
               whileTap={{ scale: 0.98 }}
               onClick={() => {
                 window.scrollTo(0, 0);
-                navigate("/register");
+                navigate("/choose-role");
               }}
               className="relative group px-12 md:px-16 py-4 md:py-6 rounded-[2rem] font-black text-[18px] md:text-xl transition-all duration-500 overflow-hidden shadow-[0_10px_30px_rgba(233,30,99,0.3)] border-none w-full sm:w-auto min-h-[56px]"
               style={{ background: 'var(--button-gradient)' }}

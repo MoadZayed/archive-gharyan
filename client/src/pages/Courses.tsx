@@ -63,7 +63,7 @@ export default function Courses() {
   );
 
   return (
-    <div className="space-y-8 p-4 md:p-12 max-w-7xl mx-auto pb-24 md:pb-12" dir="rtl">
+    <div className="space-y-8 p-4 md:p-12 w-full px-4 md:px-12 lg:px-20 mx-auto pb-24 md:pb-12" dir="rtl">
       <Navbar />
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 pt-[100px] md:pt-[40px]">
         <div>
@@ -78,10 +78,10 @@ export default function Courses() {
         <div className="flex gap-3 w-full md:w-auto">
           <Button 
             onClick={() => setIsDialogOpen(true)}
-            className="rounded-[14px] min-h-[44px] h-[52px] px-6 font-black gap-2 shadow-[0_10px_30px_rgba(233,30,99,0.2)] flex-1 md:flex-none border-none"
+            className="rounded-[14px] min-h-[56px] min-touch-target px-6 font-black gap-2 shadow-[0_10px_30px_rgba(233,30,99,0.2)] flex-1 md:flex-none border-none"
             style={{ background: 'var(--button-gradient)', color: 'white' }}
           >
-            <Plus size={18} />
+            <Plus size={24} />
             إضافة مادة
           </Button>
         </div>
@@ -141,9 +141,9 @@ export default function Courses() {
                         variant="ghost"
                         size="icon"
                         onClick={() => handleRemoveCourse(courseName)}
-                        className="text-red-500 hover:text-red-600 min-h-[44px] min-w-[44px] hover:bg-[rgba(239,68,68,0.1)] rounded-[14px]"
+                        className="text-red-500 hover:text-red-600 min-h-[56px] min-w-[56px] min-touch-target hover:bg-[rgba(239,68,68,0.1)] rounded-[14px]"
                       >
-                        <Trash2 size={18} />
+                        <Trash2 size={24} />
                       </Button>
                     </div>
                     <h3 className="font-black text-lg mb-1" style={{ color: 'var(--text-primary)' }}>{courseName}</h3>
@@ -186,11 +186,11 @@ export default function Courses() {
                 <div 
                   key={course.code}
                   onClick={() => handleAddCourse(course.name)}
-                  className="p-4 rounded-[14px] border cursor-pointer transition-all flex justify-between items-center hover:scale-[1.02]"
+                  className="p-4 min-h-[56px] min-touch-target rounded-[14px] border cursor-pointer transition-all flex justify-between items-center hover:scale-[1.02]"
                   style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)' }}
                 >
                   <div>
-                    <p className="font-black text-sm" style={{ color: 'var(--text-primary)' }}>{course.name}</p>
+                    <p className="font-black text-base" style={{ color: 'var(--text-primary)' }}>{course.name}</p>
                     <p className="text-xs" style={{ color: 'var(--text-muted)' }}>{course.code}</p>
                   </div>
                   <Plus size={16} style={{ color: 'var(--accent-primary)' }} />
@@ -200,7 +200,7 @@ export default function Courses() {
           </div>
           
           <DialogFooter className="mt-4">
-            <Button variant="ghost" onClick={() => setIsDialogOpen(false)} className="w-full min-h-[44px] h-[52px] rounded-[14px] font-black hover:bg-[rgba(233,30,99,0.1)] hover:text-[var(--accent-primary)]">
+            <Button variant="ghost" onClick={() => setIsDialogOpen(false)} className="w-full min-h-[56px] min-touch-target rounded-[14px] font-black hover:bg-[rgba(233,30,99,0.1)] hover:text-[var(--accent-primary)] text-base">
               إلغاء
             </Button>
           </DialogFooter>

@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,6 +40,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { COURSES, PROFESSORS } from "@/lib/academicData";
 import { motion, AnimatePresence } from "framer-motion";
@@ -76,6 +84,7 @@ export default function Upload() {
   const [academicYear, setAcademicYear] = useState("2024-2025");
   const [lectureNumber, setLectureNumber] = useState<string>("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [isPrivate, setIsPrivate] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadedFileData, setUploadedFileData] = useState<{key: string, url: string, hash: string, size: number} | null>(null);
   
@@ -88,6 +97,22 @@ export default function Upload() {
   const [duplicateMsg, setDuplicateMsg] = useState<string | null>(null);
   const [starData, setStarData] = useState<{ visible: boolean; count: number }>({ visible: false, count: 0 });
 
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
+  
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
   const createIntentMutation = trpc.files.createUploadIntent.useMutation();
 
   const finalizeMutation = trpc.files.finalizeUpload.useMutation({
@@ -98,7 +123,7 @@ export default function Upload() {
           navigate("/files", { replace: true });
         }, 4000);
       } else {
-        toast.success("تم رفع الملف بنجاح! شكراً لمساهمتك");
+        toast.success("تم استلام الملف وجاري تحليله في الخلفية");
         navigate("/files", { replace: true });
       }
     },
@@ -197,10 +222,13 @@ export default function Upload() {
 
       // 2. Upload to B2 directly via PUT
       setUploadStage("uploading");
+      abortControllerRef.current = new AbortController();
+      
       await axios.put(intent.uploadUrl, fileToUpload, {
         headers: {
           'Content-Type': fileToUpload.type,
         },
+        signal: abortControllerRef.current.signal,
         onUploadProgress: (progressEvent) => {
           if (progressEvent.total) {
             const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total);
@@ -220,14 +248,19 @@ export default function Upload() {
       setShowReviewModal(true);
     } catch (err: any) {
       console.error("Upload Error:", err);
-      if (err.message?.includes("موجود مسبقاً") || err.data?.code === "CONFLICT") {
+      if (err.name === 'CanceledError' || err.message === 'canceled') {
+        toast.error("تم إلغاء الرفع");
+      } else if (!navigator.onLine) {
+        toast.error("لا يوجد اتصال بالإنترنت");
+      } else if (err.message?.includes("موجود مسبقاً") || err.data?.code === "CONFLICT") {
          setDuplicateMsg(err.message || "هذا الملف موجود مسبقاً في الأرشيف وتم رفعه من قبل زميل آخر. شكراً لمبادرتك!");
          setSelectedFile(null);
       } else {
-         toast.error(err.message || "فشل رفع الملف");
+         toast.error(err.message || "فشل رفع الملف، يرجى المحاولة مرة أخرى");
       }
       setIsUploading(false);
       setUploadStage("idle");
+      setUploadProgress(0);
     }
   };
 
@@ -246,17 +279,18 @@ export default function Upload() {
       fileName: selectedFile!.name,
       fileType,
       subject,
-      courseCode,
+      courseCode: courseCode !== subject ? courseCode : undefined,
       year: parseInt(year),
       semester,
       doctorName,
-      description,
+      description: description || undefined,
       academicYear,
       lectureNumber: lectureNumber ? parseInt(lectureNumber) : null,
       fileKey: uploadedFileData.key,
       fileHash: uploadedFileData.hash,
       fileSize: uploadedFileData.size,
       mimeType: selectedFile!.type,
+      isPrivate: isPrivate,
     });
   };
 
@@ -281,7 +315,8 @@ export default function Upload() {
         style={{ backgroundColor: 'var(--accent-tertiary)' }}
       />
 
-      <div className="absolute top-8 left-8 z-50 flex gap-2">
+      <div className="absolute left-4 md:left-8 z-50 flex gap-2" style={{ top: 'calc(1.5rem + var(--sat))' }}>
+        <ThemeToggle />
         <Button 
           variant="outline" 
           size="icon"
@@ -296,9 +331,9 @@ export default function Upload() {
       <motion.div
         initial={{ opacity: 0, scale: 0.95 }}
         animate={{ opacity: 1, scale: 1 }}
-        className="w-full max-w-2xl relative z-10"
+        className="w-full max-w-2xl lg:max-w-3xl relative z-10"
       >
-        <Card className="backdrop-blur-3xl border shadow-[0_20px_50px_rgba(233,30,99,0.1)] rounded-[2.5rem] md:rounded-[3.5rem] p-8 md:p-16 text-center relative overflow-hidden transition-all duration-700" style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}>
+        <Card className="bg-[var(--bg-cards)] border border-[var(--border-pink)] rounded-2xl shadow-2xl p-6 md:p-8 text-center relative overflow-hidden">
           {/* Decorative Glass Inner Glow */}
           <div 
             className="absolute -top-24 -right-24 w-48 h-48 rounded-full blur-3xl opacity-20"
@@ -353,11 +388,26 @@ export default function Upload() {
                 </h1>
                 
                 {isUploading && (
-                  <div className="w-full max-w-xs mt-4 space-y-2">
-                    <Progress value={uploadProgress} className="h-2" style={{ backgroundColor: 'var(--border-pink)' }} />
-                    <p className="text-xs font-black" style={{ color: 'var(--accent-primary)' }}>
-                      {uploadProgress}% اكتمل
+                  <div className="w-full max-w-xs mt-4 space-y-3">
+                    <div className="w-full bg-white/10 rounded-full h-2">
+                      <div 
+                        className="bg-gradient-to-r from-primary to-primary h-2 rounded-full transition-all duration-300"
+                        style={{ width: `${uploadProgress}%` }}
+                      />
+                    </div>
+                    <p className="text-[var(--text-muted)] text-sm text-center">
+                      جاري الرفع... {uploadProgress}%
                     </p>
+                    {uploadStage === "uploading" && (
+                      <Button 
+                        variant="outline" 
+                        size="sm" 
+                        className="w-full mt-2 text-red-400 border-red-500/30 hover:bg-red-500/10"
+                        onClick={() => abortControllerRef.current?.abort()}
+                      >
+                        إلغاء الرفع
+                      </Button>
+                    )}
                   </div>
                 )}
                 
@@ -382,35 +432,37 @@ export default function Upload() {
               </div>
 
               <div className="space-y-8">
-                <label 
-                  className="flex flex-col items-center justify-center border-2 border-dashed rounded-[3rem] p-10 md:p-16 cursor-pointer transition-all group relative overflow-hidden" 
-                  style={{ backgroundColor: 'rgba(233,30,99,0.05)', borderColor: 'var(--border-pink)' }}
-                  onClick={(e) => {
+                <div 
+                  className="border-2 border-dashed border-white/15 rounded-xl p-8 hover:border-primary hover:bg-primary/5 transition-all cursor-pointer flex flex-col items-center gap-3 group relative overflow-hidden" 
+                  onClick={() => {
                     if (user?.registrationStatus !== 'approved' && !user?.isAdmin) {
-                      e.preventDefault();
                       toast.error("عذراً، سيتم تفعيل ميزة رفع الملفات بعد موافقة الإدارة على حسابك.");
+                      return;
                     }
+                    fileInputRef.current?.click();
                   }}
                 >
                   <input 
+                    ref={fileInputRef}
+                    id="file-upload"
                     type="file" 
                     onChange={handleFileChange} 
-                    accept=".pdf,.jpg,.jpeg,.png" 
-                    capture="environment"
+                    accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.zip,.rar,.txt"
+                    multiple
                     className="hidden" 
                   />
                   <div className="flex flex-col items-center text-center">
-                    <div className="w-20 h-20 rounded-[2rem] flex items-center justify-center mb-6 transition-transform group-hover:scale-110" style={{ backgroundColor: 'rgba(233,30,99,0.1)', color: 'var(--accent-primary)' }}>
-                      <Sparkles size={38} />
+                    <div className="w-16 h-16 rounded-full bg-primary/10 border border-primary/30 flex items-center justify-center mb-6 transition-transform group-hover:scale-110 text-primary">
+                      <Sparkles className="w-7 h-7" />
                     </div>
                     <p className="font-black text-xl mb-2" style={{ color: 'var(--text-primary)' }}>
                       اختر ملفك الآن
                     </p>
                     <p className="text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
-                      PDF, JPG, PNG
+                      PDF, DOC, PPT, ZIP, RAR, TXT
                     </p>
                   </div>
-                </label>
+                </div>
               </div>
             </>
           )}
@@ -421,15 +473,15 @@ export default function Upload() {
       <Dialog open={showReviewModal} onOpenChange={setShowReviewModal}>
         <DialogContent 
           onPointerDownOutside={(e) => e.preventDefault()}
-          className="backdrop-blur-3xl border rounded-[3rem] w-[95vw] md:w-full max-w-2xl p-6 md:p-10 overflow-y-auto max-h-[90vh]"
+          className="fixed left-[50%] top-[50%] z-[100] w-[95vw] md:w-[800px] lg:w-[900px] max-w-5xl min-h-[80vh] max-h-[95vh] -translate-x-1/2 -translate-y-1/2 rounded-3xl border p-8 md:p-12 shadow-2xl overflow-y-auto flex flex-col gap-8 custom-scrollbar"
           style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}
           dir="rtl"
         >
-          <DialogHeader className="items-center mb-8 md:mb-10 mt-6 md:mt-0">
+          <DialogHeader className="items-center mt-6 md:mt-0 shrink-0">
             <div className="w-16 h-16 rounded-2xl flex items-center justify-center mb-4 shadow-[0_10px_30px_rgba(233,30,99,0.3)]" style={{ background: 'var(--button-gradient)', color: 'white' }}>
               <CheckCircle2 size={32} />
             </div>
-            <DialogTitle className="text-2xl md:text-3xl font-black" style={{ color: 'var(--text-primary)' }}>
+            <DialogTitle className="text-3xl md:text-4xl font-black" style={{ color: 'var(--text-primary)' }}>
               مراجعة بيانات الملف
             </DialogTitle>
             <DialogDescription className="font-bold text-center" style={{ color: 'var(--text-muted)' }}>
@@ -437,55 +489,56 @@ export default function Upload() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-6 md:space-y-8">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-6 shrink-0 h-fit">
               <div className="space-y-3">
-                <label className="text-[10px] font-black px-4 uppercase tracking-widest" style={{ color: 'var(--text-muted)' }}>نوع الملف</label>
-                <select 
-                  value={fileType} 
-                  onChange={e => setFileType(e.target.value)}
-                  className="w-full h-14 border rounded-[14px] px-6 font-bold outline-none"
-                  style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
-                >
-                  <option value="" disabled>اختر النوع...</option>
-                  <option value="exam_mid">امتحان نصفي</option>
-                  <option value="exam_final">امتحان نهائي</option>
-                  <option value="summary">ملخص</option>
-                  <option value="curriculum">منهج مادة</option>
-                </select>
-                {errors.fileType && <p className="text-red-500 text-[10px] font-black px-4">{errors.fileType}</p>}
+                <label className="block text-[var(--text-primary)] font-bold text-base md:text-lg mb-2">نوع الملف</label>
+                <Select value={fileType} onValueChange={setFileType}>
+                  <SelectTrigger className="w-full min-h-[60px] md:min-h-[64px] min-touch-target text-lg bg-[var(--glass-white)] border border-[var(--border-pink)] text-[var(--text-primary)] rounded-xl px-4 focus:ring-2 focus:ring-primary focus:border-primary data-[placeholder]:text-[var(--text-muted)] font-bold">
+                    <SelectValue placeholder="اختر النوع..." />
+                  </SelectTrigger>
+                  <SelectContent className="bg-[var(--bg-cards)] border border-[var(--border-pink)] text-[var(--text-primary)] rounded-xl overflow-hidden z-[200]">
+                    <SelectItem className="text-[var(--text-primary)] focus:bg-primary/20 hover:bg-primary/10 cursor-pointer" value="exam_mid">امتحان نصفي</SelectItem>
+                    <SelectItem className="text-[var(--text-primary)] focus:bg-primary/20 hover:bg-primary/10 cursor-pointer" value="exam_final">امتحان نهائي</SelectItem>
+                    <SelectItem className="text-[var(--text-primary)] focus:bg-primary/20 hover:bg-primary/10 cursor-pointer" value="summary">ملخص</SelectItem>
+                    <SelectItem className="text-[var(--text-primary)] focus:bg-primary/20 hover:bg-primary/10 cursor-pointer" value="curriculum">منهج مادة</SelectItem>
+                  </SelectContent>
+                </Select>
+                {errors.fileType && <p className="text-red-400 text-xs mt-1">{errors.fileType}</p>}
               </div>
 
-              <div className="space-y-3">
-                <label className="text-[10px] font-black px-4 uppercase tracking-widest" style={{ color: 'var(--text-muted)' }}>اسم المادة</label>
+              <div className="space-y-3 dropdown-container relative !overflow-visible">
+                <label className="block text-[var(--text-primary)] font-bold text-base md:text-lg mb-2">اسم المادة</label>
                 <Popover>
                   <PopoverTrigger asChild>
                     <Button
                       variant="outline"
                       role="combobox"
                       className={cn(
-                        "w-full h-14 justify-between border rounded-[14px] px-6 font-bold text-right",
-                        !subject && "text-muted-foreground"
+                        "bg-[var(--glass-white)] border-[var(--border-pink)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:ring-primary focus-visible:border-primary min-h-[60px] md:min-h-[64px] min-touch-target text-lg w-full rounded-xl px-4 py-3 outline-none transition-all font-black justify-between text-right",
+                        !subject && "text-[var(--text-muted)]"
                       )}
-                      style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
                     >
                       {subject || "ابحث عن مادة..."}
                       <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                     </Button>
                   </PopoverTrigger>
-                  <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0 bg-card border-border rounded-2xl shadow-2xl overflow-hidden">
+                  <PopoverContent 
+                    className="w-[var(--radix-popover-trigger-width)] p-0 bg-[var(--bg-cards)] border border-[var(--border-pink)] shadow-xl rounded-xl overflow-hidden z-[200] pointer-events-auto"
+                    onWheel={(e) => e.stopPropagation()}
+                    onTouchMove={(e) => e.stopPropagation()}
+                  >
                     <Command 
-                      className="bg-transparent"
+                      className="bg-[var(--bg-cards)] text-[var(--text-primary)] [&_[cmdk-input-wrapper]]:bg-[var(--bg-cards)] [&_[cmdk-input-wrapper]]:border-b [&_[cmdk-input-wrapper]]:border-[var(--border-pink)]"
                       filter={(value, search) => {
                         const normalizedValue = normalizeArabic(value.toLowerCase());
                         const normalizedSearch = normalizeArabic(search.toLowerCase());
                         return normalizedValue.includes(normalizedSearch) ? 1 : 0;
                       }}
                     >
-                      <CommandInput placeholder="ابحث بكود أو اسم المادة..." className="h-12" />
-                      <CommandList className="max-h-60 custom-scrollbar">
-                        <CommandEmpty className="p-4 text-xs font-bold text-muted-foreground">لا توجد مادة بهذا الاسم.</CommandEmpty>
-                        <CommandGroup>
+                      <CommandInput placeholder="ابحث بكود أو اسم المادة..." className="bg-[var(--bg-cards)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] h-10" />
+                      <CommandList className="bg-[var(--bg-cards)] max-h-48 overflow-y-auto overscroll-contain touch-pan-y pointer-events-auto">
+                        <CommandEmpty className="text-[var(--text-muted)] py-4 text-center text-sm">لا توجد نتائج</CommandEmpty>
+                        <CommandGroup className="bg-[var(--bg-cards)]">
                           {COURSES.map((c) => {
                             const val = `${c.code} - ${c.name}`;
                             return (
@@ -493,7 +546,7 @@ export default function Upload() {
                                 key={c.code}
                                 value={val}
                                 onSelect={(currentValue) => setSubject(currentValue)}
-                                className="font-bold text-sm cursor-pointer py-3"
+                                className="text-[var(--text-primary)] hover:bg-primary/10 data-[selected=true]:bg-primary/20 cursor-pointer aria-selected:bg-primary/20"
                               >
                                 <Check className={cn("mr-2 h-4 w-4 text-primary", subject === val ? "opacity-100" : "opacity-0")} />
                                 {val}
@@ -505,79 +558,79 @@ export default function Upload() {
                     </Command>
                   </PopoverContent>
                 </Popover>
-                {errors.subject && <p className="text-red-500 text-[10px] font-black px-4">{errors.subject}</p>}
+                {errors.subject && <p className="text-red-400 text-xs mt-1">{errors.subject}</p>}
               </div>
-            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8">
               <div className="space-y-3">
-                <label className="text-[10px] font-black px-4 uppercase tracking-widest" style={{ color: 'var(--text-muted)' }}>السنة</label>
+                <label className="block text-[var(--text-primary)] font-bold text-base md:text-lg mb-2">السنة</label>
                 <Input 
                   type="number"
                   value={year} 
                   onChange={e => setYear(e.target.value)}
-                  className="h-14 border rounded-[14px] font-bold"
-                  style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
+                  className="bg-[var(--glass-white)] border-[var(--border-pink)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:ring-primary focus-visible:border-primary min-h-[60px] md:min-h-[64px] min-touch-target text-lg w-full rounded-xl px-4 font-black"
                 />
               </div>
 
               <div className="space-y-3">
-                <label className="text-[10px] font-black px-4 uppercase tracking-widest" style={{ color: 'var(--text-muted)' }}>الفصل</label>
+                <label className="block text-[var(--text-primary)] font-bold text-base md:text-lg mb-2">الفصل</label>
                 <div className="flex gap-4">
                   {['Spring', 'Fall'].map(s => (
                     <button
                       key={s}
                       onClick={() => setSemester(s)}
-                      className="flex-1 h-14 rounded-[14px] font-black text-sm transition-all border"
-                      style={{ 
-                        backgroundColor: semester === s ? 'var(--accent-primary)' : 'var(--glass-white)', 
-                        borderColor: semester === s ? 'var(--accent-primary)' : 'var(--border-pink)',
-                        color: semester === s ? 'white' : 'var(--text-primary)'
-                      }}
+                      className={cn(
+                        "flex-1 min-h-[60px] md:min-h-[64px] min-touch-target rounded-xl font-black text-lg transition-all",
+                        semester === s 
+                          ? "bg-primary text-[var(--text-primary)]" 
+                          : "bg-[var(--glass-white)] text-[var(--text-muted)] border border-[var(--border-pink)]"
+                      )}
                     >
                       {s === 'Spring' ? 'ربيع' : 'خريف'}
                     </button>
                   ))}
                 </div>
               </div>
-            </div>
 
-            <div className="space-y-3">
-              <label className="text-[10px] font-black px-4 uppercase tracking-widest" style={{ color: 'var(--text-muted)' }}>اسم الدكتور</label>
+
+            <div className="space-y-3 dropdown-container relative !overflow-visible">
+              <label className="block text-[var(--text-primary)] font-bold text-base md:text-lg mb-2">اسم الدكتور</label>
               <Popover>
                 <PopoverTrigger asChild>
                   <Button
                     variant="outline"
                     role="combobox"
                     className={cn(
-                      "w-full h-14 justify-between border rounded-[14px] px-6 font-bold text-right",
-                      !doctorName && "text-muted-foreground"
+                      "bg-[var(--glass-white)] border-[var(--border-pink)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:ring-primary focus-visible:border-primary min-h-[60px] md:min-h-[64px] min-touch-target text-lg w-full rounded-xl px-4 py-3 outline-none transition-all font-black justify-between text-right",
+                      !doctorName && "text-[var(--text-muted)]"
                     )}
-                    style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
                   >
                     {doctorName || "ابحث عن دكتور..."}
                     <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                   </Button>
                 </PopoverTrigger>
-                <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0 bg-card border-border rounded-2xl shadow-2xl overflow-hidden">
+                <PopoverContent 
+                  className="w-[var(--radix-popover-trigger-width)] p-0 bg-[var(--bg-cards)] border border-[var(--border-pink)] shadow-xl rounded-xl overflow-hidden z-[200] pointer-events-auto"
+                  onWheel={(e) => e.stopPropagation()}
+                  onTouchMove={(e) => e.stopPropagation()}
+                >
                   <Command 
-                    className="bg-transparent"
+                    className="bg-[var(--bg-cards)] text-[var(--text-primary)] [&_[cmdk-input-wrapper]]:bg-[var(--bg-cards)] [&_[cmdk-input-wrapper]]:border-b [&_[cmdk-input-wrapper]]:border-[var(--border-pink)]"
                     filter={(value, search) => {
                       const normalizedValue = normalizeArabic(value.toLowerCase());
                       const normalizedSearch = normalizeArabic(search.toLowerCase());
                       return normalizedValue.includes(normalizedSearch) ? 1 : 0;
                     }}
                   >
-                    <CommandInput placeholder="ابحث عن دكتور..." className="h-12" />
-                    <CommandList className="max-h-60 custom-scrollbar">
-                      <CommandEmpty className="p-4 text-xs font-bold text-muted-foreground">لا يوجد دكتور بهذا الاسم.</CommandEmpty>
-                      <CommandGroup>
+                    <CommandInput placeholder="ابحث عن دكتور..." className="bg-[var(--bg-cards)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] h-10" />
+                    <CommandList className="bg-[var(--bg-cards)] max-h-48 overflow-y-auto overscroll-contain touch-pan-y pointer-events-auto">
+                      <CommandEmpty className="text-[var(--text-muted)] py-4 text-center text-sm">لا توجد نتائج</CommandEmpty>
+                      <CommandGroup className="bg-[var(--bg-cards)]">
                         {PROFESSORS.map((p) => (
                           <CommandItem
                             key={p}
                             value={p}
                             onSelect={(v) => setDoctorName(v)}
-                            className="font-bold text-sm cursor-pointer py-3"
+                            className="text-[var(--text-primary)] hover:bg-primary/10 data-[selected=true]:bg-primary/20 cursor-pointer aria-selected:bg-primary/20"
                           >
                             <Check className={cn("mr-2 h-4 w-4 text-primary", doctorName === p ? "opacity-100" : "opacity-0")} />
                             {p}
@@ -588,76 +641,97 @@ export default function Upload() {
                   </Command>
                 </PopoverContent>
               </Popover>
-              {errors.doctorName && <p className="text-red-500 text-[10px] font-black px-4">{errors.doctorName}</p>}
+              {errors.doctorName && <p className="text-red-400 text-xs mt-1">{errors.doctorName}</p>}
             </div>
 
             <div className="space-y-3">
-              <label className="text-[10px] font-black px-4 uppercase tracking-widest" style={{ color: 'var(--text-muted)' }}>رقم الشيت / المحاضرة</label>
-              <select 
-                value={lectureNumber} 
-                onChange={e => setLectureNumber(e.target.value)}
-                className="w-full h-14 border rounded-[14px] px-6 font-bold outline-none"
-                style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
-              >
-                <option value="">غير محدد</option>
-                {Array.from({ length: 15 }, (_, i) => i + 1).map(num => {
-                  const isUploaded = existingLecturesQuery.data?.includes(num);
-                  return (
-                    <option key={num} value={num} className={isUploaded ? "text-green-500 font-black" : ""}>
-                      محاضرة {num} {isUploaded ? " (تم الرفع مسبقاً ✔️)" : ""}
-                    </option>
-                  );
-                })}
-              </select>
-              <p className="text-[10px] font-bold px-4" style={{ color: 'var(--text-muted)' }}>
+              <label className="block text-[var(--text-primary)] font-bold text-base md:text-lg mb-2">رقم الشيت / المحاضرة</label>
+              <Select value={lectureNumber || undefined} onValueChange={(v) => setLectureNumber(v === "none" ? "" : v)}>
+                <SelectTrigger className="w-full min-h-[60px] md:min-h-[64px] min-touch-target text-lg bg-[var(--glass-white)] border border-[var(--border-pink)] text-[var(--text-primary)] rounded-xl px-4 focus:ring-2 focus:ring-primary focus:border-primary data-[placeholder]:text-[var(--text-muted)] font-bold">
+                  <SelectValue placeholder="غير محدد" />
+                </SelectTrigger>
+                <SelectContent className="bg-[var(--bg-cards)] border border-[var(--border-pink)] text-[var(--text-primary)] rounded-xl overflow-hidden z-[200]">
+                  <SelectItem value="none" className="text-[var(--text-primary)] focus:bg-primary/20 hover:bg-primary/10 cursor-pointer">غير محدد</SelectItem>
+                  {Array.from({ length: 15 }, (_, i) => i + 1).map(num => {
+                    const isUploaded = existingLecturesQuery.data?.includes(num);
+                    return (
+                      <SelectItem key={num} value={num.toString()} className={cn("text-[var(--text-primary)] focus:bg-primary/20 hover:bg-primary/10 cursor-pointer", isUploaded && "text-green-400 font-bold")}>
+                        محاضرة {num} {isUploaded ? " (تم الرفع مسبقاً ✔️)" : ""}
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+              <p className="text-[var(--text-muted)] text-sm">
                 تلميح: المحاضرات المميزة بالأخضر تم رفعها مسبقاً من قبل زملائك.
               </p>
             </div>
 
             <div className="space-y-3">
-              <label className="text-[10px] font-black px-4 uppercase tracking-widest" style={{ color: 'var(--text-muted)' }}>السنة الأكاديمية</label>
-              <select 
-                value={academicYear} 
-                onChange={e => setAcademicYear(e.target.value)}
-                className="w-full h-14 border rounded-[14px] px-6 font-bold outline-none"
-                style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
-              >
-                <option value="2023-2024">2023-2024</option>
-                <option value="2024-2025">2024-2025</option>
-                <option value="2025-2026">2025-2026</option>
-                <option value="2026-2027">2026-2027</option>
-              </select>
+              <label className="block text-[var(--text-primary)] font-bold text-base md:text-lg mb-2">السنة الأكاديمية</label>
+              <Select value={academicYear} onValueChange={setAcademicYear}>
+                <SelectTrigger className="w-full min-h-[60px] md:min-h-[64px] min-touch-target text-lg bg-[var(--glass-white)] border border-[var(--border-pink)] text-[var(--text-primary)] rounded-xl px-4 focus:ring-2 focus:ring-primary focus:border-primary data-[placeholder]:text-[var(--text-muted)] font-bold">
+                  <SelectValue placeholder="اختر السنة الأكاديمية" />
+                </SelectTrigger>
+                <SelectContent className="bg-[var(--bg-cards)] border border-[var(--border-pink)] text-[var(--text-primary)] rounded-xl overflow-hidden z-[200]">
+                  <SelectItem value="2023-2024" className="text-[var(--text-primary)] focus:bg-primary/20 hover:bg-primary/10 cursor-pointer">2023-2024</SelectItem>
+                  <SelectItem value="2024-2025" className="text-[var(--text-primary)] focus:bg-primary/20 hover:bg-primary/10 cursor-pointer">2024-2025</SelectItem>
+                  <SelectItem value="2025-2026" className="text-[var(--text-primary)] focus:bg-primary/20 hover:bg-primary/10 cursor-pointer">2025-2026</SelectItem>
+                  <SelectItem value="2026-2027" className="text-[var(--text-primary)] focus:bg-primary/20 hover:bg-primary/10 cursor-pointer">2026-2027</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-3">
-              <label className="text-[10px] font-black px-4 uppercase tracking-widest" style={{ color: 'var(--text-muted)' }}>ملخص الملف</label>
+              <label className="block text-[var(--text-primary)] font-bold text-base md:text-lg mb-2">ملخص الملف</label>
               <textarea 
                 value={description} 
                 onChange={e => setDescription(e.target.value)}
-                className="w-full p-6 h-32 border rounded-[14px] font-bold text-xs resize-none outline-none"
-                style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
+                className="w-full p-4 h-40 md:h-48 min-touch-target bg-[var(--glass-white)] border border-[var(--border-pink)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] rounded-xl font-bold text-lg resize-none outline-none focus-visible:ring-primary focus-visible:border-primary transition-all custom-scrollbar leading-relaxed"
               />
             </div>
-          </div>
 
-          <DialogFooter className="mt-10 gap-4 sm:flex-col">
-            <Button
-              onClick={handleFinalSubmit}
-              disabled={isUploading}
-              className="w-full h-16 md:h-20 rounded-[2rem] font-black text-xl md:text-2xl shadow-2xl transition-all hover:scale-[1.02] active:scale-95 border-none"
-              style={{ background: 'var(--button-gradient)', color: 'white' }}
-            >
-              {isUploading ? <Loader2 className="animate-spin mx-auto" /> : "اعتماد الرفع"}
-            </Button>
-            <Button
-              variant="ghost"
-              onClick={() => setShowReviewModal(false)}
-              className="w-full h-12 md:h-14 font-black rounded-2xl hover:bg-[rgba(233,30,99,0.1)] hover:text-[var(--accent-primary)]"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              إلغاء وإعادة المحاولة
-            </Button>
-          </DialogFooter>
+            {user?.role === "student" && (
+              <div className="md:col-span-2 space-y-3">
+                <div 
+                  className={`p-4 rounded-xl border-2 transition-all cursor-pointer flex items-center justify-between ${isPrivate ? 'border-primary bg-primary/10' : 'border-[var(--border-pink)] bg-transparent'}`}
+                  onClick={() => setIsPrivate(!isPrivate)}
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="text-2xl">{isPrivate ? '🔒' : '☁️'}</div>
+                    <div>
+                      <h4 className="font-bold text-[var(--text-primary)] text-lg">
+                        {isPrivate ? 'رفع كملف خاص' : 'رفع للمنصة العامة'}
+                      </h4>
+                      <p className="text-sm text-[var(--text-muted)]">
+                        {isPrivate ? 'هذا الملف سيبقى لك فقط ولا يراه أحد.' : 'سيكون الملف متاحاً لجميع الطلاب بعد موافقة المشرفين.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className={`w-12 h-6 rounded-full transition-colors flex items-center px-1 ${isPrivate ? 'bg-primary' : 'bg-gray-400'}`}>
+                    <div className={`w-4 h-4 rounded-full bg-white transition-all ${isPrivate ? 'mr-0 ml-auto' : 'mr-auto ml-0'}`} />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <DialogFooter className="mt-4 gap-4 sm:flex-col border-t border-white/5 pt-6 shrink-0 md:col-span-2">
+              <Button
+                onClick={handleFinalSubmit}
+                disabled={isUploading || !isOnline}
+                className="w-full min-h-[64px] md:min-h-[72px] min-touch-target bg-gradient-to-r from-primary to-primary hover:from-primary hover:to-primary text-[var(--text-primary)] font-black rounded-xl shadow-lg shadow-primary/30 transition-all text-xl md:text-2xl"
+              >
+                {isUploading ? <Loader2 className="animate-spin mx-auto w-8 h-8" /> : (!isOnline ? "لا يوجد إنترنت" : "اعتماد الرفع")}
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => setShowReviewModal(false)}
+                className="w-full min-h-[60px] md:min-h-[64px] min-touch-target font-bold text-lg md:text-xl rounded-xl border border-[var(--border-pink)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/5 transition-all"
+              >
+                إلغاء وإعادة المحاولة
+              </Button>
+            </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

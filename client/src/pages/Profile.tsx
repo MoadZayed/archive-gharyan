@@ -24,8 +24,30 @@ export default function Profile() {
   useDocumentTitle("الملف الشخصي");
 
   const myFilesQuery = trpc.files.myFiles.useQuery(undefined, { enabled: !!user });
+  const myPrivateFilesQuery = trpc.files.getMyPrivateFiles.useQuery(undefined, { enabled: !!user });
   const myCommentsQuery = trpc.comments.myComments.useQuery(undefined, { enabled: !!user });
   const trpcContext = trpc.useContext();
+  
+  const makePublicMutation = trpc.files.makePublic.useMutation({
+    onSuccess: () => {
+      toast.success("تم تقديم طلب نشر ملفك للمنصة العامة. سيتم مراجعته.");
+      myPrivateFilesQuery.refetch();
+      myFilesQuery.refetch();
+    },
+    onError: (err) => {
+      toast.error(err.message || "حدث خطأ أثناء تقديم الطلب");
+    }
+  });
+
+  const deletePrivateFileMutation = trpc.files.deleteMyPrivateFile.useMutation({
+    onSuccess: () => {
+      toast.success("تم حذف الملف الخاص بنجاح");
+      myPrivateFilesQuery.refetch();
+    },
+    onError: (err) => {
+      toast.error(err.message || "حدث خطأ أثناء الحذف");
+    }
+  });
 
   const deleteFileMutation = trpc.files.delete.useMutation({
     onMutate: async ({ fileId }) => {
@@ -69,7 +91,7 @@ export default function Profile() {
 
       <Navbar />
 
-      <div className="max-w-7xl mx-auto px-4 md:px-12 pt-[100px] md:pt-[120px] pb-12 relative z-10 w-full">
+      <div className="w-full px-4 md:px-12 lg:px-20 mx-auto pb-12 relative z-10" style={{ paddingTop: 'calc(100px + var(--sat))' }}>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* User Info Sidebar */}
@@ -156,33 +178,96 @@ export default function Profile() {
                 </TabsTrigger>
               </TabsList>
 
-              <TabsContent value="files" className="space-y-4">
-                {myFilesQuery.isLoading ? (
-                  <div className="flex justify-center py-20"><Loader2 className="animate-spin" style={{ color: 'var(--accent-primary)' }} /></div>
-                ) : myFilesQuery.data?.length === 0 ? (
-                  <Card className="p-20 text-center border-dashed rounded-[3rem]" style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)' }}>
-                    <p className="font-black italic" style={{ color: 'var(--text-muted)' }}>لم تقم برفع أي ملفات بعد</p>
-                  </Card>
-                ) : (
-                  myFilesQuery.data?.map((file) => (
-                    <motion.div key={file.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-                      <Card className="p-6 rounded-[2rem] border flex justify-between items-center" style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}>
-                        <div>
-                          <h3 className="font-black text-lg" style={{ color: 'var(--text-primary)' }}>{file.fileName}</h3>
-                          <p className="text-xs font-bold" style={{ color: 'var(--text-muted)' }}>{file.subject} • {file.year}</p>
-                        </div>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => deleteFileMutation.mutate({ fileId: file.id })}
-                          className="min-h-[44px] min-w-[44px] rounded-xl hover:bg-[rgba(239,68,68,0.1)] text-red-500"
-                        >
-                          <Trash2 size={20} />
-                        </Button>
+              <TabsContent value="files" className="space-y-8">
+                {/* Private Files Section */}
+                {user?.role === "student" && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between mb-4">
+                      <h2 className="text-xl font-black flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+                        <span className="text-2xl">🔒</span> ملفاتي الخاصة
+                      </h2>
+                      <div className="text-sm font-bold bg-primary/10 text-primary px-3 py-1 rounded-full border border-primary/20">
+                        {myPrivateFilesQuery.data?.length || 0}/3 مستخدمة
+                      </div>
+                    </div>
+                    {myPrivateFilesQuery.isLoading ? (
+                      <div className="flex justify-center py-10"><Loader2 className="animate-spin" style={{ color: 'var(--accent-primary)' }} /></div>
+                    ) : myPrivateFilesQuery.data?.length === 0 ? (
+                      <Card className="p-10 text-center border-dashed rounded-[2rem]" style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)' }}>
+                        <p className="font-black italic" style={{ color: 'var(--text-muted)' }}>ليس لديك أي ملفات خاصة</p>
                       </Card>
-                    </motion.div>
-                  ))
+                    ) : (
+                      <div className="grid gap-4">
+                        {myPrivateFilesQuery.data?.map((file) => (
+                          <motion.div key={file.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+                            <Card className="p-6 rounded-[2rem] border flex flex-col md:flex-row md:justify-between md:items-center gap-4" style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}>
+                              <div>
+                                <h3 className="font-black text-lg" style={{ color: 'var(--text-primary)' }}>{file.fileName}</h3>
+                                <p className="text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
+                                  {file.subject} • {file.year} • {(file.fileSize / 1024 / 1024).toFixed(2)} MB
+                                </p>
+                              </div>
+                              <div className="flex gap-2">
+                                <Button
+                                  variant="outline"
+                                  onClick={() => makePublicMutation.mutate({ fileId: file.id })}
+                                  disabled={makePublicMutation.isPending}
+                                  className="rounded-xl font-bold border-primary text-primary hover:bg-primary/10"
+                                >
+                                  جعل عاماً
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  disabled={deletePrivateFileMutation.isPending}
+                                  onClick={() => deletePrivateFileMutation.mutate({ fileId: file.id })}
+                                  className="min-h-[40px] min-w-[40px] rounded-xl hover:bg-[rgba(239,68,68,0.1)] text-red-500"
+                                >
+                                  <Trash2 size={20} />
+                                </Button>
+                              </div>
+                            </Card>
+                          </motion.div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
+
+                {/* Public Files Section */}
+                <div className="space-y-4">
+                  <h2 className="text-xl font-black flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+                    <span className="text-2xl">☁️</span> ملفاتي العامة
+                  </h2>
+                  {myFilesQuery.isLoading ? (
+                    <div className="flex justify-center py-20"><Loader2 className="animate-spin" style={{ color: 'var(--accent-primary)' }} /></div>
+                  ) : myFilesQuery.data?.length === 0 ? (
+                    <Card className="p-20 text-center border-dashed rounded-[3rem]" style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)' }}>
+                      <p className="font-black italic" style={{ color: 'var(--text-muted)' }}>لم تقم برفع أي ملفات عامة بعد</p>
+                    </Card>
+                  ) : (
+                    <div className="grid gap-4">
+                      {myFilesQuery.data?.map((file) => (
+                        <motion.div key={file.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+                          <Card className="p-6 rounded-[2rem] border flex justify-between items-center" style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}>
+                            <div>
+                              <h3 className="font-black text-lg" style={{ color: 'var(--text-primary)' }}>{file.fileName}</h3>
+                              <p className="text-xs font-bold" style={{ color: 'var(--text-muted)' }}>{file.subject} • {file.year}</p>
+                            </div>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => deleteFileMutation.mutate({ fileId: file.id })}
+                              className="min-h-[56px] min-w-[56px] min-touch-target rounded-xl hover:bg-[rgba(239,68,68,0.1)] text-red-500"
+                            >
+                              <Trash2 size={24} />
+                            </Button>
+                          </Card>
+                        </motion.div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </TabsContent>
 
               <TabsContent value="comments" className="space-y-4">
@@ -196,8 +281,8 @@ export default function Profile() {
                   myCommentsQuery.data?.map((comment: any) => (
                     <motion.div key={comment.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
                       <Card className="p-6 rounded-[2rem] border" style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}>
-                        <p className="font-medium mb-3" style={{ color: 'var(--text-primary)' }}>{comment.text}</p>
-                        <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest" style={{ color: 'var(--text-muted)' }}>
+                        <p className="font-medium mb-3" style={{ color: 'var(--text-primary)' }}>{comment.content}</p>
+                        <div className="flex items-center gap-2 text-xs font-black uppercase tracking-widest" style={{ color: 'var(--text-muted)' }}>
                           <span style={{ color: 'var(--accent-primary)' }}>على ملف:</span>
                           <span style={{ color: 'var(--text-primary)' }}>{comment.fileName}</span>
                           <span className="mx-2 opacity-30">•</span>

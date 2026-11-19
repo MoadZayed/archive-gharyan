@@ -1,0 +1,65 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "GITA Academic Archive API",
+    "version": "1.0.0",
+    "description": "API documentation for the GITA Academic Archive Backend"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:4001",
+      "description": "Local Development Server"
+    }
+  ],
+  "paths": {
+    "/api/health": {
+      "get": {
+        "summary": "Health Check",
+        "description": "Returns the status of the API",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          }
+        }
+      }
+    },
+    "/api/files/download/{fileId}": {
+      "get": {
+        "summary": "Download File",
+        "description": "Downloads an academic file by ID",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fileId",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File download"
+          },
+          "404": {
+            "description": "File not found"
+          }
+        }
+      }
+    },
+    "/api/rss/public-files": {
+      "get": {
+        "summary": "RSS Feed",
+        "description": "Returns an RSS feed of the latest public academic files",
+        "responses": {
+          "200": {
+            "description": "RSS XML content",
+            "content": {
+              "application/rss+xml": {}
+            }
+          }
+        }
+      }
+    }
+  }
+}

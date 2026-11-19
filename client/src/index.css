@@ -6,16 +6,47 @@
 /* Make Tailwind dark: variant work with GITA's data-mode="dark" attribute system */
 @variant dark (&:is([data-mode="dark"] *));
 
+@font-face {
+  font-display: swap;
+}
+
 * {
   font-family: var(--font-arabic);
   -webkit-user-select: none;
-
   -moz-user-select: none;
   -ms-user-select: none;
   user-select: none;
   -webkit-user-drag: none;
   -webkit-touch-callout: none;
 }
+
+:root {
+  /* Mobile Safe Areas for PWA/Notch Support */
+  /* Use max() to ensure at least 24px on Android where env() might be 0px */
+  --sat: max(24px, env(safe-area-inset-top));
+  --sab: max(16px, env(safe-area-inset-bottom));
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
+
+/* Mobile Utilities */
+.safe-pt { padding-top: var(--sat); }
+.safe-pb { padding-bottom: var(--sab); }
+.safe-pl { padding-left: var(--sal); }
+.safe-pr { padding-right: var(--sar); }
+.safe-mt { margin-top: var(--sat); }
+.safe-mb { margin-bottom: var(--sab); }
+.min-touch-target {
+  min-height: 48px;
+  min-width: 48px;
+}
+@media (min-width: 768px) {
+  .min-touch-target {
+    min-height: 0;
+    min-width: 0;
+  }
+}
+
 
 input, textarea, [contenteditable], [contenteditable="true"], label, a, button {
   -webkit-user-select: text !important;
@@ -43,10 +74,10 @@ input:-webkit-autofill:active {
 [data-radix-select-content],
 [data-radix-popover-content],
 [data-radix-dropdown-menu-content] {
-  background-color: #ffffff !important;
-  color: #1a1a1a !important;
+  background-color: var(--popover, #ffffff) !important;
+  color: var(--popover-foreground, #1a1a1a) !important;
   opacity: 1 !important;
-  border: 1px solid #e5e7eb !important;
+  border: 1px solid var(--border, #e5e7eb) !important;
 }
 
 /* Ensure items inside are readable */
@@ -56,7 +87,7 @@ input:-webkit-autofill:active {
 [data-radix-select-item],
 [data-radix-dropdown-menu-item] {
   background-color: transparent !important;
-  color: #1a1a1a !important;
+  color: var(--popover-foreground, #1a1a1a) !important;
   cursor: pointer !important;
 }
 
@@ -65,13 +96,13 @@ input:-webkit-autofill:active {
 .command-item[data-selected="true"],
 [data-radix-select-item][data-highlighted],
 [data-radix-dropdown-menu-item][data-highlighted] {
-  background-color: #f3f4f6 !important;
-  color: var(--primary, #1a1a1a) !important;
+  background-color: var(--accent, #f3f4f6) !important;
+  color: var(--accent-foreground, var(--primary)) !important;
 }
 
 select option {
-  background-color: #ffffff !important;
-  color: #1a1a1a !important;
+  background-color: var(--popover, #ffffff) !important;
+  color: var(--popover-foreground, #1a1a1a) !important;
 }
 
 html, body {
@@ -80,6 +111,18 @@ html, body {
   -ms-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent; /* Removes ugly click box on mobile */
+  touch-action: manipulation; /* Disables 300ms click delay & double tap zoom */
+  overscroll-behavior-y: none; /* Prevents native pull-to-refresh to favor custom one */
+}
+
+html {
+  background-color: #0d0d0f; /* prevents white flash */
+  color-scheme: dark;
+}
+
+body {
+  background-color: #0d0d0f;
 }
 
 @theme inline {
@@ -174,16 +217,21 @@ html, body {
 
 .dark {
   /* Default (Female Dark) - Deep Rose Gold / Midnight Blush */
-  --background: 345 40% 6%; /* #1a0f14 approximate */
-  --foreground: 345 20% 98%;
+  --background: #0d0d0f;
+  --foreground: #ffffff;
+  --popover: #0d0d0f;
+  --popover-foreground: #ffffff;
+  --card: #0d0d0f;
+  --card-foreground: #ffffff;
+  --muted: #1a1a1f;
+  --muted-foreground: #9ca3af;
+  --accent: rgba(236, 72, 153, 0.15);
+  --accent-foreground: #ffffff;
   --primary: 345 80% 70%;
   --primary-foreground: 0 0% 100%;
-  --card: 345 30% 10%;
-  --card-foreground: 345 20% 98%;
-  --border: 345 30% 18%;
-  --ring: 345 80% 70%;
-  --muted: 345 30% 14%;
-  --muted-foreground: 345 20% 75%;
+  --border: rgba(255, 255, 255, 0.1);
+  --input: #1a1a1f;
+  --ring: #ec4899;
 
   &[data-gender="male"] {
     --primary: 217 100% 65%; /* Vibrant Blue */
@@ -256,6 +304,54 @@ html, body {
     }
   }
 }
+
+/* ========================================= */
+/* MOBILE FIRST GLOBAL UI/UX OVERRIDES       */
+/* ========================================= */
+@media (max-width: 640px) {
+  /* 1. Massive Touch Targets */
+  button, 
+  [role="button"], 
+  a:not(.no-touch-target), 
+  .btn, 
+  .gita-btn-primary {
+    min-height: 48px !important;
+  }
+
+  /* 2. Massive Inputs for Readability & Touch */
+  input[type="text"], 
+  input[type="email"], 
+  input[type="password"], 
+  input[type="number"], 
+  input[type="search"], 
+  select, 
+  textarea {
+    min-height: 56px !important;
+    font-size: 16px !important; /* text-base minimum to prevent zoom & improve readability */
+    padding-top: 0.75rem !important;
+    padding-bottom: 0.75rem !important;
+  }
+
+  /* 3. Global Icon Sizing (Minimum 24px on Mobile) */
+  svg.lucide, 
+  button svg, 
+  a svg {
+    min-width: 24px !important;
+    min-height: 24px !important;
+  }
+
+  /* 4. Base Typography Enhancements for Arabic */
+  body, p, span, div {
+    line-height: 1.75 !important; /* leading-relaxed */
+  }
+
+  /* Global Heading Enforcements for Mobile */
+  h1 { font-size: 2.25rem !important; line-height: 2.5rem !important; } /* text-4xl */
+  h2 { font-size: 1.875rem !important; line-height: 2.25rem !important; } /* text-3xl */
+  h3 { font-size: 1.5rem !important; line-height: 2rem !important; } /* text-2xl */
+  h4 { font-size: 1.25rem !important; line-height: 1.75rem !important; } /* text-xl */
+}
+/* ========================================= */
 
 @layer base {
   html, body, #root {
@@ -444,19 +540,21 @@ html[data-gender="male"][data-mode="dark"] {
   --navbar-gradient: linear-gradient(180deg, #2d1020 0%, rgba(26,10,15,0.95) 100%);
 
   /* Shadcn Mappings */
-  --background: 345 40% 6%;
-  --foreground: 0 0% 100%;
+  --background: #0d0d0f;
+  --foreground: #ffffff;
+  --popover: #0d0d0f;
+  --popover-foreground: #ffffff;
+  --accent: rgba(236, 72, 153, 0.2);
+  --accent-foreground: #ffffff;
   --card: 345 30% 10%;
   --card-foreground: 0 0% 100%;
-  --border: 345 30% 18%;
+  --border: rgba(255, 255, 255, 0.1);
   --input: 345 30% 18%;
   --ring: 345 80% 70%;
   --primary: 345 80% 70%;
   --primary-foreground: 0 0% 100%;
   --muted: 345 30% 14%;
   --muted-foreground: 345 20% 75%;
-  --popover: 345 30% 10%;
-  --popover-foreground: 0 0% 100%;
 }
 
 html[data-gender="male"][data-mode="light"] {
@@ -522,19 +620,21 @@ html[data-gender="female"][data-mode="dark"] {
   --navbar-gradient: linear-gradient(180deg, #0d1035 0%, rgba(10,10,26,0.95) 100%);
 
   /* Shadcn Mappings */
-  --background: 240 40% 6%;
-  --foreground: 0 0% 100%;
+  --background: #0d0d0f;
+  --foreground: #ffffff;
+  --popover: #0d0d0f;
+  --popover-foreground: #ffffff;
+  --accent: rgba(236, 72, 153, 0.2);
+  --accent-foreground: #ffffff;
   --card: 240 30% 10%;
   --card-foreground: 0 0% 100%;
-  --border: 240 30% 18%;
+  --border: rgba(255, 255, 255, 0.1);
   --input: 240 30% 18%;
   --ring: 250 100% 65%;
   --primary: 250 100% 65%;
   --primary-foreground: 0 0% 100%;
   --muted: 240 30% 14%;
   --muted-foreground: 240 20% 75%;
-  --popover: 240 30% 10%;
-  --popover-foreground: 0 0% 100%;
 }
 
 html[data-gender="female"][data-mode="light"] {

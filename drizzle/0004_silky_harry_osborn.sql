@@ -1,0 +1,1 @@
+ALTER TABLE `academicFiles` ADD `semester` varchar(20);

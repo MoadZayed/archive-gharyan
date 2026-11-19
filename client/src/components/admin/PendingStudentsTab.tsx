@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 
-export default function PendingStudentsTab() {
+export default function PendingStudentsTab({ focusedStudentId }: { focusedStudentId?: number }) {
   const { data: students, isLoading, refetch } = trpc.admin.getPendingStudents.useQuery();
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [selectedStudent, setSelectedStudent] = useState<number | null>(null);
@@ -63,7 +63,11 @@ export default function PendingStudentsTab() {
   return (
     <div className="space-y-4">
       {students.map((student) => (
-        <Card key={student.id} className="p-4 flex flex-col md:flex-row items-center justify-between gap-4 rounded-2xl" style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}>
+        <Card 
+          key={student.id} 
+          className={`p-4 flex flex-col md:flex-row items-center justify-between gap-4 rounded-2xl transition-all duration-1000 ${focusedStudentId === student.id ? 'ring-4 ring-pink-500 shadow-[0_0_20px_rgba(233,30,99,0.5)] scale-[1.02]' : ''}`} 
+          style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}
+        >
           <div className="flex-1 text-right w-full">
             <h3 className="font-bold text-lg">{student.fullName}</h3>
             <div className="text-sm text-muted-foreground flex gap-4 flex-wrap mt-1">

@@ -75,22 +75,34 @@ export default defineConfig({
     emptyOutDir: true,
     target: 'esnext', // تحسين أداء جافا سكريبت الحديثة
     minify: 'esbuild', // التأكد من استخدام esbuild للضغط والسرعة
-    chunkSizeWarningLimit: 2000, // رفع الحد لـ 2MB لضمان بناء نظيف تماماً في Vercel
+    chunkSizeWarningLimit: 500,
     rollupOptions: {
       output: {
         manualChunks: {
-          'react-vendor': ['react', 'react-dom', 'wouter'],
-          'ui-vendor': [
+          'react-vendor': ['react', 'react-dom'],
+          'framer': ['framer-motion'],
+          'radix': [
+            '@radix-ui/react-dialog',
             '@radix-ui/react-select', 
-            '@radix-ui/react-dialog', 
-            '@radix-ui/react-popover'
+            '@radix-ui/react-popover',
+            '@radix-ui/react-dropdown-menu',
+            '@radix-ui/react-tooltip',
           ],
-          'animation': ['framer-motion'],
-          'charts': ['recharts'],
-          'query-trpc': ['@tanstack/react-query', '@trpc/client', '@trpc/react-query']
+          'trpc': ['@trpc/client', '@trpc/react-query'],
+          // NOTE: lucide-react is intentionally NOT listed here.
+          // Listing it would bundle ALL icons and defeat tree-shaking.
+          // Vite statically analyzes named imports and only includes what is used.
         }
       }
     }
+  },
+  optimizeDeps: {
+    include: [
+      'react',
+      'react-dom', 
+      '@trpc/react-query',
+      '@tanstack/react-query',
+    ],
   },
   resolve: {
     alias: [
@@ -103,11 +115,11 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/api": {
-        target: "http://localhost:4001",
+        target: "http://127.0.0.1:4001",
         changeOrigin: true,
       },
       "/uploads": {
-        target: "http://localhost:4001",
+        target: "http://127.0.0.1:4001",
         changeOrigin: true,
       },
     },

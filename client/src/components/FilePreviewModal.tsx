@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Download, Eye, FileWarning, Maximize2, ZoomIn, ZoomOut, Loader2 } from "lucide-react";
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
+import CommentsSection from "./CommentsSection";
 
 interface FilePreviewModalProps {
   isOpen: boolean;
@@ -17,6 +18,7 @@ interface FilePreviewModalProps {
     fileName: string;
     fileUrl: string;
     mimeType: string;
+    uploadedByStudentID: number;
   } | null;
   onDownload: () => void;
 }
@@ -26,6 +28,10 @@ export default function FilePreviewModal({ isOpen, onClose, file, onDownload }: 
   const [downloading, setDownloading] = useState(false);
   const [downloadErr, setDownloadErr] = useState<string | null>(null);
   const downloadMutation = trpc.files.download.useMutation();
+  const previewQuery = trpc.files.preview.useQuery(
+    { fileId: file?.id as number },
+    { enabled: !!file && isOpen, retry: false }
+  );
 
   const handleDownloadWrapper = async () => {
     if (!file) return;
@@ -65,13 +71,9 @@ export default function FilePreviewModal({ isOpen, onClose, file, onDownload }: 
   const isPdf = file.mimeType.toLowerCase().includes("pdf");
   const canPreview = isImage || isPdf;
 
-  // ✅ Construct absolute URL (Fixed instructions point 2 & 3)
-  const rawBackendUrl = import.meta.env.VITE_API_URL || "http://localhost:4001";
-  const backendUrl = rawBackendUrl.replace(/\/+$/, "");
-  const cleanFileUrl = file.fileUrl.startsWith('/') ? file.fileUrl : `/${file.fileUrl}`;
-  const absoluteUrl = file.fileUrl.startsWith('http') 
-    ? file.fileUrl 
-    : `${backendUrl}${cleanFileUrl}`;
+  // If preview query is loading, show loading UI inside the modal content
+  // We use the presigned URL from the previewQuery if available, otherwise fallback
+  const absoluteUrl = previewQuery.data?.url;
 
   return (
     <ShadcnDialog open={isOpen} onOpenChange={onClose}>
@@ -114,53 +116,69 @@ export default function FilePreviewModal({ isOpen, onClose, file, onDownload }: 
           </p>
         </ShadcnDialogHeader>
 
-        <div className="flex-1 bg-muted/30 relative overflow-auto flex items-center justify-center p-4">
-          {isImage ? (
-            <div className="relative transition-transform duration-200 ease-out" style={{ transform: `scale(${zoom})` }}>
-              <img 
-                src={absoluteUrl} 
-                alt={file.fileName} 
-                loading="lazy"
-                className="max-w-full max-h-full rounded-lg shadow-2xl"
-              />
-            </div>
-          ) : isPdf ? (
-            <iframe 
-              src={`${absoluteUrl}#toolbar=1&navpanes=0&scrollbar=1`} 
-              className="w-full h-full rounded-lg border shadow-inner bg-white"
-              title={file.fileName}
-            />
-          ) : (
-            <div className="flex flex-col items-center text-center max-w-sm px-6">
-              <div className="w-24 h-24 bg-orange-100 text-orange-600 rounded-3xl flex items-center justify-center mb-6">
-                <FileWarning size={48} strokeWidth={1.5} />
+        <div className="flex-1 bg-muted/30 relative overflow-auto flex flex-col p-4">
+          <div className="flex-1 flex items-center justify-center min-h-[50vh] relative">
+            {previewQuery.isLoading ? (
+              <div className="flex flex-col items-center justify-center gap-4 text-muted-foreground">
+                <Loader2 className="animate-spin h-12 w-12" />
+                <p className="font-bold">جاري تحميل المعاينة الآمنة...</p>
               </div>
-              <h3 className="text-2xl font-black mb-2">المعاينة غير مدعومة</h3>
-              <p className="text-muted-foreground font-bold mb-8">
-                هذا النوع من الملفات يتطلب التنزيل المباشر ليتم عرضه على جهازك.
-              </p>
-              <Button onClick={handleDownloadWrapper} disabled={downloading} size="lg" className="w-full rounded-2xl h-14 font-black text-lg gap-3 disabled:opacity-70">
-                {downloading ? <Loader2 className="animate-spin" size={24} /> : <Download size={24} />}
-                {downloading ? "جاري تجهيز الرابط..." : "تحميل الملف"}
-              </Button>
-            </div>
-          )}
+            ) : previewQuery.isError ? (
+              <div className="flex flex-col items-center justify-center gap-4 text-red-500">
+                <FileWarning size={48} />
+                <p className="font-bold">تعذر تحميل المعاينة، الملف خاص أو غير متاح</p>
+              </div>
+            ) : isImage && absoluteUrl ? (
+              <div className="relative transition-transform duration-200 ease-out" style={{ transform: `scale(${zoom})` }}>
+                <img 
+                  src={absoluteUrl} 
+                  alt={file.fileName} 
+                  loading="lazy"
+                  className="max-w-full max-h-full rounded-lg shadow-2xl"
+                />
+              </div>
+            ) : isPdf && absoluteUrl ? (
+              <iframe 
+                src={`${absoluteUrl}#toolbar=1&navpanes=0&scrollbar=1`} 
+                className="w-full h-[70vh] rounded-lg border shadow-inner bg-white"
+                title={file.fileName}
+              />
+            ) : (
+              <div className="flex flex-col items-center text-center max-w-sm px-6">
+                <div className="w-24 h-24 bg-orange-100 text-orange-600 rounded-3xl flex items-center justify-center mb-6">
+                  <FileWarning size={48} strokeWidth={1.5} />
+                </div>
+                <h3 className="text-2xl font-black mb-2">المعاينة غير مدعومة</h3>
+                <p className="text-muted-foreground font-bold mb-8">
+                  هذا النوع من الملفات يتطلب التنزيل المباشر ليتم عرضه على جهازك.
+                </p>
+                <Button onClick={handleDownloadWrapper} disabled={downloading} size="lg" className="w-full rounded-2xl h-14 font-black text-lg gap-3 disabled:opacity-70">
+                  {downloading ? <Loader2 className="animate-spin" size={24} /> : <Download size={24} />}
+                  {downloading ? "جاري تجهيز الرابط..." : "تحميل الملف"}
+                </Button>
+              </div>
+            )}
 
-          {isImage && (
-            <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-2 p-2 bg-background/80 backdrop-blur shadow-2xl rounded-2xl border border-border/50 z-10">
-              <Button variant="ghost" size="icon" onClick={() => setZoom(prev => Math.max(0.5, prev - 0.25))} className="rounded-xl">
-                <ZoomOut size={20} />
-              </Button>
-              <span className="w-12 text-center font-black text-sm">{Math.round(zoom * 100)}%</span>
-              <Button variant="ghost" size="icon" onClick={() => setZoom(prev => Math.min(3, prev + 0.25))} className="rounded-xl">
-                <ZoomIn size={20} />
-              </Button>
-              <div className="w-px h-6 bg-border mx-1" />
-              <Button variant="ghost" size="icon" onClick={() => setZoom(1)} title="إعادة التعيين" className="rounded-xl">
-                <Maximize2 size={20} />
-              </Button>
-            </div>
-          )}
+            {isImage && (
+              <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-2 p-2 bg-background/80 backdrop-blur shadow-2xl rounded-2xl border border-border/50 z-10">
+                <Button aria-label="تصغير" variant="ghost" size="icon" onClick={() => setZoom(prev => Math.max(0.5, prev - 0.25))} className="rounded-xl">
+                  <ZoomOut size={20} />
+                </Button>
+                <span className="w-12 text-center font-black text-sm">{Math.round(zoom * 100)}%</span>
+                <Button aria-label="تكبير" variant="ghost" size="icon" onClick={() => setZoom(prev => Math.min(3, prev + 0.25))} className="rounded-xl">
+                  <ZoomIn size={20} />
+                </Button>
+                <div className="w-px h-6 bg-border mx-1" />
+                <Button aria-label="الحجم الأصلي" variant="ghost" size="icon" onClick={() => setZoom(1)} title="إعادة التعيين" className="rounded-xl">
+                  <Maximize2 size={20} />
+                </Button>
+              </div>
+            )}
+          </div>
+
+          <div className="w-full max-w-4xl mx-auto shrink-0 mt-8 mb-4">
+            <CommentsSection fileId={file.id} uploaderId={file.uploadedByStudentID} />
+          </div>
         </div>
       </ShadcnDialogContent>
     </ShadcnDialog>

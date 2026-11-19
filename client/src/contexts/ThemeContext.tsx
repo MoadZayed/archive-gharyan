@@ -7,9 +7,11 @@ export type ModeTheme = "dark" | "light";
 interface ThemeContextType {
   gender: GenderTheme;
   mode: ModeTheme;
+  theme: ModeTheme; // alias for mode
   setGender: (gender: GenderTheme) => void;
   setMode: (mode: ModeTheme) => void;
   toggleMode: () => void;
+  toggleTheme: () => void; // alias for toggleMode
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
@@ -66,7 +68,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
   };
 
   return (
-    <ThemeContext.Provider value={{ gender, mode, setGender, setMode, toggleMode }}>
+    <ThemeContext.Provider value={{ gender, mode, theme: mode, setGender, setMode, toggleMode, toggleTheme: toggleMode }}>
       {children}
     </ThemeContext.Provider>
   );
