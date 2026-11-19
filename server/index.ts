@@ -315,19 +315,10 @@ async function startServer() {
     console.log("📂 [Startup] Registering OAuth Routes...");
     registerOAuthRoutes(app);
 
-    // ✅ Strict auth rate limiting (10 / 15 min per IP) is enforced inside tRPC
-    // (server/_core/authRateLimit.ts) so batched calls like
-    // /api/trpc/auth.login,files.list cannot bypass it.
-
-    // ✅ Rate Limiting for Uploads
-    const uploadLimiter = rateLimit({
-      windowMs: 60 * 60 * 1000, // 1 hour
-      max: 20, // Limit to 20 uploads per hour
-      standardHeaders: true,
-      legacyHeaders: false,
-      message: { error: { message: "تجاوزت الحد المسموح برفع الملفات، يرجى المحاولة بعد ساعة.", code: "TOO_MANY_REQUESTS" } }
-    });
-    app.use('/api/trpc/files.createUploadIntent', uploadLimiter);
+    // ✅ Granular rate limiting is enforced inside tRPC (server/_core/authRateLimit.ts):
+    // - auth.login: failed attempts only, 20/15m per IP and 6/15m per IP+studentID
+    // - auth.register, auth.forgotPassword, auth.resetPassword: 10/15m per IP (independent counters)
+    // - files.createUploadIntent: 30/15m per authenticated user (not per IP)
 
     // ✅ tRPC Middleware
     console.log("🔗 [Startup] Setting up tRPC Middleware...");

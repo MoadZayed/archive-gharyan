@@ -1,20 +1,39 @@
 import { TRPCError } from "@trpc/server";
 import type { Request } from "express";
+import { verifyToken } from "../auth";
 
 /**
- * Strict per-IP rate limit for sensitive tRPC procedures:
- * - auth.login, auth.register, auth.forgotPassword, auth.resetPassword
- * - files.createUploadIntent
- * - any other auth.* mutation
+ * Granular Rate Limiting for tRPC procedures:
  *
- * TODO: move this in-memory Map to Redis when running multiple instances.
+ * 1. auth.login:
+ *    - Counts FAILED attempts only (successful logins are NOT counted).
+ *    - Two independent keys per 15-minute window:
+ *      a) IP key (`login:ip:<ip>`): max 20 failed attempts / 15 min
+ *         (allows many students on shared university Wi-Fi / mobile NAT IPs).
+ *      b) IP + studentID key (`login:ip_student:<ip>:<studentID>`): max 6 failed attempts / 15 min.
+ *
+ * 2. auth.register, auth.forgotPassword, auth.resetPassword:
+ *    - Separate bucket per procedure per IP (`<procedure>:ip:<ip>`): max 10 attempts / 15 min each.
+ *    - Does NOT share counters with auth.login or with each other.
+ *
+ * 3. files.createUploadIntent:
+ *    - Per authenticated user (`uploadIntent:user:<userId>`), NOT per IP: max 30 attempts / 15 min.
+ *
+ * TODO: move this in-memory Map to Redis when scaling horizontally across multiple instances.
  */
 
-export const AUTH_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
-export const AUTH_RATE_LIMIT_MAX = 6; // 6 attempts per window per IP; 7th is blocked with 429
+export const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 
-const EXCLUDED_AUTH_PATHS = new Set(["auth.me", "auth.version"]);
-const STRICT_EXTRA_PATHS = new Set(["files.createUploadIntent"]);
+export const LOGIN_IP_MAX_FAILED = 20;
+export const LOGIN_IP_STUDENT_MAX_FAILED = 6;
+export const AUTH_ACTION_IP_MAX = 10; // register, forgotPassword, resetPassword (each separate)
+export const UPLOAD_INTENT_USER_MAX = 30;
+
+const SEPARATE_AUTH_IP_PROCEDURES = new Set([
+  "auth.register",
+  "auth.forgotPassword",
+  "auth.resetPassword",
+]);
 
 type Bucket = { count: number; resetAt: number };
 const buckets = new Map<string, Bucket>();
@@ -27,35 +46,138 @@ const sweeper = setInterval(() => {
 }, 60 * 1000);
 sweeper.unref();
 
-export function isStrictRateLimitedPath(path: string): boolean {
-  if (STRICT_EXTRA_PATHS.has(path)) return true;
-  return path.startsWith("auth.") && !EXCLUDED_AUTH_PATHS.has(path);
-}
-
 export function resetAuthRateLimitBuckets(): void {
   buckets.clear();
 }
 
-export function enforceAuthRateLimit(req: Request, path: string): void {
-  if (!isStrictRateLimitedPath(path)) return;
+function getClientIp(req: Request): string {
+  return req.ip || req.socket?.remoteAddress || "unknown";
+}
 
-  const ip = req.ip || req.socket?.remoteAddress || "unknown";
-  const bucketKey = `${ip}:${path.startsWith("auth.") ? "auth" : path}`;
+function getActiveBucket(key: string, now: number): Bucket | undefined {
+  const bucket = buckets.get(key);
+  if (!bucket) return undefined;
+  if (bucket.resetAt <= now) {
+    buckets.delete(key);
+    return undefined;
+  }
+  return bucket;
+}
+
+function incrementBucket(key: string, now: number): Bucket {
+  let bucket = getActiveBucket(key, now);
+  if (!bucket) {
+    bucket = { count: 0, resetAt: now + RATE_LIMIT_WINDOW_MS };
+    buckets.set(key, bucket);
+  }
+  bucket.count += 1;
+  return bucket;
+}
+
+function throwRateLimitError(resetAt: number, now: number): never {
+  const retryAfterSec = Math.max(1, Math.ceil((resetAt - now) / 1000));
+  throw new TRPCError({
+    code: "TOO_MANY_REQUESTS",
+    message: `محاولات كثيرة جداً، حاول مرة أخرى بعد ${Math.ceil(retryAfterSec / 60)} دقيقة`,
+  });
+}
+
+function extractStudentIdFromRawInput(rawInput: unknown): string {
+  if (!rawInput || typeof rawInput !== "object") return "unknown";
+  const obj = rawInput as Record<string, unknown>;
+  if (typeof obj.studentID === "string" && obj.studentID.trim()) {
+    return obj.studentID.trim().toLowerCase();
+  }
+  if (obj.json && typeof obj.json === "object") {
+    const inner = obj.json as Record<string, unknown>;
+    if (typeof inner.studentID === "string" && inner.studentID.trim()) {
+      return inner.studentID.trim().toLowerCase();
+    }
+  }
+  return "unknown";
+}
+
+function extractAuthenticatedUserKey(req: Request, fallbackUserId?: number | string | null): string | null {
+  if (fallbackUserId !== undefined && fallbackUserId !== null) {
+    return String(fallbackUserId);
+  }
+  const token =
+    req.headers?.authorization?.replace("Bearer ", "") ||
+    req.headers?.cookie?.match(/(?:^|;\s*)auth_token=([^;]*)/)?.[1];
+  if (!token) return null;
+  const decoded = verifyToken(token);
+  if (!decoded) return null;
+  return String(decoded.studentDbId ?? decoded.studentID);
+}
+
+/**
+ * Checks if a login request is currently blocked by either:
+ * - IP failed limit (20 / 15m)
+ * - IP + studentID failed limit (6 / 15m)
+ */
+export function checkLoginRateLimitBeforeAttempt(req: Request, rawInput: unknown): {
+  ipKey: string;
+  ipStudentKey: string;
+} {
+  const ip = getClientIp(req);
+  const studentID = extractStudentIdFromRawInput(rawInput);
   const now = Date.now();
 
-  let bucket = buckets.get(bucketKey);
-  if (!bucket || bucket.resetAt <= now) {
-    bucket = { count: 0, resetAt: now + AUTH_RATE_LIMIT_WINDOW_MS };
-    buckets.set(bucketKey, bucket);
+  const ipKey = `login:ip:${ip}`;
+  const ipStudentKey = `login:ip_student:${ip}:${studentID}`;
+
+  const ipBucket = getActiveBucket(ipKey, now);
+  if (ipBucket && ipBucket.count >= LOGIN_IP_MAX_FAILED) {
+    throwRateLimitError(ipBucket.resetAt, now);
   }
 
-  bucket.count += 1;
+  const ipStudentBucket = getActiveBucket(ipStudentKey, now);
+  if (ipStudentBucket && ipStudentBucket.count >= LOGIN_IP_STUDENT_MAX_FAILED) {
+    throwRateLimitError(ipStudentBucket.resetAt, now);
+  }
 
-  if (bucket.count > AUTH_RATE_LIMIT_MAX) {
-    const retryAfterSec = Math.ceil((bucket.resetAt - now) / 1000);
-    throw new TRPCError({
-      code: "TOO_MANY_REQUESTS",
-      message: `محاولات كثيرة جداً، حاول مرة أخرى بعد ${Math.ceil(retryAfterSec / 60)} دقيقة`,
-    });
+  return { ipKey, ipStudentKey };
+}
+
+/**
+ * Records a FAILED login attempt against both the IP key and the IP+studentID key.
+ * Must only be called when login fails.
+ */
+export function recordFailedLoginAttempt(keys: { ipKey: string; ipStudentKey: string }): void {
+  const now = Date.now();
+  incrementBucket(keys.ipKey, now);
+  incrementBucket(keys.ipStudentKey, now);
+}
+
+/**
+ * Enforces rate limits for non-login sensitive procedures:
+ * - auth.register, auth.forgotPassword, auth.resetPassword: 10 / 15m per IP (each independent)
+ * - files.createUploadIntent: 30 / 15m per authenticated user
+ */
+export function enforceProcedureRateLimit(
+  req: Request,
+  path: string,
+  fallbackUserId?: number | string | null
+): void {
+  const now = Date.now();
+
+  if (SEPARATE_AUTH_IP_PROCEDURES.has(path)) {
+    const ip = getClientIp(req);
+    const key = `${path}:ip:${ip}`;
+    const bucket = incrementBucket(key, now);
+    if (bucket.count > AUTH_ACTION_IP_MAX) {
+      throwRateLimitError(bucket.resetAt, now);
+    }
+    return;
+  }
+
+  if (path === "files.createUploadIntent") {
+    const userKey = extractAuthenticatedUserKey(req, fallbackUserId);
+    if (!userKey) return;
+    const key = `uploadIntent:user:${userKey}`;
+    const bucket = incrementBucket(key, now);
+    if (bucket.count > UPLOAD_INTENT_USER_MAX) {
+      throwRateLimitError(bucket.resetAt, now);
+    }
   }
 }

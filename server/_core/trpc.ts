@@ -3,7 +3,11 @@ import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import { ZodError } from "zod";
 import type { TrpcContext } from "./context";
-import { enforceAuthRateLimit } from "./authRateLimit";
+import {
+  checkLoginRateLimitBeforeAttempt,
+  enforceProcedureRateLimit,
+  recordFailedLoginAttempt,
+} from "./authRateLimit";
 
 export const GENERIC_SERVER_ERROR_MSG = "حدث خطأ في الخادم، حاول لاحقاً";
 
@@ -33,8 +37,19 @@ const t = initTRPC.context<TrpcContext>().create({
 });
 
 // Runs once per procedure — including each procedure inside a batched request.
-const authRateLimit = t.middleware(async ({ ctx, path, next }) => {
-  enforceAuthRateLimit(ctx.req, path);
+const authRateLimit = t.middleware(async ({ ctx, path, getRawInput, next }) => {
+  if (path === "auth.login") {
+    const rawInput = await getRawInput();
+    const loginKeys = checkLoginRateLimitBeforeAttempt(ctx.req, rawInput);
+    const result = await next();
+    if (!result.ok) {
+      // Count failed login attempts only (successful logins are not counted)
+      recordFailedLoginAttempt(loginKeys);
+    }
+    return result;
+  }
+
+  enforceProcedureRateLimit(ctx.req, path, ctx.user?.id);
   return next();
 });
 
