@@ -55,7 +55,7 @@ async function main() {
   const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
   do {
-    const response = await s3Client.send(new ListObjectsV2Command({
+    const response: any = await s3Client.send(new ListObjectsV2Command({
       Bucket: BUCKET_NAME,
       ContinuationToken: continuationToken,
     }));
