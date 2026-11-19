@@ -27,13 +27,14 @@ export type InsertUser = typeof users.$inferInsert;
  */
 export const students = mysqlTable('students', {
   id: int('id').primaryKey().autoincrement(),
-  studentID: varchar('studentID', { length: 50 }).unique(),
+  studentID: varchar('studentID', { length: 50 }).notNull().unique(),
   googleId: varchar('googleId', { length: 255 }).unique(), // Added for OAuth
-  passwordHash: varchar('passwordHash', { length: 255 }), // Made nullable for OAuth users
+  passwordHash: varchar('passwordHash', { length: 255 }),
   fullName: varchar('fullName', { length: 255 }).notNull(),
   role: mysqlEnum('role', ['student', 'professor', 'moderator', 'admin']).default('student').notNull(),
+  isModerator: boolean("isModerator").default(false).notNull(),
   moderatorPermissions: text('moderatorPermissions'), // JSON representation of permissions
-  email: varchar('email', { length: 320 }),
+  email: varchar('email', { length: 320 }).notNull().unique(), // SECURITY: notNull enforces email at DB level
   avatarUrl: text("avatarUrl"),
   resetToken: varchar("resetToken", { length: 255 }),
   resetTokenExpiry: timestamp("resetTokenExpiry"),
@@ -51,13 +52,18 @@ export const students = mysqlTable('students', {
   registrationStatus: mysqlEnum('registrationStatus', ['pending', 'approved', 'rejected', 'suspended']).default('pending').notNull(),
   isApproved: boolean("isApproved").default(false).notNull(),
   approvedAt: timestamp("approvedAt"),
-  approvedBy: int("approvedBy"), // ID of admin/moderator
+  approvedBy: int("approvedBy").references((): any => students.id, { onDelete: "set null" }), // ID of admin/moderator
   rejectionReason: text("rejectionReason"),
   lastLoginAt: timestamp("lastLoginAt"),
   onboardingCompleted: boolean("onboardingCompleted").default(false).notNull(),
+  professorName: varchar("professorName", { length: 255 }),
+  professorSubjects: text("professorSubjects"),
+  professorOnboardingCompleted: boolean("professorOnboardingCompleted").default(false).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-});
+}, (table) => ({
+  professorNameIdx: index("professor_name_idx").on(table.professorName)
+}));
 
 export type Student = typeof students.$inferSelect;
 export type InsertStudent = typeof students.$inferInsert;
@@ -73,8 +79,9 @@ export const academicFiles = mysqlTable("academicFiles", {
   courseCode: varchar("courseCode", { length: 20 }),
   doctorName: varchar("doctorName", { length: 255 }),
   year: int("year").notNull(),
+  semester: varchar("semester", { length: 50 }),
   description: text("description"),
-  uploadedByStudentID: int("uploadedByStudentID").notNull(),
+  uploadedByStudentID: int("uploadedByStudentID").notNull().references(() => students.id, { onDelete: "restrict" }),
   fileKey: varchar("fileKey", { length: 255 }).notNull(), // S3 storage key
   fileUrl: varchar("fileUrl", { length: 512 }).notNull(), // S3 presigned URL or storage path
   fileHash: varchar("fileHash", { length: 64 }).unique(),
@@ -91,17 +98,32 @@ export const academicFiles = mysqlTable("academicFiles", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   status: mysqlEnum("status", ["uploading", "processing", "ready", "failed", "pending", "approved", "rejected", "flagged"]).default("pending").notNull(),
   approvedAt: timestamp("approvedAt"),
-  approvedBy: int("approvedBy"),
+  approvedBy: int("approvedBy").references(() => students.id, { onDelete: "set null" }),
   rejectedAt: timestamp("rejectedAt"),
-  rejectedBy: int("rejectedBy"),
+  rejectedBy: int("rejectedBy").references(() => students.id, { onDelete: "set null" }),
   rejectionReason: text("rejectionReason"),
   failReason: text("failReason"),
+  title: varchar("title", { length: 255 }),
+  abstract: text("abstract"),
+  keywords: text("keywords"),
+  language: varchar("language", { length: 50 }),
+  pages: int("pages"),
+  extractedText: text("extractedText"),
+  citationCount: int("citationCount").default(0).notNull(),
+  version: int("version").default(1).notNull(),
+  parentFileId: int("parentFileId").references((): any => academicFiles.id, { onDelete: "set null" }),
+  visibility: mysqlEnum("visibility", ["public", "unlisted", "private"]).default("public").notNull(),
+  source: mysqlEnum("source", ["student", "professor"]).default("student").notNull(),
+  aiProcessedAt: timestamp("aiProcessedAt"),
 }, (table) => ({
   courseCodeIdx: index("courseCode_idx").on(table.courseCode),
   uploaderIdx: index("uploader_idx").on(table.uploadedByStudentID),
   fileHashIdx: index("fileHash_idx").on(table.fileHash),
   deletedAtIdx: index("deletedAt_idx").on(table.deletedAt),
   searchIdx: index("idx_academic_files_search").on(table.subject, table.year, table.fileType),
+  statusIdx: index("status_idx").on(table.status),
+  createdAtIdx: index("createdAt_idx").on(table.createdAt),
+  sourceIdx: index("source_idx").on(table.source),
 }));
 
 export type AcademicFile = typeof academicFiles.$inferSelect;
@@ -112,8 +134,8 @@ export type InsertAcademicFile = typeof academicFiles.$inferInsert;
  */
 export const fileVotes = mysqlTable("fileVotes", {
   id: int("id").autoincrement().primaryKey(),
-  fileID: int("fileID").notNull(),
-  studentID: int("studentID").notNull(),
+  fileID: int("fileID").notNull().references(() => academicFiles.id, { onDelete: 'cascade' }),
+  studentID: int("studentID").notNull().references(() => students.id, { onDelete: 'cascade' }),
   voteType: int("voteType").notNull(), // 1 for upvote, -1 for downvote
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
@@ -126,11 +148,17 @@ export type InsertFileVote = typeof fileVotes.$inferInsert;
  */
 export const comments = mysqlTable("comments", {
   id: int("id").autoincrement().primaryKey(),
-  text: text("text").notNull(),
-  fileID: int("fileID").notNull(),
-  studentID: int("studentID").notNull(),
+  content: varchar("content", { length: 500 }).notNull(),
+  fileId: int("fileId").notNull().references(() => academicFiles.id, { onDelete: 'cascade' }),
+  studentId: int("studentId").notNull().references(() => students.id, { onDelete: 'cascade' }),
+  parentId: int("parentId").references((): any => comments.id, { onDelete: 'cascade' }),
+  isDeleted: boolean("isDeleted").default(false).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (table) => ({
+  fileIdIdx: index("fileId_idx").on(table.fileId),
+  parentIdIdx: index("parentId_idx").on(table.parentId),
+}));
 
 export type Comment = typeof comments.$inferSelect;
 export type InsertComment = typeof comments.$inferInsert;
@@ -140,8 +168,8 @@ export type InsertComment = typeof comments.$inferInsert;
  */
 export const favorites = mysqlTable("favorites", {
   id: int("id").autoincrement().primaryKey(),
-  studentID: int("studentID").notNull(),
-  fileID: int("fileID").notNull(),
+  studentID: int("studentID").notNull().references(() => students.id, { onDelete: 'cascade' }),
+  fileID: int("fileID").notNull().references(() => academicFiles.id, { onDelete: 'cascade' }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
@@ -153,7 +181,7 @@ export type InsertFavorite = typeof favorites.$inferInsert;
  */
 export const semesterVotes = mysqlTable("semesterVotes", {
   id: int("id").autoincrement().primaryKey(),
-  studentID: int("studentID").notNull(),
+  studentID: int("studentID").notNull().references(() => students.id, { onDelete: 'cascade' }),
   voteDate: timestamp("voteDate").defaultNow().notNull(),
   isNewSemester: boolean("isNewSemester").notNull(),
 });
@@ -166,7 +194,7 @@ export type InsertSemesterVote = typeof semesterVotes.$inferInsert;
  */
 export const userCourses = mysqlTable("userCourses", {
   id: int("id").autoincrement().primaryKey(),
-  studentID: int("studentID").notNull(),
+  studentID: int("studentID").notNull().references(() => students.id, { onDelete: 'cascade' }),
   courseName: varchar("courseName", { length: 255 }).notNull(),
   courseCode: varchar("courseCode", { length: 50 }),
   semester: varchar("semester", { length: 20 }),
@@ -226,13 +254,15 @@ export type InsertSemester = typeof semesters.$inferInsert;
  */
 export const notifications = mysqlTable("notifications", {
   id: int("id").autoincrement().primaryKey(),
-  userId: int("userId").notNull(), // Recipient student DB ID
-  type: mysqlEnum("type", ["LIKE", "SYSTEM"]).default("SYSTEM").notNull(),
-  message: text("message").notNull(),
+  studentId: int("studentId").notNull().references(() => students.id, { onDelete: 'cascade' }),
+  type: mysqlEnum("type", ["system", "file_approved", "file_rejected", "mention", "new_follower", "review_reply"]).default("system").notNull(),
+  title: varchar("title", { length: 255 }).notNull(),
+  body: text("body").notNull(),
+  data: text("data"), // JSON
   isRead: boolean("isRead").default(false).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 }, (table) => ({
-  userIdIdx: index("userId_idx").on(table.userId),
+  studentIdIdx: index("studentId_idx").on(table.studentId),
   isReadIdx: index("isRead_idx").on(table.isRead),
 }));
 
@@ -260,7 +290,7 @@ export type InsertAnnouncement = typeof announcements.$inferInsert;
  */
 export const aiJobs = mysqlTable("aiJobs", {
   id: int("id").autoincrement().primaryKey(),
-  fileId: int("fileId").notNull(),
+  fileId: int("fileId").notNull().references(() => academicFiles.id, { onDelete: 'cascade' }),
   status: mysqlEnum("status", ["pending", "processing", "completed", "failed"]).default("pending").notNull(),
   attempts: int("attempts").default(0).notNull(),
   errorReason: text("errorReason"),
@@ -273,3 +303,100 @@ export const aiJobs = mysqlTable("aiJobs", {
 
 export type AiJob = typeof aiJobs.$inferSelect;
 export type InsertAiJob = typeof aiJobs.$inferInsert;
+
+/**
+ * Admin Notifications table for admin dashboard alerts
+ */
+export const adminNotifications = mysqlTable("adminNotifications", {
+  id: int("id").autoincrement().primaryKey(),
+  type: mysqlEnum("type", ["NEW_STUDENT", "NEW_FILE", "SYSTEM_ERROR"]).notNull(),
+  title: varchar("title", { length: 255 }).notNull(),
+  message: text("message").notNull(),
+  referenceId: varchar("referenceId", { length: 50 }),
+  isRead: boolean("isRead").default(false).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (table) => ({
+  isReadIdx: index("isRead_idx").on(table.isRead),
+}));
+
+export type AdminNotification = typeof adminNotifications.$inferSelect;
+export type InsertAdminNotification = typeof adminNotifications.$inferInsert;
+
+/**
+ * Collections table
+ */
+export const collections = mysqlTable("collections", {
+  id: int("id").autoincrement().primaryKey(),
+  studentId: int("studentId").notNull().references(() => students.id, { onDelete: 'cascade' }),
+  name: varchar("name", { length: 255 }).notNull(),
+  description: text("description"),
+  isPublic: boolean("isPublic").default(false).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type Collection = typeof collections.$inferSelect;
+export type InsertCollection = typeof collections.$inferInsert;
+
+export const collectionItems = mysqlTable("collectionItems", {
+  id: int("id").autoincrement().primaryKey(),
+  collectionId: int("collectionId").notNull().references(() => collections.id, { onDelete: 'cascade' }),
+  fileId: int("fileId").notNull().references(() => academicFiles.id, { onDelete: 'cascade' }),
+  addedAt: timestamp("addedAt").defaultNow().notNull(),
+});
+
+export type CollectionItem = typeof collectionItems.$inferSelect;
+export type InsertCollectionItem = typeof collectionItems.$inferInsert;
+
+/**
+ * Reviews table
+ */
+export const reviews = mysqlTable("reviews", {
+  id: int("id").autoincrement().primaryKey(),
+  fileId: int("fileId").notNull().references(() => academicFiles.id, { onDelete: 'cascade' }),
+  studentId: int("studentId").notNull().references(() => students.id, { onDelete: 'cascade' }),
+  rating: int("rating").notNull(), // 1 to 5
+  comment: text("comment"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type Review = typeof reviews.$inferSelect;
+export type InsertReview = typeof reviews.$inferInsert;
+
+/**
+ * Citations table
+ */
+export const citations = mysqlTable("citations", {
+  id: int("id").autoincrement().primaryKey(),
+  citingFileId: int("citingFileId").notNull().references(() => academicFiles.id, { onDelete: 'cascade' }),
+  citedFileId: int("citedFileId").notNull().references(() => academicFiles.id, { onDelete: 'cascade' }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type Citation = typeof citations.$inferSelect;
+export type InsertCitation = typeof citations.$inferInsert;
+
+/**
+ * API Keys table
+ */
+export const apiKeys = mysqlTable("apiKeys", {
+  id: int("id").autoincrement().primaryKey(),
+  studentId: int("studentId").notNull().references(() => students.id, { onDelete: 'cascade' }),
+  keyHash: varchar("keyHash", { length: 255 }).notNull().unique(),
+  name: varchar("name", { length: 255 }).notNull(),
+  lastUsedAt: timestamp("lastUsedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type ApiKey = typeof apiKeys.$inferSelect;
+export type InsertApiKey = typeof apiKeys.$inferInsert;
+export const professorInviteCodes = mysqlTable('professorInviteCodes', {
+  id: int('id').autoincrement().primaryKey(),
+  code: varchar('code', { length: 20 }).notNull().unique(),
+  status: mysqlEnum('status', ['active', 'used', 'revoked']).notNull().default('active'),
+  usedByStudentId: int('usedByStudentId').references(() => students.id, { onDelete: 'set null' }),
+  createdAt: timestamp('createdAt').defaultNow().notNull(),
+  usedAt: timestamp('usedAt'),
+});
+
+export type ProfessorInviteCode = typeof professorInviteCodes.$inferSelect;
+export type InsertProfessorInviteCode = typeof professorInviteCodes.$inferInsert;

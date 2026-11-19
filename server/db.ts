@@ -151,6 +151,14 @@ const SCHEMA_SQL = [
     updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP NOT NULL
   )`,
   `ALTER TABLE aiJobs ADD COLUMN lockedAt TIMESTAMP NULL`,
+  `CREATE TABLE IF NOT EXISTS professorInviteCodes (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    code VARCHAR(20) UNIQUE NOT NULL,
+    status ENUM('active', 'used', 'revoked') DEFAULT 'active' NOT NULL,
+    usedByStudentId INT,
+    createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    usedAt TIMESTAMP NULL
+  )`,
   `CREATE INDEX idx_academic_files_search ON academicFiles(subject, year, fileType)`,
   `CREATE INDEX idx_ai_jobs_status ON aiJobs(status)`,
 ];
@@ -161,15 +169,19 @@ export async function getDb() {
       throw new Error("DATABASE_URL is missing from .env file");
     }
     try {
+      const cleanUri = process.env.DATABASE_URL.replace(/[?&]ssl-mode=[^&]+/g, "").replace(/[?&]ssl=[^&]+/g, "");
       _pool = mysql.createPool({
-        uri: process.env.DATABASE_URL,
+        uri: cleanUri,
         connectionLimit: 50,
         queueLimit: 0,
         waitForConnections: true,
         connectTimeout: 15000,
         enableKeepAlive: true,
         keepAliveInitialDelay: 10000,
-        ssl: { rejectUnauthorized: false },
+        ssl: {
+          minVersion: "TLSv1.2",
+          rejectUnauthorized: true,
+        },
         multipleStatements: true
       });
 
@@ -178,7 +190,8 @@ export async function getDb() {
         if (err && err.code === 'PROTOCOL_CONNECTION_LOST') {
           console.log('🔄 [DB] Connection lost. Pool will handle reconnect.');
         } else {
-          _db = null;
+          // Do not set _db to null silently. Let the queries fail and throw properly.
+          // _db = null;
         }
       });
 
@@ -261,7 +274,7 @@ export async function getUserByOpenId(openId: string) {
 // -------------------- Student Queries (enhanced) --------------------
 export async function getStudentByEmail(email: string) {
   const db = await getDb();
-  if (!db) return undefined;
+  if (!db) throw new Error("Database connection unavailable");
   const result = await db.select().from(students)
     .where(and(eq(students.email, email), isNull(students.deletedAt)))
     .limit(1);
@@ -270,32 +283,29 @@ export async function getStudentByEmail(email: string) {
 
 export async function getStudentByGoogleId(googleId: string) {
   const db = await getDb();
-  if (!db) return undefined;
-  const result = await db.select().from(students).where(eq(students.googleId, googleId)).limit(1);
+  if (!db) throw new Error("Database connection unavailable");
+  const result = await db.select().from(students)
+    .where(and(eq(students.googleId, googleId), isNull(students.deletedAt)))
+    .limit(1);
   return result[0] ?? undefined;
 }
 
 export async function getStudentByID(studentID: string) {
   const db = await getDb();
-  if (!db) return undefined;
-  // First check if student exists at all (including soft-deleted)
-  const allResult = await db.select().from(students)
-    .where(eq(students.studentID, studentID))
+  if (!db) throw new Error("Database connection unavailable");
+  const result = await db.select().from(students)
+    .where(and(eq(students.studentID, studentID), isNull(students.deletedAt)))
     .limit(1);
-  if (allResult.length === 0) {
-    console.warn(`⚠️ [Auth] Student not found in DB: ${studentID}`);
+  if (result.length === 0) {
+    console.warn(`⚠️ [Auth] Active student not found in DB: ${studentID}`);
     return undefined;
   }
-  if (allResult[0].deletedAt) {
-    console.warn(`⚠️ [Auth] Student account is soft-deleted: ${studentID}`);
-    return undefined;
-  }
-  return allResult[0];
+  return result[0];
 }
 
 export async function getStudentByDbId(id: number) {
   const db = await getDb();
-  if (!db) return undefined;
+  if (!db) throw new Error("Database connection unavailable");
   const result = await db.select().from(students)
     .where(and(eq(students.id, id), isNull(students.deletedAt)))
     .limit(1);
@@ -305,7 +315,7 @@ export async function getStudentByDbId(id: number) {
 /** يحضر الطالب برمز الاستعادة مع فحص صلاحية الوقت */
 export async function getStudentByResetToken(token: string) {
   const db = await getDb();
-  if (!db) return undefined;
+  if (!db) throw new Error("Database connection unavailable");
   const result = await db.select().from(students)
     .where(and(
       eq(students.resetToken, token),
@@ -318,8 +328,9 @@ export async function getStudentByResetToken(token: string) {
 
 export async function createStudent(
   studentID: string, passwordHash: string, fullName: string,
-  email: string, securityQuestion: string, securityAnswerHash: string,
-  role: "student" | "professor" | "admin" = "student"
+  securityQuestion: string, securityAnswerHash: string,
+  role: "student" | "professor" | "admin" = "student",
+  email?: string
 ) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
@@ -389,6 +400,9 @@ export async function getAllAcademicFiles(
       whereConditions.push(or(
         like(academicFiles.fileName, s),
         like(academicFiles.description, s),
+        like((academicFiles as any).abstract, s),
+        like((academicFiles as any).keywords, s),
+        like((academicFiles as any).extractedText, s),
         like(academicFiles.subject, s),
         like(academicFiles.courseCode, s),
         like(academicFiles.doctorName, s),
@@ -416,7 +430,8 @@ export async function getAllAcademicFiles(
     courseCode: academicFiles.courseCode, year: academicFiles.year,
     description: academicFiles.description, doctorName: academicFiles.doctorName,
     uploadedByStudentID: academicFiles.uploadedByStudentID,
-    uploadedBy: students.fullName, uploaderPetals: students.petals,
+    uploadedBy: students.fullName,
+    uploaderPetals: students.petals,
     fileUrl: academicFiles.fileUrl, mimeType: academicFiles.mimeType,
     views: academicFiles.views, downloads: academicFiles.downloads,
     isApproved: academicFiles.isApproved,
@@ -452,7 +467,8 @@ export async function getStudentFiles(studentID: number) {
     fileType: academicFiles.fileType, subject: academicFiles.subject,
     year: academicFiles.year, description: academicFiles.description,
     uploadedByStudentID: academicFiles.uploadedByStudentID,
-    uploadedBy: students.fullName, uploaderPetals: students.petals,
+    uploadedBy: students.fullName,
+    uploaderPetals: students.petals,
     fileUrl: academicFiles.fileUrl, mimeType: academicFiles.mimeType,
     views: academicFiles.views, isApproved: academicFiles.isApproved,
     createdAt: academicFiles.createdAt,
@@ -496,12 +512,15 @@ export async function approveAcademicFile(id: number) {
   if (!file) throw new Error("File not found");
 
   await db.update(academicFiles).set({ isApproved: true } as any).where(eq(academicFiles.id, id));
-  await db.insert(notifications).values({
-    userId: file.uploadedByStudentID,
-    type: 'SYSTEM',
-    message: `تمت الموافقة على ملفك "${file.fileName}" وهو متاح الآن للجميع! 🎉`,
-    isRead: false
-  });
+  if (file.uploadedByStudentID != null) {
+    await db.insert(notifications).values({
+      studentId: file.uploadedByStudentID,
+      type: 'file_approved',
+      title: 'تمت الموافقة',
+      body: `تمت الموافقة على ملفك "${file.fileName}" وهو متاح الآن للجميع! 🎉`,
+      isRead: false
+    });
+  }
   return { success: true };
 }
 
@@ -543,10 +562,11 @@ export async function voteFile(fileID: number, studentID: number, voteType: numb
         await tx.update(fileVotes).set({ voteType }).where(eq(fileVotes.id, existing.id));
         if (voteType === 1) {
           petalChange = 1;
-          if (file.uploaderId !== studentID) {
+          if (file.uploaderId != null && file.uploaderId !== studentID) {
             await tx.insert(notifications).values({
-              userId: file.uploaderId, type: "LIKE",
-              message: `حصل ملفك "${file.fileName}" على إعجاب! ✨`, isRead: false,
+              studentId: file.uploaderId, type: "system",
+              title: "إعجاب جديد",
+              body: `حصل ملفك "${file.fileName}" على إعجاب! ✨`, isRead: false,
             });
           }
         } else if (existing.voteType === 1) {
@@ -557,16 +577,17 @@ export async function voteFile(fileID: number, studentID: number, voteType: numb
       await tx.insert(fileVotes).values({ fileID, studentID, voteType });
       if (voteType === 1) {
         petalChange = 1;
-        if (file.uploaderId !== studentID) {
+        if (file.uploaderId != null && file.uploaderId !== studentID) {
           await tx.insert(notifications).values({
-            userId: file.uploaderId, type: "LIKE",
-            message: `حصل ملفك "${file.fileName}" على إعجاب جديد! ✨`, isRead: false,
+            studentId: file.uploaderId, type: "system",
+            title: "إعجاب جديد",
+            body: `حصل ملفك "${file.fileName}" على إعجاب جديد! ✨`, isRead: false,
           });
         }
       }
     }
 
-    if (petalChange !== 0) {
+    if (petalChange !== 0 && file.uploaderId != null) {
       await tx.update(students)
         .set({ petals: sql`GREATEST(0, ${students.petals} + ${petalChange})` } as any)
         .where(eq(students.id, file.uploaderId));
@@ -586,20 +607,20 @@ export async function getCommentsByFileId(fileID: number) {
   const db = await getDb();
   if (!db) return [];
   return db.select({
-    id: comments.id, text: comments.text, createdAt: comments.createdAt,
+    id: comments.id, content: comments.content, createdAt: comments.createdAt,
     studentName: students.fullName,
-  }).from(comments).innerJoin(students, eq(comments.studentID, students.id))
-    .where(eq(comments.fileID, fileID));
+  }).from(comments).innerJoin(students, eq(comments.studentId, students.id))
+    .where(eq(comments.fileId, fileID));
 }
 
 export async function getStudentComments(studentID: number) {
   const db = await getDb();
   if (!db) return [];
   return db.select({
-    id: comments.id, text: comments.text, createdAt: comments.createdAt,
-    fileName: academicFiles.fileName, fileID: academicFiles.id,
-  }).from(comments).innerJoin(academicFiles, eq(comments.fileID, academicFiles.id))
-    .where(eq(comments.studentID, studentID));
+    id: comments.id, content: comments.content, createdAt: comments.createdAt,
+    fileName: academicFiles.fileName, fileId: academicFiles.id,
+  }).from(comments).innerJoin(academicFiles, eq(comments.fileId, academicFiles.id))
+    .where(eq(comments.studentId, studentID));
 }
 
 // -------------------- Stats --------------------
@@ -662,7 +683,9 @@ export async function getAllFilesWithUploader() {
     id: academicFiles.id, fileName: academicFiles.fileName,
     fileType: academicFiles.fileType, subject: academicFiles.subject,
     year: academicFiles.year, fileUrl: academicFiles.fileUrl,
-    uploadedBy: students.fullName, studentID: students.studentID,
+    uploadedBy: students.fullName,
+    studentID: students.studentID,
+    uploadedByStudentID: academicFiles.uploadedByStudentID, source: academicFiles.source,
     isApproved: academicFiles.isApproved, reportsCount: academicFiles.reportsCount,
     deletedAt: academicFiles.deletedAt, createdAt: academicFiles.createdAt,
   }).from(academicFiles).leftJoin(students, eq(academicFiles.uploadedByStudentID, students.id))
@@ -676,7 +699,9 @@ export async function getDeletedAcademicFiles() {
     id: academicFiles.id, fileName: academicFiles.fileName,
     fileType: academicFiles.fileType, subject: academicFiles.subject,
     year: academicFiles.year, fileUrl: academicFiles.fileUrl,
-    uploadedBy: students.fullName, studentID: students.studentID,
+    uploadedBy: students.fullName,
+    studentID: students.studentID,
+    uploadedByStudentID: academicFiles.uploadedByStudentID, source: academicFiles.source,
     isApproved: academicFiles.isApproved, reportsCount: academicFiles.reportsCount,
     deletedAt: academicFiles.deletedAt, createdAt: academicFiles.createdAt,
   }).from(academicFiles).leftJoin(students, eq(academicFiles.uploadedByStudentID, students.id))
@@ -698,7 +723,7 @@ export async function getTopStudents(limit = 10) {
 
 export async function getAllStudents() {
   const db = await getDb();
-  return db?.select().from(students) ?? [];
+  return db?.select().from(students).where(isNull(students.deletedAt)) ?? [];
 }
 
 // -------------------- Course Reset --------------------
@@ -737,13 +762,14 @@ export async function getStudentFavoritesFromDb(studentID: number) {
     fileType: academicFiles.fileType, subject: academicFiles.subject,
     year: academicFiles.year, description: academicFiles.description,
     uploadedByStudentID: academicFiles.uploadedByStudentID,
-    uploadedBy: students.fullName, uploaderPetals: students.petals,
+    uploadedBy: students.fullName,
+    uploaderPetals: students.petals,
     fileUrl: academicFiles.fileUrl, mimeType: academicFiles.mimeType,
     views: academicFiles.views, isApproved: academicFiles.isApproved,
     createdAt: academicFiles.createdAt,
     votes: sql<number>`IFNULL(${votesCount.totalVotes},0)`.as("votes"),
   }).from(favorites).innerJoin(academicFiles, eq(favorites.fileID, academicFiles.id))
-    .innerJoin(students, eq(academicFiles.uploadedByStudentID, students.id))
+    .leftJoin(students, eq(academicFiles.uploadedByStudentID, students.id))
     .leftJoin(votesCount, eq(academicFiles.id, votesCount.fileID))
     .where(and(eq(favorites.studentID, studentID), isNull(academicFiles.deletedAt)));
 }
@@ -766,24 +792,19 @@ export async function getExistingLectureNumbers(subject: string, doctorName: str
 export async function deleteStudentFromDb(id: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  await db.delete(notifications).where(eq(notifications.userId, id));
-  await db.delete(comments).where(eq(comments.studentID, id));
-  await db.delete(fileVotes).where(eq(fileVotes.studentID, id));
-  await db.delete(favorites).where(eq(favorites.studentID, id));
-  await db.delete(academicFiles).where(eq(academicFiles.uploadedByStudentID, id));
-  return db.delete(students).where(eq(students.id, id));
+  return db.update(students).set({ deletedAt: new Date() }).where(eq(students.id, id));
 }
 
 // -------------------- Notifications --------------------
-export async function getUnreadNotifications(userId: number) {
+export async function getUnreadNotifications(studentId: number) {
   const db = await getDb();
-  return db?.select().from(notifications).where(and(eq(notifications.userId, userId), eq(notifications.isRead, false))).orderBy(desc(notifications.createdAt)) ?? [];
+  return db?.select().from(notifications).where(and(eq(notifications.studentId, studentId), eq(notifications.isRead, false))).orderBy(desc(notifications.createdAt)) ?? [];
 }
 
-export async function markNotificationsAsRead(userId: number) {
+export async function markNotificationsAsRead(studentId: number) {
   const db = await getDb();
   if (!db) return;
-  return db.update(notifications).set({ isRead: true }).where(eq(notifications.userId, userId));
+  return db.update(notifications).set({ isRead: true }).where(eq(notifications.studentId, studentId));
 }
 
 export async function addNotification(data: InsertNotification) {
