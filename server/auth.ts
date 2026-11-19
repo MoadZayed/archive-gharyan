@@ -1,9 +1,7 @@
 import bcryptjs from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
-import { createRequire } from "node:module";
-
-const require = createRequire(import.meta.url);
+import { generateSecret, generateSync, verifySync, generateURI } from "otplib";
 
 const JWT_SECRET = process.env.JWT_SECRET?.trim();
 if (!JWT_SECRET) {
@@ -25,6 +23,19 @@ function getAdminJwtSecret(): string {
 export const DUMMY_BCRYPT_HASH = bcryptjs.hashSync("gita-dummy-timing-equalizer-2026", 12);
 
 const usedAdminBackupCodeHashes = new Set<string>();
+
+// Replay protection for Admin TOTP: stores the last accepted 30-second timeStep
+// and rejects any TOTP code from the same or an older timeStep.
+let lastAcceptedAdminTotpTimeStep = -1;
+
+export function getLastAcceptedAdminTotpTimeStep(): number {
+  return lastAcceptedAdminTotpTimeStep;
+}
+
+export function resetAdminTotpReplayState(): void {
+  lastAcceptedAdminTotpTimeStep = -1;
+  usedAdminBackupCodeHashes.clear();
+}
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = await bcryptjs.genSalt(12);
@@ -154,82 +165,79 @@ export function verifyAdminToken(
   }
 }
 
-const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-
-function decodeBase32(input: string): Buffer {
-  const clean = input.toUpperCase().replace(/[^A-Z2-7]/g, "");
-  let bits = 0;
-  let value = 0;
-  const out: number[] = [];
-  for (let i = 0; i < clean.length; i++) {
-    const idx = BASE32_ALPHABET.indexOf(clean[i]);
-    if (idx === -1) continue;
-    value = (value << 5) | idx;
-    bits += 5;
-    if (bits >= 8) {
-      out.push((value >>> (bits - 8)) & 0xff);
-      bits -= 8;
-    }
-  }
-  return Buffer.from(out);
+export function generateAdminTotpSecret(): string {
+  return generateSecret();
 }
 
-function computeHotp(secretBase32: string, counter: number): string {
-  const key = decodeBase32(secretBase32);
-  const buf = Buffer.alloc(8);
-  buf.writeBigUInt64BE(BigInt(counter), 0);
-  const hmac = crypto.createHmac("sha1", key).update(buf).digest();
-  const offset = hmac[hmac.length - 1] & 0x0f;
-  const code =
-    (((hmac[offset] & 0x7f) << 24) |
-      ((hmac[offset + 1] & 0xff) << 16) |
-      ((hmac[offset + 2] & 0xff) << 8) |
-      (hmac[offset + 3] & 0xff)) %
-    1_000_000;
-  return String(code).padStart(6, "0");
+export function generateAdminTotpUri(secretBase32: string, label = "admin", issuer = "GITA-Admin"): string {
+  return generateURI({
+    issuer,
+    label,
+    secret: secretBase32,
+  });
 }
 
 export function generateAdminTotpCode(secretBase32: string, timestampMs = Date.now()): string {
-  try {
-    const otplib = require("otplib");
-    const authenticator = otplib.authenticator || otplib.default?.authenticator;
-    if (authenticator && timestampMs === Date.now()) {
-      return authenticator.generate(secretBase32);
-    }
-  } catch {
-    // use RFC 6238 implementation below
-  }
-  const counter = Math.floor(timestampMs / 1000 / 30);
-  return computeHotp(secretBase32, counter);
+  return generateSync({
+    secret: secretBase32,
+    epoch: Math.floor(timestampMs / 1000),
+    period: 30,
+  });
 }
 
 /**
- * Constant-time TOTP (or single-use backup code) verification for admin login.
+ * Verifies Admin TOTP using `otplib` v13 functional API (`verifySync`):
+ * - Maximum tolerance window: ±1 period (`epochTolerance: 30`, `period: 30`).
+ * - Replay protection: stores `lastAcceptedAdminTotpTimeStep` and rejects any code
+ *   whose `timeStep <= lastAcceptedAdminTotpTimeStep`.
+ * - Single-use backup codes: verified in constant time against SHA-256 hashes.
  */
 export function verifyAdminTotpOrBackupCode(
   inputCode: string,
   secretBase32: string | undefined,
-  backupHashesCsv?: string
+  options?: {
+    backupHashesCsv?: string;
+    timestampMs?: number;
+    commitReplay?: boolean;
+  }
 ): boolean {
   const normalizedCode = (inputCode || "").trim();
   const effectiveSecret = secretBase32?.trim() || "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
-  const currentCounter = Math.floor(Date.now() / 1000 / 30);
+  const epochSec = Math.floor((options?.timestampMs ?? Date.now()) / 1000);
+  const shouldCommit = options?.commitReplay ?? true;
 
-  // Always compute 3 window steps (-1, 0, +1) and compare in constant time
   let totpMatched = false;
-  for (const delta of [-1, 0, 1]) {
-    const expected = computeHotp(effectiveSecret, currentCounter + delta);
-    if (constantTimeStringEqual(normalizedCode, expected)) {
-      totpMatched = true;
+  let matchedTimeStep = -1;
+
+  if (/^\d{6}$/.test(normalizedCode)) {
+    try {
+      // otplib v13 functional verifySync with ±1 period window (epochTolerance: 30s, period: 30s)
+      const result = verifySync({
+        secret: effectiveSecret,
+        token: normalizedCode,
+        epoch: epochSec,
+        period: 30,
+        epochTolerance: 30,
+      }) as { valid: boolean; delta?: number; epoch?: number; timeStep?: number };
+
+      if (result.valid && typeof result.timeStep === "number") {
+        // Replay protection: reject if this timeStep (or a newer one) was already used
+        if (result.timeStep > lastAcceptedAdminTotpTimeStep) {
+          totpMatched = true;
+          matchedTimeStep = result.timeStep;
+        }
+      }
+    } catch {
+      totpMatched = false;
     }
   }
 
-  // Also check single-use backup code hashes in constant time
+  // Constant-time check against single-use backup code SHA-256 hashes
   const incomingBackupHash = crypto
     .createHash("sha256")
     .update(normalizedCode.toUpperCase())
     .digest("hex");
-  const configuredHashes = (backupHashesCsv || process.env.ADMIN_BACKUP_CODE_HASHES || "")
+  const configuredHashes = (options?.backupHashesCsv || process.env.ADMIN_BACKUP_CODE_HASHES || "")
     .split(",")
     .map((h) => h.trim().toLowerCase())
     .filter(Boolean);
@@ -246,10 +254,15 @@ export function verifyAdminTotpOrBackupCode(
   }
 
   if (totpMatched) {
+    if (shouldCommit && matchedTimeStep > lastAcceptedAdminTotpTimeStep) {
+      lastAcceptedAdminTotpTimeStep = matchedTimeStep;
+    }
     return true;
   }
   if (matchedBackupHash) {
-    usedAdminBackupCodeHashes.add(matchedBackupHash);
+    if (shouldCommit) {
+      usedAdminBackupCodeHashes.add(matchedBackupHash);
+    }
     return true;
   }
   return false;

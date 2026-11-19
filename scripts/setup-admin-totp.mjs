@@ -1,48 +1,21 @@
 import crypto from "node:crypto";
 import { createRequire } from "node:module";
+import { generateSecret, generateURI } from "otplib";
 
 const require = createRequire(import.meta.url);
 
-// RFC 4648 Base32 alphabet for TOTP secrets (RFC 6238 / Google Authenticator compatible)
-const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-
-export function generateBase32Secret(byteLength = 20) {
-  const bytes = crypto.randomBytes(byteLength);
-  let bits = 0;
-  let value = 0;
-  let output = "";
-  for (let i = 0; i < bytes.length; i++) {
-    value = (value << 8) | bytes[i];
-    bits += 8;
-    while (bits >= 5) {
-      output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
-      bits -= 5;
-    }
-  }
-  if (bits > 0) {
-    output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
-  }
-  return output;
-}
-
+/**
+ * Generates an Admin TOTP secret and otpauth URI using `otplib` v13 functional API
+ * (`generateSecret`, `generateURI`), renders the QR code in the terminal ONCE,
+ * and generates 8 single-use backup codes (printing their SHA-256 hashes for .env).
+ */
 async function main() {
-  let secret;
-  let otpauthUri;
-  try {
-    const otplib = require("otplib");
-    const authenticator = otplib.authenticator || otplib.default?.authenticator;
-    if (authenticator) {
-      secret = authenticator.generateSecret();
-      otpauthUri = authenticator.keyuri("admin", "GITA-Admin", secret);
-    }
-  } catch {
-    // Fallback to built-in RFC 6238 Base32 generator
-  }
-
-  if (!secret) {
-    secret = generateBase32Secret(20);
-    otpauthUri = `otpauth://totp/GITA-Admin:admin?secret=${secret}&issuer=GITA-Admin&algorithm=SHA1&digits=6&period=30`;
-  }
+  const secret = generateSecret();
+  const otpauthUri = generateURI({
+    issuer: "GITA-Admin",
+    label: "admin",
+    secret,
+  });
 
   // Generate 8 single-use backup codes (displayed ONCE) and their SHA-256 hashes
   const backupCodes = Array.from({ length: 8 }, () =>
@@ -52,7 +25,7 @@ async function main() {
     crypto.createHash("sha256").update(code).digest("hex")
   );
 
-  console.log("=== GITA Admin 2FA (TOTP) One-Time Setup ===");
+  console.log("=== GITA Admin 2FA (TOTP via otplib v13) One-Time Setup ===");
   console.log("Scan the QR code below in Google Authenticator / Authy (shown ONCE):\n");
 
   try {

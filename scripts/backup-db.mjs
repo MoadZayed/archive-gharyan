@@ -1,5 +1,6 @@
 import mysql from "mysql2/promise";
 import zlib from "node:zlib";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { S3Client, PutObjectCommand, ListObjectsV2Command, DeleteObjectCommand } from "@aws-sdk/client-s3";
@@ -14,36 +15,47 @@ function requireEnv(name) {
   return val;
 }
 
-function escapeSqlValue(val) {
-  if (val === null || val === undefined) return "NULL";
-  if (typeof val === "number") return Number.isFinite(val) ? String(val) : "NULL";
-  if (typeof val === "boolean") return val ? "1" : "0";
-  if (val instanceof Date) {
-    return `'${val.toISOString().slice(0, 19).replace("T", " ")}'`;
+/**
+ * Computes deterministic row count and SHA-256 content checksum for every table
+ * using full UTF-8 (utf8mb4) serialization of all columns and values.
+ */
+export async function computeDatabaseChecksums(conn) {
+  const [tableRows] = await conn.query(
+    `SELECT table_name AS tableName FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name`
+  );
+
+  const summary = {};
+  for (const row of tableRows) {
+    const tableName = row.tableName || row.TABLE_NAME || Object.values(row)[0];
+    const [rows] = await conn.query(`SELECT * FROM \`${tableName}\` ORDER BY 1`);
+    const hash = crypto.createHash("sha256");
+    for (const r of rows) {
+      const normalized = {};
+      for (const k of Object.keys(r).sort()) {
+        const v = r[k];
+        normalized[k] = v instanceof Date ? v.toISOString() : Buffer.isBuffer(v) ? v.toString("hex") : v;
+      }
+      hash.update(JSON.stringify(normalized), "utf8");
+      hash.update("\n", "utf8");
+    }
+    summary[tableName] = {
+      rowCount: rows.length,
+      sha256: hash.digest("hex"),
+    };
   }
-  if (Buffer.isBuffer(val)) {
-    return `X'${val.toString("hex")}'`;
-  }
-  return `'${String(val)
-    .replace(/\\/g, "\\\\")
-    .replace(/'/g, "\\'")
-    .replace(/\r/g, "\\r")
-    .replace(/\n/g, "\\n")
-    .replace(/\0/g, "\\0")}'`;
+  return summary;
 }
 
-export async function generateSqlDump(databaseUrl) {
-  const cleanUri = databaseUrl.replace(/[?&]ssl-mode=[^&]+/g, "").replace(/[?&]ssl=[^&]+/g, "");
-  const isLocal = cleanUri.includes("127.0.0.1") || cleanUri.includes("localhost");
-
-  const conn = await mysql.createConnection({
-    uri: cleanUri,
-    ssl: isLocal ? undefined : { minVersion: "TLSv1.2", rejectUnauthorized: true },
-  });
-
+/**
+ * Exports all tables and rows from a connection into a UTF-8 (utf8mb4) SQL dump
+ * using mysql2's official `mysql.escape()` serializer so Arabic text, single/double quotes,
+ * backslashes, 4-byte emojis, NULLs, and multi-kilobyte texts round-trip losslessly.
+ */
+export async function generateSqlDumpFromConnection(conn) {
   const lines = [
-    "-- GITA TiDB Cloud Logical Backup",
+    "-- GITA TiDB Cloud Logical Backup (utf8mb4)",
     `-- Generated at: ${new Date().toISOString()}`,
+    "SET NAMES utf8mb4;",
     "SET FOREIGN_KEY_CHECKS = 0;",
     "",
   ];
@@ -55,16 +67,22 @@ export async function generateSqlDump(databaseUrl) {
   for (const row of tableRows) {
     const tableName = row.tableName || row.TABLE_NAME || Object.values(row)[0];
     const [createRows] = await conn.query(`SHOW CREATE TABLE \`${tableName}\``);
-    const createSql = createRows[0]["Create Table"] || createRows[0]["CREATE TABLE"] || Object.values(createRows[0])[1];
+    const createSql =
+      createRows[0]["Create Table"] ||
+      createRows[0]["CREATE TABLE"] ||
+      Object.values(createRows[0])[1];
 
     lines.push(`-- Table: ${tableName}`);
-    lines.push(`${createSql.replace(/^CREATE TABLE/i, "CREATE TABLE IF NOT EXISTS")};`);
+    lines.push(`DROP TABLE IF EXISTS \`${tableName}\`;`);
+    lines.push(`${createSql};`);
 
-    const [dataRows] = await conn.query(`SELECT * FROM \`${tableName}\``);
+    const [dataRows] = await conn.query(`SELECT * FROM \`${tableName}\` ORDER BY 1`);
     if (dataRows.length > 0) {
-      const cols = Object.keys(dataRows[0]).map((c) => `\`${c}\``).join(", ");
+      const cols = Object.keys(dataRows[0])
+        .map((c) => `\`${c}\``)
+        .join(", ");
       const valuesList = dataRows.map(
-        (r) => `(${Object.values(r).map((v) => escapeSqlValue(v)).join(", ")})`
+        (r) => `(${Object.values(r).map((v) => mysql.escape(v)).join(", ")})`
       );
       lines.push(`INSERT INTO \`${tableName}\` (${cols}) VALUES\n${valuesList.join(",\n")};`);
     }
@@ -72,12 +90,27 @@ export async function generateSqlDump(databaseUrl) {
   }
 
   lines.push("SET FOREIGN_KEY_CHECKS = 1;");
-  await conn.end();
-
   return {
     sql: lines.join("\n"),
     tableCount: tableRows.length,
   };
+}
+
+export async function generateSqlDump(databaseUrl) {
+  const cleanUri = databaseUrl.replace(/[?&]ssl-mode=[^&]+/g, "").replace(/[?&]ssl=[^&]+/g, "");
+  const isLocal = cleanUri.includes("127.0.0.1") || cleanUri.includes("localhost");
+
+  const conn = await mysql.createConnection({
+    uri: cleanUri,
+    charset: "utf8mb4",
+    ssl: isLocal ? undefined : { minVersion: "TLSv1.2", rejectUnauthorized: true },
+  });
+
+  try {
+    return await generateSqlDumpFromConnection(conn);
+  } finally {
+    await conn.end();
+  }
 }
 
 async function main() {
@@ -85,7 +118,7 @@ async function main() {
   const outLocalIdx = process.argv.indexOf("--out");
   const outLocalPath = outLocalIdx !== -1 ? process.argv[outLocalIdx + 1] : null;
 
-  console.log("[Backup] Starting logical export over TLS...");
+  console.log("[Backup] Starting logical export over TLS (utf8mb4)...");
   const { sql, tableCount } = await generateSqlDump(dbUrl);
   const compressed = zlib.gzipSync(Buffer.from(sql, "utf8"), { level: 9 });
   console.log(`[Backup] Exported ${tableCount} tables (${compressed.length} bytes gzipped).`);

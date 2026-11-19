@@ -3,16 +3,25 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { fileTypeFromBuffer } from "file-type";
 import crypto from "crypto";
 
+export const OFFICE_OPENXML_MIME_TYPES = new Set<string>([
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document", // docx
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",       // xlsx
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation", // pptx
+]);
+
 export const ALLOWED_UPLOAD_MIME_TYPES = [
   "application/pdf",
   "application/msword",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   "image/jpeg",
   "image/png",
   "image/webp",
 ] as const;
 
-export const MAX_UPLOAD_SIZE_BYTES = 50 * 1024 * 1024; // 50MB
+export const MAX_UPLOAD_SIZE_BYTES = 50 * 1024 * 1024; // 50MB general limit
+export const MAX_OFFICE_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15MB strict limit for full-file Office inspection
 
 const s3 = new S3Client({
   endpoint: process.env.B2_ENDPOINT!,
@@ -34,6 +43,12 @@ function appendHashSuffix(relKey: string): string {
   const lastDot = relKey.lastIndexOf(".");
   if (lastDot === -1) return `${relKey}_${hash}`;
   return `${relKey.slice(0, lastDot)}_${hash}${relKey.slice(lastDot)}`;
+}
+
+export function isOfficeUpload(mimeType: string, fileName?: string): boolean {
+  if (OFFICE_OPENXML_MIME_TYPES.has(mimeType)) return true;
+  if (fileName && /\.(docx|xlsx|pptx)$/i.test(fileName)) return true;
+  return false;
 }
 
 export async function storagePut(key: string, body: Buffer, mime: string) {
@@ -104,54 +119,50 @@ export async function storageGetFirstBytes(key: string, numBytes = 4100): Promis
   return Buffer.from(byteArray);
 }
 
+export async function storageGetFullObject(key: string): Promise<Buffer> {
+  const response = await s3.send(new GetObjectCommand({
+    Bucket: process.env.B2_BUCKET_NAME,
+    Key: key,
+  }));
+  if (!response.Body) {
+    return Buffer.alloc(0);
+  }
+  const byteArray = await response.Body.transformToByteArray();
+  return Buffer.from(byteArray);
+}
+
 /**
- * Validates that the actual magic bytes at the beginning of a file match the declared MIME type.
- * Rejects executables (e.g. MZ / ELF) even if renamed to .pdf/.docx.
+ * Validates file binary type strictly using `file-type` (v22 ESM `fileTypeFromBuffer`).
+ * - For Office OpenXML files (docx/xlsx/pptx), the caller passes the FULL file buffer (must be < 15MB)
+ *   so `fileTypeFromBuffer` can inspect the internal OpenXML ZIP entries and reject plain .zip archives.
+ * - For other allowed types (pdf, jpeg, png, webp), the first 4100 bytes are sufficient.
  */
-export async function verifyMagicBytes(buf: Buffer, declaredMimeType: string): Promise<boolean> {
-  if (!buf || buf.length < 4) return false;
+export async function verifyMagicBytes(
+  buf: Buffer,
+  declaredMimeType: string
+): Promise<{ valid: boolean; detectedMime?: string; detectedExt?: string }> {
+  if (!buf || buf.length === 0) {
+    return { valid: false };
+  }
   if (!(ALLOWED_UPLOAD_MIME_TYPES as readonly string[]).includes(declaredMimeType)) {
-    return false;
-  }
-
-  // Reject Windows PE/DOS executables ("MZ") and ELF binaries immediately
-  if ((buf[0] === 0x4d && buf[1] === 0x5a) || (buf[0] === 0x7f && buf[1] === 0x45 && buf[2] === 0x4c && buf[3] === 0x46)) {
-    return false;
-  }
-
-  // Legacy MS Word (.doc) OLE2 Compound Document header: D0 CF 11 E0 A1 B1 1A E1
-  if (declaredMimeType === "application/msword") {
-    return (
-      buf.length >= 8 &&
-      buf[0] === 0xd0 &&
-      buf[1] === 0xcf &&
-      buf[2] === 0x11 &&
-      buf[3] === 0xe0
-    );
-  }
-
-  // PDF magic bytes: "%PDF-"
-  if (declaredMimeType === "application/pdf") {
-    return buf.subarray(0, 5).toString("ascii") === "%PDF-";
-  }
-
-  // DOCX is a ZIP container starting with PK\x03\x04
-  if (declaredMimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
-    if (buf[0] !== 0x50 || buf[1] !== 0x4b || buf[2] !== 0x03 || buf[3] !== 0x04) {
-      return false;
-    }
-    const detected = await fileTypeFromBuffer(buf);
-    if (!detected) return true; // Small 4KB slice of a valid ZIP/DOCX container
-    return (
-      detected.mime === declaredMimeType ||
-      detected.mime === "application/zip" ||
-      detected.mime === "application/x-cfb"
-    );
+    return { valid: false };
   }
 
   const detected = await fileTypeFromBuffer(buf);
-  if (!detected) return false;
-  return detected.mime === declaredMimeType;
+  if (!detected) {
+    return { valid: false };
+  }
+
+  // Legacy .doc (OLE2 Compound File Binary) is reported by file-type as application/x-cfb
+  if (declaredMimeType === "application/msword" && detected.mime === "application/x-cfb") {
+    return { valid: true, detectedMime: detected.mime, detectedExt: detected.ext };
+  }
+
+  return {
+    valid: detected.mime === declaredMimeType,
+    detectedMime: detected.mime,
+    detectedExt: detected.ext,
+  };
 }
 
 export async function storageGetSignedUrl(key: string, _expiresIn = 3600): Promise<string> {
@@ -168,7 +179,8 @@ export async function storageGetSignedPutUrl(
   if (!(ALLOWED_UPLOAD_MIME_TYPES as readonly string[]).includes(mimeType)) {
     throw new Error("Unsupported MIME type for presigned URL");
   }
-  if (fileSize !== undefined && (fileSize <= 0 || fileSize > MAX_UPLOAD_SIZE_BYTES)) {
+  const maxAllowed = isOfficeUpload(mimeType, key) ? MAX_OFFICE_FILE_SIZE_BYTES : MAX_UPLOAD_SIZE_BYTES;
+  if (fileSize !== undefined && (fileSize <= 0 || fileSize > maxAllowed)) {
     throw new Error("File size exceeds maximum allowed limit");
   }
   const finalKey = appendHashSuffix(normalizeKey(key));

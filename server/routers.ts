@@ -66,9 +66,12 @@ import {
   storageGetSignedPutUrl,
   storageHeadObject,
   storageGetFirstBytes,
+  storageGetFullObject,
   verifyMagicBytes,
+  isOfficeUpload,
   ALLOWED_UPLOAD_MIME_TYPES,
   MAX_UPLOAD_SIZE_BYTES,
+  MAX_OFFICE_FILE_SIZE_BYTES,
 } from "./storage";
 import { TRPCError } from "@trpc/server";
 import crypto from "crypto";
@@ -449,7 +452,9 @@ export const authRouter = router({
         // Evaluate all factors in constant time so timing never leaks which factor failed
         const usernameOk = constantTimeStringEqual(input.username.trim(), expectedUsername);
         const passwordOk = await verifyPassword(input.password, passwordHash);
-        const totpOk = verifyAdminTotpOrBackupCode(input.totpCode, totpSecret);
+        const totpOk = verifyAdminTotpOrBackupCode(input.totpCode, totpSecret, {
+          commitReplay: usernameOk && passwordOk,
+        });
 
         const isSuccess = usernameOk && passwordOk && totpOk;
 
@@ -1331,6 +1336,13 @@ export const appRouter = router({
         if (!(ALLOWED_UPLOAD_MIME_TYPES as readonly string[]).includes(input.mimeType)) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "نوع الملف غير مدعوم" });
         }
+        const isOffice = isOfficeUpload(input.mimeType, input.fileName);
+        if (isOffice && input.fileSize >= MAX_OFFICE_FILE_SIZE_BYTES) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "حجم ملفات Office (docx/xlsx/pptx) يجب أن يكون أقل من 15 ميجابايت",
+          });
+        }
         if (input.fileSize <= 0 || input.fileSize > MAX_UPLOAD_SIZE_BYTES) {
            throw new TRPCError({ code: "BAD_REQUEST", message: "حجم الملف يتجاوز الحد المسموح به (50 ميجابايت)" });
         }
@@ -1390,10 +1402,24 @@ export const appRouter = router({
            throw new TRPCError({ code: "BAD_REQUEST", message: "نوع الملف الفعلي لا يطابق النوع المصرح به" });
         }
 
-        // 2.b Read first bytes from B2 and verify magic bytes match declared MIME type
-        const firstBytes = await storageGetFirstBytes(input.fileKey, 4100);
-        const magicValid = await verifyMagicBytes(firstBytes, input.mimeType);
-        if (!magicValid) {
+        // 2.b Inspect file binary type via `file-type`:
+        // For Office files (docx/xlsx/pptx), require size < 15MB and read the ENTIRE file buffer.
+        // For other allowed types (pdf, images), read only the first 4100 bytes.
+        const isOffice = isOfficeUpload(input.mimeType, input.fileName);
+        const actualSize = headInfo.contentLength ?? input.fileSize;
+        if (isOffice && actualSize >= MAX_OFFICE_FILE_SIZE_BYTES) {
+           await storageDelete(input.fileKey);
+           throw new TRPCError({
+             code: "BAD_REQUEST",
+             message: "حجم ملفات Office (docx/xlsx/pptx) يجب أن يكون أقل من 15 ميجابايت لفحص المحتوى بالكامل، تم حذف الملف.",
+           });
+        }
+
+        const inspectionBuffer = isOffice
+          ? await storageGetFullObject(input.fileKey)
+          : await storageGetFirstBytes(input.fileKey, 4100);
+        const magicResult = await verifyMagicBytes(inspectionBuffer, input.mimeType);
+        if (!magicResult.valid) {
            await storageDelete(input.fileKey);
            throw new TRPCError({
              code: "BAD_REQUEST",
