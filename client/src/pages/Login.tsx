@@ -35,14 +35,19 @@ export default function Login() {
       }
     },
     onError: (err) => {
-      if (err.data?.code === "UNAUTHORIZED") {
-        toast.error("بيانات الدخول غير صحيحة");
-      } else if (err.data?.code === "NOT_FOUND") {
-        toast.error("رقم القيد غير مسجل");
+      const msg = err.message || "";
+      if (
+        msg.includes("Unexpected end of JSON") ||
+        msg.includes("Failed to fetch") ||
+        msg.includes("NetworkError")
+      ) {
+        toast.error("تعذّر الاتصال بالخادم، حاول لاحقاً");
+      } else if (err.data?.code === "UNAUTHORIZED") {
+        toast.error("رقم القيد أو كلمة المرور غير صحيحة");
       } else if (err.data?.code === "FORBIDDEN") {
         toast.error(err.message || "لا يمكنك الدخول في الوقت الحالي", { duration: 6000 });
       } else {
-        toast.error(err.message || "حدث خطأ أثناء تسجيل الدخول");
+        toast.error(err.message || "تعذّر الاتصال بالخادم، حاول لاحقاً");
       }
     },
   });

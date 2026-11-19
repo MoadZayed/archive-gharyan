@@ -203,6 +203,11 @@ export async function getDb() {
           try {
             await _pool.query(sql_stmt);
           } catch (err: any) {
+            const code = err?.code || err?.cause?.code || "";
+            if (["ENOTFOUND", "ECONNREFUSED", "ETIMEDOUT", "EAI_AGAIN"].includes(code)) {
+              console.warn(`⚠️ [DB] Database host unreachable (${code}); skipping startup schema loop.`);
+              break;
+            }
             if (!err.message?.includes("already exists") && !err.message?.includes("Duplicate column name") && !err.message?.includes("Duplicate key name")) {
               console.error(`⚠️ [DB Schema Warning] Statement failed: ${sql_stmt.substring(0, 50)}...`, err.message);
             }
@@ -328,7 +333,7 @@ export async function getStudentByResetToken(token: string) {
 
 export async function createStudent(
   studentID: string, passwordHash: string, fullName: string,
-  securityQuestion: string, securityAnswerHash: string,
+  securityQuestion?: string | null, securityAnswerHash?: string | null,
   role: "student" | "professor" | "admin" = "student",
   email?: string
 ) {
@@ -336,7 +341,9 @@ export async function createStudent(
   if (!db) throw new Error("Database not available");
   return db.insert(students).values({
     studentID, passwordHash, fullName, email,
-    securityQuestion, securityAnswerHash, role,
+    securityQuestion: securityQuestion ?? null,
+    securityAnswerHash: securityAnswerHash ?? null,
+    role,
   } as any);
 }
 

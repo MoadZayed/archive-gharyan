@@ -1,4 +1,4 @@
-import { trpc } from "@/lib/trpc";
+import { trpc, safeTrpcFetch } from "@/lib/trpc";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpBatchLink } from "@trpc/client";
 import { createRoot } from "react-dom/client";
@@ -67,6 +67,7 @@ const trpcClient = trpc.createClient({
     httpBatchLink({
       url: trpcUrl,
       transformer: superjson,
+      fetch: safeTrpcFetch,
       async headers() {
         const token = localStorage.getItem(TOKEN_KEY);
         return token ? { Authorization: `Bearer ${token}` } : {};

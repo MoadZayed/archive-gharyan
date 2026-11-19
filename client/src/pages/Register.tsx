@@ -23,8 +23,6 @@ export default function Register() {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [securityQuestion, setSecurityQuestion] = useState("");
-  const [securityAnswer, setSecurityAnswer] = useState("");
   const [role, setRole] = useState<"student" | "professor">("student");
   const [showPassword, setShowPassword] = useState(false);
 
@@ -37,8 +35,15 @@ export default function Register() {
       navigate("/login", { replace: true });
     },
     onError: (err) => {
-      if (err.data?.code === "CONFLICT") {
-        toast.error("رقم القيد مسجل مسبقاً");
+      const msg = err.message || "";
+      if (
+        msg.includes("Unexpected end of JSON") ||
+        msg.includes("Failed to fetch") ||
+        msg.includes("NetworkError")
+      ) {
+        toast.error("تعذّر الاتصال بالخادم، حاول لاحقاً");
+      } else if (err.data?.code === "CONFLICT") {
+        toast.error(err.message || "رقم القيد مسجل مسبقاً");
       } else {
         toast.error(err.message || "فشل إنشاء الحساب، يرجى المحاولة لاحقاً");
       }
@@ -48,7 +53,7 @@ export default function Register() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    registerMutation.mutate({ studentID, fullName, email, password, securityQuestion, securityAnswer, role });
+    registerMutation.mutate({ studentID, fullName, email, password, role });
   };
 
   return (
@@ -173,46 +178,13 @@ export default function Register() {
                 type={showPassword ? "text" : "password"}
                 value={password} 
                 onChange={(e) => setPassword(e.target.value)} 
-                placeholder="••••••••" 
+                placeholder="8 أحرف على الأقل" 
+                minLength={8}
                 className="h-[52px] pr-12 pl-12 rounded-2xl font-bold transition-all border outline-none focus:ring-0 text-right"
                 style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
                 onFocus={(e) => e.target.style.boxShadow = '0 0 0 3px rgba(233,30,99,0.3)'}
                 onBlur={(e) => e.target.style.boxShadow = 'none'}
                 required 
-              />
-            </div>
-          </div>
-          <div className="space-y-2">
-            <label className="text-[12px] font-black px-4 uppercase tracking-widest" style={{ color: 'var(--accent-secondary)' }}>سؤال الأمان (Security Question)</label>
-            <select 
-              value={securityQuestion} 
-              onChange={(e) => setSecurityQuestion(e.target.value)} 
-              className="w-full border h-[52px] rounded-2xl font-bold outline-none appearance-none px-4 transition-all"
-              style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
-              onFocus={(e) => e.target.style.boxShadow = '0 0 0 3px rgba(233,30,99,0.3)'}
-              onBlur={(e) => e.target.style.boxShadow = 'none'}
-              required
-            >
-              <option value="" className="bg-[#2d1020]">اختر سؤالاً...</option>
-              <option value="ما هو اسم أول مدرسة ارتدتها؟" className="bg-[#2d1020]">ما هو اسم أول مدرسة ارتدتها؟</option>
-              <option value="ما هي مدينتك المفضلة؟" className="bg-[#2d1020]">ما هي مدينتك المفضلة؟</option>
-              <option value="ما هو تخصصك المفضل؟" className="bg-[#2d1020]">ما هو تخصصك المفضل؟</option>
-            </select>
-          </div>
-          <div className="space-y-2 md:col-span-2">
-            <label className="text-[12px] font-black px-4 uppercase tracking-widest" style={{ color: 'var(--accent-secondary)' }}>إجابة الأمان (Security Answer)</label>
-            <div className="relative">
-              <Shield className="absolute right-5 top-1/2 -translate-y-1/2 h-5 w-5" style={{ color: 'var(--text-muted)' }} />
-              <Input 
-                value={securityAnswer} 
-                onChange={(e) => setSecurityAnswer(e.target.value)} 
-                placeholder="إجابتك..." 
-                className="h-[52px] pr-12 rounded-2xl font-bold transition-all border outline-none focus:ring-0 text-right"
-                style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
-                onFocus={(e) => e.target.style.boxShadow = '0 0 0 3px rgba(233,30,99,0.3)'}
-                onBlur={(e) => e.target.style.boxShadow = 'none'}
-                required 
-                minLength={3}
               />
             </div>
           </div>

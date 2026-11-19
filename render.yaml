@@ -14,11 +14,17 @@ services:
         sync: false
       - key: JWT_SECRET
         sync: false
+      - key: ADMIN_JWT_SECRET
+        sync: false
       - key: RESET_TOKEN_SECRET
         sync: false
       - key: ADMIN_USERNAME
         sync: false
-      - key: ADMIN_PASSWORD
+      - key: ADMIN_PASSWORD_HASH
+        sync: false
+      - key: ADMIN_TOTP_SECRET
+        sync: false
+      - key: ADMIN_BACKUP_CODE_HASHES
         sync: false
       - key: FRONTEND_URL
         sync: false

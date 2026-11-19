@@ -4,8 +4,10 @@ import superjson from "superjson";
 import { ZodError } from "zod";
 import type { TrpcContext } from "./context";
 import {
+  checkAdminLoginRateLimitBeforeAttempt,
   checkLoginRateLimitBeforeAttempt,
   enforceProcedureRateLimit,
+  recordFailedAdminLoginAttempt,
   recordFailedLoginAttempt,
 } from "./authRateLimit";
 
@@ -45,6 +47,15 @@ const authRateLimit = t.middleware(async ({ ctx, path, getRawInput, next }) => {
     if (!result.ok) {
       // Count failed login attempts only (successful logins are not counted)
       recordFailedLoginAttempt(loginKeys);
+    }
+    return result;
+  }
+
+  if (path === "auth.adminLogin") {
+    const adminKey = checkAdminLoginRateLimitBeforeAttempt(ctx.req);
+    const result = await next();
+    if (!result.ok) {
+      await recordFailedAdminLoginAttempt(adminKey);
     }
     return result;
   }

@@ -17,25 +17,33 @@ export default function AdminLogin() {
   
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [totpCode, setTotpCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
   const loginMutation = trpc.auth.adminLogin.useMutation({
     onSuccess: async (data) => {
       await login(data.token);
       toast.success("مرحباً بك أيها المدير العام في قمرة القيادة");
-      // Use window.location.href to force full refresh and clear student contexts/themes
       window.location.href = "/admin";
     },
     onError: (err) => {
-      // Ensure we display the specific error message from the backend if available
-      const errorMessage = err.message || "فشل تسجيل الدخول. يرجى التأكد من البيانات والمحاولة مجدداً.";
-      toast.error(errorMessage);
+      const msg = err.message || "";
+      if (
+        !msg ||
+        msg.includes("Unexpected end of JSON") ||
+        msg.includes("Failed to fetch") ||
+        msg.includes("NetworkError")
+      ) {
+        toast.error("تعذّر الاتصال بالخادم، حاول لاحقاً");
+      } else {
+        toast.error(msg);
+      }
     },
   });
 
   const handleAdminLogin = (e: React.FormEvent) => {
     e.preventDefault();
-    loginMutation.mutate({ username, password });
+    loginMutation.mutate({ username, password, totpCode });
   };
 
   return (
@@ -113,6 +121,25 @@ export default function AdminLogin() {
                 >
                   {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <label className="text-[12px] font-black px-3 uppercase tracking-widest" style={{ color: 'var(--accent-secondary)' }}>رمز المصادقة الثنائية (TOTP)</label>
+              <div className="relative group">
+                <ShieldCheck className="absolute right-4 top-1/2 -translate-y-1/2 h-5 w-5 transition-colors" style={{ color: 'var(--text-muted)' }} />
+                <Input
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  placeholder="000000"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  className="h-[52px] pr-12 rounded-2xl font-bold transition-all border outline-none focus:ring-0 text-right tracking-widest"
+                  style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
+                  onFocus={(e) => e.target.style.boxShadow = '0 0 0 3px rgba(233,30,99,0.3)'}
+                  onBlur={(e) => e.target.style.boxShadow = 'none'}
+                  required
+                />
               </div>
             </div>
 

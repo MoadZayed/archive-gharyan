@@ -50,6 +50,10 @@ import {
   verifyPassword,
   generateToken,
   verifyToken,
+  generateAdminToken,
+  verifyAdminToken,
+  verifyAdminTotpOrBackupCode,
+  constantTimeStringEqual,
   DUMMY_BCRYPT_HASH,
   generateResetToken,
   verifyResetToken,
@@ -93,9 +97,17 @@ function extractAssistantText(result: InvokeResult): string {
   return "";
 }
 
-import { studentProcedure, optionalStudentProcedure, verifiedProcedure } from "./_core/procedures";
+import {
+  studentProcedure,
+  optionalStudentProcedure,
+  verifiedProcedure,
+  adminProcedure,
+  moderatorProcedure,
+} from "./_core/procedures";
+import { getClientIp } from "./_core/authRateLimit";
 
-const INVALID_CREDENTIALS_MSG = "بيانات الدخول غير صحيحة";
+const STUDENT_INVALID_CREDENTIALS_MSG = "رقم القيد أو كلمة المرور غير صحيحة";
+const ADMIN_INVALID_CREDENTIALS_MSG = "بيانات الدخول غير صحيحة";
 
 function rethrowOrWrapServerError(tag: string, err: unknown): never {
   if (err instanceof TRPCError && err.code !== "INTERNAL_SERVER_ERROR") {
@@ -134,12 +146,14 @@ export const authRouter = router({
   register: publicProcedure
     .input(
       z.object({
-        studentID: z.string(),
-        fullName: z.string(),
-        email: z.string().email("يجب إدخال بريد إلكتروني صحيح").optional(), // REQUIRED: password reset depends on email
-        password: z.string(),
-        securityQuestion: z.string(),
-        securityAnswer: z.string(),
+        studentID: z.string().min(1, "يرجى إدخال رقم القيد"),
+        fullName: z.string().min(1, "يرجى إدخال الاسم الكامل"),
+        email: z.string().email("يجب إدخال بريد إلكتروني صحيح").optional(),
+        // Simplified password requirement: minimum 8 characters only, no complexity rules
+        password: z.string().min(8, "كلمة المرور يجب أن تكون 8 أحرف على الأقل"),
+        // Security question removed from student registration flow (kept optional for legacy callers)
+        securityQuestion: z.string().optional(),
+        securityAnswer: z.string().optional(),
         role: z.enum(["student", "professor"]).default("student"),
         inviteCode: z.string().optional(),
       })
@@ -174,17 +188,16 @@ export const authRouter = router({
         const existingEmail = input.email ? await getStudentByEmail(input.email) : null;
         if (existingEmail) throw new TRPCError({ code: "CONFLICT", message: "البريد الإلكتروني مسجل مسبقاً" });
         const passwordHash = await hashPassword(input.password);
-        const securityAnswerHash = await hashPassword(input.securityAnswer.trim().toLowerCase());
         await createStudent(
-          input.studentID,
+          input.studentID.trim(),
           passwordHash,
           sanitize(input.fullName),
-          input.securityQuestion,
-          securityAnswerHash,
+          null,
+          null,
           input.role,
           input.email ? sanitize(input.email) : undefined
         );
-        const student = await getStudentByID(input.studentID);
+        const student = await getStudentByID(input.studentID.trim());
         if (!student) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: GENERIC_SERVER_ERROR_MSG });
 
         if (verifiedInviteCodeId) {
@@ -266,7 +279,7 @@ export const authRouter = router({
     }),
 
   resetPassword: publicProcedure
-    .input(z.object({ token: z.string(), newPassword: z.string().min(6, "كلمة المرور يجب أن تكون 6 أحرف على الأقل") }))
+    .input(z.object({ token: z.string(), newPassword: z.string().min(8, "كلمة المرور يجب أن تكون 8 أحرف على الأقل") }))
     .mutation(async ({ input }) => {
       try {
         const decoded = verifyResetToken(input.token);
@@ -310,15 +323,14 @@ export const authRouter = router({
     .input(z.object({ studentID: z.string(), password: z.string() }))
     .mutation(async ({ input }) => {
       try {
-        const isEmail = input.studentID.includes("@");
-        const student = isEmail ? await getStudentByEmail(input.studentID) : await getStudentByID(input.studentID);
+        const student = await getStudentByID(input.studentID.trim());
         if (!student) {
-          // Run dummy bcrypt compare so non-existent accounts have the same response time
+          // Constant-time dummy bcrypt compare so non-existent studentID has same timing as wrong password
           await verifyPassword(input.password, DUMMY_BCRYPT_HASH);
-          throw new TRPCError({ code: "UNAUTHORIZED", message: INVALID_CREDENTIALS_MSG });
+          throw new TRPCError({ code: "UNAUTHORIZED", message: STUDENT_INVALID_CREDENTIALS_MSG });
         }
 
-        // Always verify password FIRST before revealing any account state (lockout/pending/rejected)
+        // Always verify password FIRST before revealing any account state
         const valid = student.passwordHash
           ? await verifyPassword(input.password, student.passwordHash)
           : (await verifyPassword(input.password, DUMMY_BCRYPT_HASH)) && false;
@@ -341,8 +353,7 @@ export const authRouter = router({
               });
             }
           }
-          // Do not reveal account existence or lockout on wrong password
-          throw new TRPCError({ code: "UNAUTHORIZED", message: INVALID_CREDENTIALS_MSG });
+          throw new TRPCError({ code: "UNAUTHORIZED", message: STUDENT_INVALID_CREDENTIALS_MSG });
         }
 
         // Password is valid — now check lockout, registration status, and manual lock
@@ -352,9 +363,6 @@ export const authRouter = router({
         }
 
         const regStatus = (student as any).registrationStatus;
-        if (regStatus === "pending") {
-          throw new TRPCError({ code: "FORBIDDEN", message: "حسابك قيد المراجعة من قبل الإدارة" });
-        }
         if (regStatus === "rejected") {
           throw new TRPCError({ code: "FORBIDDEN", message: `تم رفض طلب تسجيلك: ${(student as any).rejectionReason || "بدون سبب مسجل"}` });
         }
@@ -390,7 +398,7 @@ export const authRouter = router({
             studentID: student.studentID,
             fullName: student.fullName,
             role: student.role,
-            isAdmin: student.role === "admin",
+            isAdmin: false,
             moderatorPermissions: student.moderatorPermissions || null,
             isModerator: student.isModerator,
             requiresEmailUpdate,
@@ -423,24 +431,64 @@ export const authRouter = router({
 
 
   adminLogin: publicProcedure
-    .input(z.object({ username: z.string(), password: z.string() }))
-    .mutation(async ({ input }) => {
-      const ADMIN_USERNAME = process.env.ADMIN_USERNAME || "admin";
-      const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "admin123";
-      if (input.username === ADMIN_USERNAME && input.password === ADMIN_PASSWORD) {
+    .input(
+      z.object({
+        username: z.string(),
+        password: z.string(),
+        totpCode: z.string().optional().default(""),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      try {
+        const expectedUsername = (process.env.ADMIN_USERNAME || "admin").trim();
+        const passwordHash = process.env.ADMIN_PASSWORD_HASH?.trim() || "";
+        const totpSecret = process.env.ADMIN_TOTP_SECRET?.trim() || "";
+        const clientIp = getClientIp(ctx.req);
+        const timestampIso = new Date().toISOString();
+
+        // Evaluate all factors in constant time so timing never leaks which factor failed
+        const usernameOk = constantTimeStringEqual(input.username.trim(), expectedUsername);
+        const passwordOk = await verifyPassword(input.password, passwordHash);
+        const totpOk = verifyAdminTotpOrBackupCode(input.totpCode, totpSecret);
+
+        const isSuccess = usernameOk && passwordOk && totpOk;
+
+        // Audit log every admin login attempt in adminNotifications (never logging password or TOTP)
+        try {
+          const db_inst = await getDb();
+          if (db_inst) {
+            await db_inst.insert(adminNotifications).values({
+              type: "SYSTEM_ERROR",
+              title: isSuccess ? "دخول ناجح للمدير العام" : "محاولة دخول فاشلة للمدير العام",
+              message: `الحالة: ${isSuccess ? "نجاح" : "فشل"} | IP: ${clientIp} | الوقت: ${timestampIso}`,
+              referenceId: "admin-auth",
+            });
+          }
+        } catch (logErr: any) {
+          console.warn("⚠️ [AdminAuthAudit] Failed to persist audit notification:", logErr?.message || logErr);
+        }
+
+        if (!isSuccess) {
+          throw new TRPCError({
+            code: "UNAUTHORIZED",
+            message: ADMIN_INVALID_CREDENTIALS_MSG,
+          });
+        }
+
         return {
           success: true,
-          token: generateToken(ADMIN_USERNAME, -1, "admin", "7d"),
+          token: generateAdminToken(expectedUsername, "2h"),
           student: {
             id: -1,
-            studentID: ADMIN_USERNAME,
+            studentID: expectedUsername,
             fullName: "المدير العام",
             role: "admin",
             isAdmin: true,
           },
         };
+      } catch (err) {
+        rethrowOrWrapServerError("auth.adminLogin", err);
       }
-      throw new TRPCError({ code: "UNAUTHORIZED", message: "بيانات غير صحيحة" });
     }),
 
   me: optionalStudentProcedure.query(async ({ ctx }) => {
@@ -569,7 +617,7 @@ export const appRouter = router({
   auth: authRouter,
 
   admin: router({
-    generateInvites: studentProcedure
+    generateInvites: adminProcedure
       .input(z.object({ count: z.number().min(1).max(100) }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
@@ -591,7 +639,7 @@ export const appRouter = router({
         
         return { success: true, codes: newCodes };
       }),
-    listAllInvites: studentProcedure
+    listAllInvites: adminProcedure
       .query(async ({ ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
         const { getDb } = await import("./db");
@@ -615,7 +663,7 @@ export const appRouter = router({
           
         return records;
       }),
-    revokeInvite: studentProcedure
+    revokeInvite: adminProcedure
       .input(z.object({ id: z.number() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
@@ -631,15 +679,15 @@ export const appRouter = router({
           
         return { success: true };
       }),
-    getDashboardStats: studentProcedure.query(async ({ ctx }) => {
+    getDashboardStats: adminProcedure.query(async ({ ctx }) => {
       if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
       return await getAdminStats();
     }),
-    getSystemStats: studentProcedure.query(async ({ ctx }) => {
+    getSystemStats: adminProcedure.query(async ({ ctx }) => {
       if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
       return await getAdvancedSystemStats();
     }),
-    getAllFiles: studentProcedure.query(async ({ ctx }) => {
+    getAllFiles: adminProcedure.query(async ({ ctx }) => {
       if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
       const active = await getAllFilesWithUploader();
       const trashed = await getDeletedAcademicFiles();
@@ -648,11 +696,11 @@ export const appRouter = router({
         ...trashed,
       ];
     }),
-    getAllStudents: studentProcedure.query(async ({ ctx }) => {
+    getAllStudents: adminProcedure.query(async ({ ctx }) => {
       if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
       return await getAllStudents();
     }),
-    exportStudentsXlsx: studentProcedure.query(async ({ ctx }) => {
+    exportStudentsXlsx: adminProcedure.query(async ({ ctx }) => {
       if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
       const allStudents = await getAllStudents();
       const safeRows = allStudents.map((s) => toSafeStudentExportRow(s));
@@ -665,7 +713,7 @@ export const appRouter = router({
         base64: xlsxBuffer.toString("base64"),
       };
     }),
-    verifyStudent: studentProcedure
+    verifyStudent: adminProcedure
       .input(
         z.object({
           studentDbId: z.number(),
@@ -686,28 +734,28 @@ export const appRouter = router({
           .where(eq(students.id, input.studentDbId));
         return { success: true, message: "تم تحديث حالة الطالب بنجاح" };
       }),
-    deleteFileAdmin: studentProcedure
+    deleteFileAdmin: adminProcedure
       .input(z.object({ fileId: z.number() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
         await deleteAcademicFile(input.fileId);
         return { success: true };
       }),
-    restoreFile: studentProcedure
+    restoreFile: adminProcedure
       .input(z.object({ fileId: z.number() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
         await resetAcademicFileReports(input.fileId);
         return { success: true };
       }),
-    restoreDeletedFile: studentProcedure
+    restoreDeletedFile: adminProcedure
       .input(z.object({ fileId: z.number() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
         await restoreAcademicFile(input.fileId);
         return { success: true };
       }),
-    hardDeleteFile: studentProcedure
+    hardDeleteFile: adminProcedure
       .input(z.object({ fileId: z.number() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
@@ -723,26 +771,26 @@ export const appRouter = router({
         await hardDeleteAcademicFile(input.fileId);
         return { success: true };
       }),
-    resetAllStudentsCourses: studentProcedure.mutation(async ({ ctx }) => {
+    resetAllStudentsCourses: adminProcedure.mutation(async ({ ctx }) => {
       if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
       await resetAllStudentsCourses();
       return { success: true };
     }),
-    resetSingleStudentCourses: studentProcedure
+    resetSingleStudentCourses: adminProcedure
       .input(z.object({ id: z.number() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
         await resetStudentCourses(input.id);
         return { success: true };
       }),
-    deleteStudent: studentProcedure
+    deleteStudent: adminProcedure
       .input(z.object({ studentDbId: z.number() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
         await deleteStudentFromDb(input.studentDbId);
         return { success: true };
       }),
-    updateModeratorStatus: studentProcedure
+    updateModeratorStatus: adminProcedure
       .input(z.object({ studentDbId: z.number(), isModerator: z.boolean() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
@@ -773,7 +821,7 @@ export const appRouter = router({
           .where(eq(students.id, input.studentDbId));
         return { success: true };
       }),
-    bulkUploadFiles: studentProcedure
+    bulkUploadFiles: adminProcedure
       .input(
         z.object({
           files: z.array(
@@ -850,7 +898,7 @@ export const appRouter = router({
 
     // --- MODERATOR & APPROVAL ENDPOINTS ---
     
-    getPendingStudents: studentProcedure.query(async ({ ctx }) => {
+    getPendingStudents: moderatorProcedure.query(async ({ ctx }) => {
       if (!ctx.student.isAdmin && (ctx.student.role as string) !== "moderator") throw new TRPCError({ code: "FORBIDDEN" });
        
       // Granular check: moderators need can_approve_students permission
@@ -878,7 +926,7 @@ export const appRouter = router({
       }));
     }),
 
-    approveStudent: studentProcedure
+    approveStudent: moderatorProcedure
       .input(z.object({ userId: z.number() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin && (ctx.student.role as string) !== "moderator") throw new TRPCError({ code: "FORBIDDEN" });
@@ -900,7 +948,7 @@ export const appRouter = router({
         return { success: true, message: "تم قبول الطالب بنجاح" };
       }),
 
-    rejectStudent: studentProcedure
+    rejectStudent: moderatorProcedure
       .input(z.object({ userId: z.number(), reason: z.string().min(1) }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin && (ctx.student.role as string) !== "moderator") throw new TRPCError({ code: "FORBIDDEN" });
@@ -919,7 +967,7 @@ export const appRouter = router({
         return { success: true, message: "تم رفض طلب التسجيل" };
       }),
 
-    getPendingFiles: studentProcedure.query(async ({ ctx }) => {
+    getPendingFiles: moderatorProcedure.query(async ({ ctx }) => {
       if (!ctx.student.isAdmin && (ctx.student.role as string) !== "moderator") throw new TRPCError({ code: "FORBIDDEN" });
       if (!ctx.student.isAdmin) {
         let perms: any = {};
@@ -932,7 +980,7 @@ export const appRouter = router({
       return await db_inst.select().from(academicFiles).where(eq(academicFiles.status, 'pending'));
     }),
 
-    approveFile: studentProcedure
+    approveFile: moderatorProcedure
       .input(z.object({ fileId: z.number() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin && (ctx.student.role as string) !== "moderator") throw new TRPCError({ code: "FORBIDDEN" });
@@ -971,7 +1019,7 @@ export const appRouter = router({
         return { success: true, message: "تم قبول الملف ونشره للطلاب" };
       }),
 
-    rejectFile: studentProcedure
+    rejectFile: moderatorProcedure
       .input(z.object({ fileId: z.number(), reason: z.string().min(1) }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin && (ctx.student.role as string) !== "moderator") throw new TRPCError({ code: "FORBIDDEN" });
@@ -1007,7 +1055,7 @@ export const appRouter = router({
 
     // --- SUPER ADMIN ONLY MODERATOR ENDPOINTS ---
     
-    getAllModerators: studentProcedure.query(async ({ ctx }) => {
+    getAllModerators: adminProcedure.query(async ({ ctx }) => {
       if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
       const db_inst = await getDb();
       if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
@@ -1019,7 +1067,7 @@ export const appRouter = router({
       }));
     }),
     
-    createModerator: studentProcedure
+    createModerator: adminProcedure
       .input(z.object({
         name: z.string(),
         email: z.string().email(),
@@ -1046,7 +1094,7 @@ export const appRouter = router({
         return { success: true };
       }),
 
-    updateModeratorPermissions: studentProcedure
+    updateModeratorPermissions: adminProcedure
       .input(z.object({ moderatorId: z.number(), permissions: z.any() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
@@ -1059,7 +1107,7 @@ export const appRouter = router({
         return { success: true };
       }),
 
-    toggleModeratorActive: studentProcedure
+    toggleModeratorActive: adminProcedure
       .input(z.object({ moderatorId: z.number(), isActive: z.boolean() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
@@ -1073,7 +1121,7 @@ export const appRouter = router({
         return { success: true };
       }),
 
-    deleteModerator: studentProcedure
+    deleteModerator: adminProcedure
       .input(z.object({ moderatorId: z.number() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
@@ -1081,7 +1129,7 @@ export const appRouter = router({
         return { success: true };
       }),
 
-    getNotifications: studentProcedure.query(async ({ ctx }) => {
+    getNotifications: adminProcedure.query(async ({ ctx }) => {
       if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
       const db_inst = await getDb();
       if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
@@ -1097,7 +1145,7 @@ export const appRouter = router({
       return notifications;
     }),
 
-    markNotificationAsRead: studentProcedure
+    markNotificationAsRead: adminProcedure
       .input(z.object({ id: z.number() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
@@ -1110,7 +1158,7 @@ export const appRouter = router({
         return { success: true };
       }),
 
-    markAllNotificationsAsRead: studentProcedure.mutation(async ({ ctx }) => {
+    markAllNotificationsAsRead: adminProcedure.mutation(async ({ ctx }) => {
       if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
       const db_inst = await getDb();
       if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
@@ -1122,7 +1170,7 @@ export const appRouter = router({
   }),
 
   announcements: router({
-    create: studentProcedure
+    create: moderatorProcedure
       .input(z.object({
         title: z.string().optional(),
         content: z.string().min(1),

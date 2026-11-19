@@ -280,19 +280,9 @@ async function startServer() {
           res.status(401).json({ error: "يرجى تسجيل الدخول" });
           return;
         }
-        const { verifyToken } = require("./auth");
-        const decoded = verifyToken(token);
-        if (!decoded) {
-          res.status(401).json({ error: "انتهت صلاحية الجلسة" });
-          return;
-        }
-        const isSuperAdmin = decoded.studentDbId === -1 || decoded.studentDbId === "super-admin";
-        let isAdmin = isSuperAdmin && decoded.role === "admin";
-        if (!isAdmin && typeof decoded.studentDbId === "number") {
-          const st = await db.getStudentByDbId(decoded.studentDbId);
-          isAdmin = st?.role === "admin";
-        }
-        if (!isAdmin) {
+        const { verifyAdminToken } = require("./auth");
+        const adminDecoded = verifyAdminToken(token);
+        if (!adminDecoded) {
           res.status(403).json({ error: "هذه الصلاحية مخصصة للإدارة فقط" });
           return;
         }
@@ -343,16 +333,16 @@ async function startServer() {
        res.status(410).json({ error: "Use presigned upload. This endpoint is permanently disabled in production." });
     });
 
-    // ✅ DB Connection – Critical Path
+    // ✅ DB Connection – Initialize without crashing the HTTP listener if DB is temporarily unreachable
     console.log("🗄️ [DB] Attempting to connect to database...");
-    const dbInstance = await db.getDb();
-    if (!dbInstance) {
-      console.error(
-        "❌ [FATAL] Database instance is NULL. Check DATABASE_URL in .env"
-      );
-      process.exit(1);
+    try {
+      const dbInstance = await db.getDb();
+      if (dbInstance) {
+        console.log("✅ [DB] Connection Pool Initialized.");
+      }
+    } catch (dbErr: any) {
+      console.warn("⚠️ [DB] Initial database check failed (HTTP server will still listen and return JSON errors):", dbErr?.message || dbErr);
     }
-    console.log("✅ [DB] Connection Verified.");
 
     // ✅ Static/Vite: API-only in production (frontend is on Vercel), Vite dev server in development
     if (process.env.NODE_ENV !== "production") {
