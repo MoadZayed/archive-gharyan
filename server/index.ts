@@ -259,13 +259,57 @@ async function startServer() {
       }
     });
 
-    // ✅ Health check (before tRPC so it's always reachable)
-    app.get('/api/health', (req, res) => {
-      res.json({ 
-        status: 'ok', 
+    // ✅ Health check (Render & API readiness — before tRPC so it's always reachable)
+    const healthHandler = (_req: express.Request, res: express.Response) => {
+      res.json({
+        status: "ok",
         timestamp: new Date().toISOString(),
-        uptime: process.uptime()
-      })
+        uptime: process.uptime(),
+      });
+    };
+    app.get("/health", healthHandler);
+    app.get("/api/health", healthHandler);
+
+    // ✅ Admin-only endpoint to export students to .xlsx (id، الاسم، رقم القيد، الإيميل، التخصص، التاريخ)
+    app.get("/api/admin/students/export.xlsx", async (req, res) => {
+      try {
+        const token =
+          req.headers.authorization?.replace("Bearer ", "") ||
+          req.cookies?.auth_token;
+        if (!token) {
+          res.status(401).json({ error: "يرجى تسجيل الدخول" });
+          return;
+        }
+        const { verifyToken } = require("./auth");
+        const decoded = verifyToken(token);
+        if (!decoded) {
+          res.status(401).json({ error: "انتهت صلاحية الجلسة" });
+          return;
+        }
+        const isSuperAdmin = decoded.studentDbId === -1 || decoded.studentDbId === "super-admin";
+        let isAdmin = isSuperAdmin && decoded.role === "admin";
+        if (!isAdmin && typeof decoded.studentDbId === "number") {
+          const st = await db.getStudentByDbId(decoded.studentDbId);
+          isAdmin = st?.role === "admin";
+        }
+        if (!isAdmin) {
+          res.status(403).json({ error: "هذه الصلاحية مخصصة للإدارة فقط" });
+          return;
+        }
+
+        const { buildStudentsXlsxBuffer, toSafeStudentExportRow } = await import("./studentExport");
+        const allStudents = await db.getAllStudents();
+        const safeRows = allStudents.map((s) => toSafeStudentExportRow(s));
+        const xlsxBuf = buildStudentsXlsxBuffer(safeRows);
+        const fileName = `gita-students-${new Date().toISOString().slice(0, 10)}.xlsx`;
+
+        res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
+        res.send(xlsxBuf);
+      } catch (err) {
+        console.error("❌ [Admin XLSX Export Error]:", err);
+        res.status(500).json({ error: "حدث خطأ في الخادم، حاول لاحقاً" });
+      }
     });
 
     console.log("📂 [Startup] Registering OAuth Routes...");

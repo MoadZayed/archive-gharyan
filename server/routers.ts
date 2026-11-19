@@ -73,6 +73,7 @@ import type { InvokeResult } from "./_core/llm";
 import { eq, sql, and, isNull } from "drizzle-orm";
 import { academicFiles, students, adminNotifications, notifications } from "../drizzle/schema";
 import DOMPurify from "isomorphic-dompurify";
+import { appendStudentToGoogleSheet, buildStudentsXlsxBuffer, toSafeStudentExportRow } from "./studentExport";
 
 const sanitize = (text: string) =>
   DOMPurify.sanitize(text, { ALLOWED_TAGS: [], ALLOWED_ATTR: [] });
@@ -206,6 +207,17 @@ export const authRouter = router({
             message: `انضم الطالب ${input.fullName} (${input.studentID}) للمنصة وهو بانتظار الاعتماد.`,
             referenceId: student.id.toString(),
           });
+        }
+
+        // Stage 4: Background sync to private Google Sheet (id, الاسم, رقم القيد, الإيميل, التخصص, التاريخ)
+        // Executed asynchronously in try/catch; never blocks or fails student registration.
+        try {
+          const safeRow = toSafeStudentExportRow(student);
+          void appendStudentToGoogleSheet(safeRow).catch((sheetErr) => {
+            console.error("⚠️ [GoogleSheet] Unhandled background error:", sheetErr);
+          });
+        } catch (syncErr) {
+          console.error("⚠️ [GoogleSheet] Failed to schedule background sync:", syncErr);
         }
 
         return {
@@ -639,6 +651,19 @@ export const appRouter = router({
     getAllStudents: studentProcedure.query(async ({ ctx }) => {
       if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
       return await getAllStudents();
+    }),
+    exportStudentsXlsx: studentProcedure.query(async ({ ctx }) => {
+      if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
+      const allStudents = await getAllStudents();
+      const safeRows = allStudents.map((s) => toSafeStudentExportRow(s));
+      const xlsxBuffer = buildStudentsXlsxBuffer(safeRows);
+      return {
+        fileName: `gita-students-${new Date().toISOString().slice(0, 10)}.xlsx`,
+        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        columns: ["id", "الاسم", "رقم القيد", "الإيميل", "التخصص", "التاريخ"],
+        count: safeRows.length,
+        base64: xlsxBuffer.toString("base64"),
+      };
     }),
     verifyStudent: studentProcedure
       .input(
