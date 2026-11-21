@@ -67,6 +67,7 @@ import {
   storageHeadObject,
   storageGetFirstBytes,
   storageGetFullObject,
+  withOfficeInspectionSlot,
   verifyMagicBytes,
   isOfficeUpload,
   ALLOWED_UPLOAD_MIME_TYPES,
@@ -339,30 +340,9 @@ export const authRouter = router({
           : (await verifyPassword(input.password, DUMMY_BCRYPT_HASH)) && false;
 
         if (!valid) {
-          const attempts = (student.failedAttempts || 0) + 1;
-          const isNowLocked = attempts >= 5;
-          await updateStudent(student.id, {
-            failedAttempts: attempts,
-            lockoutUntil: isNowLocked ? new Date(Date.now() + 15 * 60 * 1000) : student.lockoutUntil,
-          });
-          if (isNowLocked && (!student.lockoutUntil || student.lockoutUntil <= new Date())) {
-            const db_inst = await getDb();
-            if (db_inst) {
-              await db_inst.insert(adminNotifications).values({
-                type: "SYSTEM_ERROR",
-                title: "تنبيه أمني: محاولات دخول فاشلة",
-                message: `تم قفل حساب الطالب ${student.fullName} (${student.studentID}) مؤقتاً بسبب 5 محاولات دخول فاشلة متتالية.`,
-                referenceId: student.id.toString(),
-              });
-            }
-          }
+          // Brute-force protection is strictly handled per (IP+studentID=6) and (IP=60) in authRateLimit.ts
+          // so an attacker from IP A cannot lock out a student logging in from IP B or flood admin alerts.
           throw new TRPCError({ code: "UNAUTHORIZED", message: STUDENT_INVALID_CREDENTIALS_MSG });
-        }
-
-        // Password is valid — now check lockout, registration status, and manual lock
-        if (student.lockoutUntil && student.lockoutUntil > new Date()) {
-          const remaining = Math.ceil((student.lockoutUntil.getTime() - Date.now()) / 60000);
-          throw new TRPCError({ code: "FORBIDDEN", message: `الحساب مقفل مؤقتاً. حاول مرة أخرى بعد ${remaining} دقيقة` });
         }
 
         const regStatus = (student as any).registrationStatus;
@@ -373,14 +353,8 @@ export const authRouter = router({
           throw new TRPCError({ code: "FORBIDDEN", message: "تم تعليق حسابك، يرجى التواصل مع الإدارة" });
         }
 
-        if (student.isAccountLocked) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "تم تعطيل حسابك من قبل الإدارة" });
-        }
-
-        // Success: reset attempts and record login
+        // Success: record login timestamps only (no student account lockout columns mutated)
         await updateStudent(student.id, {
-          failedAttempts: 0,
-          lockoutUntil: null,
           lastInteractionAt: new Date(),
           lastLoginAt: new Date()
         });
@@ -452,7 +426,7 @@ export const authRouter = router({
         // Evaluate all factors in constant time so timing never leaks which factor failed
         const usernameOk = constantTimeStringEqual(input.username.trim(), expectedUsername);
         const passwordOk = await verifyPassword(input.password, passwordHash);
-        const totpOk = verifyAdminTotpOrBackupCode(input.totpCode, totpSecret, {
+        const totpOk = await verifyAdminTotpOrBackupCode(input.totpCode, totpSecret, {
           commitReplay: usernameOk && passwordOk,
         });
 
@@ -1406,10 +1380,12 @@ export const appRouter = router({
            });
         }
 
-        const inspectionBuffer = isOffice
-          ? await storageGetFullObject(input.fileKey)
-          : await storageGetFirstBytes(input.fileKey, 4100);
-        const magicResult = await verifyMagicBytes(inspectionBuffer, input.mimeType);
+        const magicResult = isOffice
+          ? await withOfficeInspectionSlot(async () => {
+              const inspectionBuffer = await storageGetFullObject(input.fileKey);
+              return await verifyMagicBytes(inspectionBuffer, input.mimeType);
+            })
+          : await verifyMagicBytes(await storageGetFirstBytes(input.fileKey, 4100), input.mimeType);
         if (!magicResult.valid) {
            await storageDelete(input.fileKey);
            throw new TRPCError({

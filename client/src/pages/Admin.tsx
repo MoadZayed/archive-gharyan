@@ -389,7 +389,7 @@ export default function Admin() {
                   },
                   { 
                     label: "معدل النمو الأسبوعي", 
-                    value: `${systemStatsQuery.data?.dailyUploads.reduce((a, b) => a + b.count, 0) || 0} ملف`, 
+                    value: `${systemStatsQuery.data?.dailyUploads.reduce((a: number, b: { count: number }) => a + b.count, 0) || 0} ملف`, 
                     icon: <TrendingUp />, 
                     trend: "+12% عن الأسبوع الماضي",
                     color: "text-green-500 dark:text-white bg-green-500/10" 
@@ -456,7 +456,7 @@ export default function Admin() {
                           itemStyle={{ color: '#fff' }}
                         />
                         <Bar dataKey="count" radius={[10, 10, 0, 0]}>
-                          {(systemStatsQuery.data?.dailyUploads || []).map((entry, index) => (
+                          {(systemStatsQuery.data?.dailyUploads || []).map((_entry: { date: string; count: number }, index: number) => (
                             <Cell key={`cell-${index}`} fill={index === (systemStatsQuery.data?.dailyUploads.length || 0) - 1 ? '#8b5cf6' : '#3b82f6'} fillOpacity={0.8} />
                           ))}
                         </Bar>
@@ -478,7 +478,7 @@ export default function Admin() {
                   </div>
 
                   <div className="space-y-6">
-                    {systemStatsQuery.data?.topSubjects.map((sub, i) => (
+                    {systemStatsQuery.data?.topSubjects.map((sub: { subject: string; count: number }, i: number) => (
                       <div key={i} className="space-y-2">
                         <div className="flex justify-between items-center text-xs font-black">
                           <span className="truncate max-w-[200px] dark:text-white">{sub.subject}</span>

@@ -6,7 +6,8 @@ import {
   students, academicFiles, InsertAcademicFile,
   comments, InsertComment, fileVotes,
   Student, InsertStudent,
-  favorites, notifications, InsertNotification
+  favorites, notifications, InsertNotification,
+  adminAuthState
 } from "../drizzle/schema";
 import { ENV } from './_core/env';
 import mysql from "mysql2/promise";
@@ -158,6 +159,12 @@ const SCHEMA_SQL = [
     usedByStudentId INT,
     createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
     usedAt TIMESTAMP NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS adminAuthState (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    stateKey VARCHAR(128) NOT NULL UNIQUE,
+    stateValue TEXT NOT NULL,
+    updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP NOT NULL
   )`,
   `CREATE INDEX idx_academic_files_search ON academicFiles(subject, year, fileType)`,
   `CREATE INDEX idx_ai_jobs_status ON aiJobs(status)`,
@@ -826,4 +833,76 @@ export async function incrementFileDownloads(fileId: number) {
   await db.update(academicFiles)
     .set({ downloads: sql`${academicFiles.downloads} + 1` })
     .where(eq(academicFiles.id, fileId));
+}
+
+// -------------------- Persistent Admin 2FA State (DB-backed) --------------------
+const ADMIN_TOTP_TIMESTEP_KEY = "totp:last_accepted_timestep";
+const ADMIN_BACKUP_CODE_PREFIX = "backup_code_used:";
+
+export async function getAdminLastAcceptedTotpTimeStep(): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available for admin 2FA state");
+  const rows = await db
+    .select()
+    .from(adminAuthState)
+    .where(eq(adminAuthState.stateKey, ADMIN_TOTP_TIMESTEP_KEY))
+    .limit(1);
+  if (!rows.length) return -1;
+  const parsed = Number.parseInt(rows[0].stateValue, 10);
+  return Number.isFinite(parsed) ? parsed : -1;
+}
+
+export async function setAdminLastAcceptedTotpTimeStep(timeStep: number): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available for admin 2FA state");
+  const current = await getAdminLastAcceptedTotpTimeStep();
+  if (timeStep <= current) return;
+  const existing = await db
+    .select({ id: adminAuthState.id })
+    .from(adminAuthState)
+    .where(eq(adminAuthState.stateKey, ADMIN_TOTP_TIMESTEP_KEY))
+    .limit(1);
+  if (existing.length > 0) {
+    await db
+      .update(adminAuthState)
+      .set({ stateValue: String(timeStep), updatedAt: new Date() })
+      .where(eq(adminAuthState.stateKey, ADMIN_TOTP_TIMESTEP_KEY));
+  } else {
+    await db.insert(adminAuthState).values({
+      stateKey: ADMIN_TOTP_TIMESTEP_KEY,
+      stateValue: String(timeStep),
+    });
+  }
+}
+
+export async function isAdminBackupCodeUsed(codeHash: string): Promise<boolean> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available for admin 2FA state");
+  const key = `${ADMIN_BACKUP_CODE_PREFIX}${codeHash.toLowerCase()}`;
+  const rows = await db
+    .select({ id: adminAuthState.id })
+    .from(adminAuthState)
+    .where(eq(adminAuthState.stateKey, key))
+    .limit(1);
+  return rows.length > 0;
+}
+
+export async function markAdminBackupCodeUsed(codeHash: string): Promise<boolean> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available for admin 2FA state");
+  const key = `${ADMIN_BACKUP_CODE_PREFIX}${codeHash.toLowerCase()}`;
+  const alreadyUsed = await isAdminBackupCodeUsed(codeHash);
+  if (alreadyUsed) return false;
+  try {
+    await db.insert(adminAuthState).values({
+      stateKey: key,
+      stateValue: new Date().toISOString(),
+    });
+    return true;
+  } catch (err: any) {
+    // Duplicate key means another concurrent request consumed this exact backup code first
+    const code = err?.code || err?.cause?.code || "";
+    if (code === "ER_DUP_ENTRY") return false;
+    throw err;
+  }
 }

@@ -22,19 +22,21 @@ function getAdminJwtSecret(): string {
 // so login response time is constant.
 export const DUMMY_BCRYPT_HASH = bcryptjs.hashSync("gita-dummy-timing-equalizer-2026", 12);
 
-const usedAdminBackupCodeHashes = new Set<string>();
-
-// Replay protection for Admin TOTP: stores the last accepted 30-second timeStep
-// and rejects any TOTP code from the same or an older timeStep.
-let lastAcceptedAdminTotpTimeStep = -1;
-
-export function getLastAcceptedAdminTotpTimeStep(): number {
-  return lastAcceptedAdminTotpTimeStep;
+export interface Admin2FAStateStore {
+  getLastAcceptedTimeStep: () => Promise<number>;
+  setLastAcceptedTimeStep: (timeStep: number) => Promise<void>;
+  isBackupCodeUsed: (codeHash: string) => Promise<boolean>;
+  markBackupCodeUsed: (codeHash: string) => Promise<boolean>;
 }
 
-export function resetAdminTotpReplayState(): void {
-  lastAcceptedAdminTotpTimeStep = -1;
-  usedAdminBackupCodeHashes.clear();
+async function getDefaultAdmin2FAStateStore(): Promise<Admin2FAStateStore> {
+  const db = await import("./db");
+  return {
+    getLastAcceptedTimeStep: db.getAdminLastAcceptedTotpTimeStep,
+    setLastAcceptedTimeStep: db.setAdminLastAcceptedTotpTimeStep,
+    isBackupCodeUsed: db.isAdminBackupCodeUsed,
+    markBackupCodeUsed: db.markAdminBackupCodeUsed,
+  };
 }
 
 export async function hashPassword(password: string): Promise<string> {
@@ -186,25 +188,30 @@ export function generateAdminTotpCode(secretBase32: string, timestampMs = Date.n
 }
 
 /**
- * Verifies Admin TOTP using `otplib` v13 functional API (`verifySync`):
+ * Verifies Admin TOTP or single-use backup code with DB-backed persistent state (`adminAuthState` table):
  * - Maximum tolerance window: ±1 period (`epochTolerance: 30`, `period: 30`).
- * - Replay protection: stores `lastAcceptedAdminTotpTimeStep` and rejects any code
- *   whose `timeStep <= lastAcceptedAdminTotpTimeStep`.
- * - Single-use backup codes: verified in constant time against SHA-256 hashes.
+ * - Replay protection: reads/persists `lastAcceptedAdminTotpTimeStep` in the database so restarts/sleep
+ *   cannot allow replaying an already-used TOTP code.
+ * - Single-use backup codes: verified in constant time against SHA-256 hashes and persisted permanently
+ *   as consumed in `adminAuthState` so they remain rejected across server restarts.
  */
-export function verifyAdminTotpOrBackupCode(
+export async function verifyAdminTotpOrBackupCode(
   inputCode: string,
   secretBase32: string | undefined,
   options?: {
     backupHashesCsv?: string;
     timestampMs?: number;
     commitReplay?: boolean;
+    stateStore?: Admin2FAStateStore;
   }
-): boolean {
+): Promise<boolean> {
   const normalizedCode = (inputCode || "").trim();
   const effectiveSecret = secretBase32?.trim() || "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
   const epochSec = Math.floor((options?.timestampMs ?? Date.now()) / 1000);
   const shouldCommit = options?.commitReplay ?? true;
+  const store = options?.stateStore ?? (await getDefaultAdmin2FAStateStore());
+
+  const lastAcceptedTimeStep = await store.getLastAcceptedTimeStep();
 
   let totpMatched = false;
   let matchedTimeStep = -1;
@@ -221,8 +228,8 @@ export function verifyAdminTotpOrBackupCode(
       }) as { valid: boolean; delta?: number; epoch?: number; timeStep?: number };
 
       if (result.valid && typeof result.timeStep === "number") {
-        // Replay protection: reject if this timeStep (or a newer one) was already used
-        if (result.timeStep > lastAcceptedAdminTotpTimeStep) {
+        // Replay protection: reject if this timeStep (or a newer one) was already persisted in DB
+        if (result.timeStep > lastAcceptedTimeStep) {
           totpMatched = true;
           matchedTimeStep = result.timeStep;
         }
@@ -244,8 +251,11 @@ export function verifyAdminTotpOrBackupCode(
 
   let matchedBackupHash: string | null = null;
   for (const h of configuredHashes) {
-    if (!usedAdminBackupCodeHashes.has(h) && constantTimeStringEqual(incomingBackupHash, h)) {
-      matchedBackupHash = h;
+    if (constantTimeStringEqual(incomingBackupHash, h)) {
+      const alreadyUsed = await store.isBackupCodeUsed(h);
+      if (!alreadyUsed) {
+        matchedBackupHash = h;
+      }
     }
   }
 
@@ -254,14 +264,17 @@ export function verifyAdminTotpOrBackupCode(
   }
 
   if (totpMatched) {
-    if (shouldCommit && matchedTimeStep > lastAcceptedAdminTotpTimeStep) {
-      lastAcceptedAdminTotpTimeStep = matchedTimeStep;
+    if (shouldCommit && matchedTimeStep > lastAcceptedTimeStep) {
+      await store.setLastAcceptedTimeStep(matchedTimeStep);
     }
     return true;
   }
   if (matchedBackupHash) {
     if (shouldCommit) {
-      usedAdminBackupCodeHashes.add(matchedBackupHash);
+      const marked = await store.markBackupCodeUsed(matchedBackupHash);
+      if (!marked) {
+        return false;
+      }
     }
     return true;
   }

@@ -1,6 +1,8 @@
 import { MessageCircle } from "lucide-react";
+import { useTheme } from "@/contexts/ThemeContext";
 
 export default function MainFooter() {
+  const { gender: genderTheme } = useTheme();
   
   return (
     <footer className="relative z-10 max-w-7xl mx-auto px-6 pt-20 pb-10 border-t border-white/5 text-center">

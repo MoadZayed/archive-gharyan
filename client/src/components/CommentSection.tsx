@@ -11,8 +11,8 @@ export default function CommentSection({ fileID }: { fileID: number }) {
   const [commentText, setCommentText] = useState("");
   const utils = trpc.useUtils();
 
-  const commentsQuery = trpc.comments.list.useQuery({ fileID });
-  const addCommentMutation = trpc.comments.add.useMutation({
+  const commentsQuery = trpc.comments.list.useQuery({ fileId: fileID });
+  const addCommentMutation = trpc.comments.create.useMutation({
     onSuccess: () => {
       setCommentText("");
       commentsQuery.refetch();
@@ -21,8 +21,9 @@ export default function CommentSection({ fileID }: { fileID: number }) {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!commentText.trim()) return;
-    addCommentMutation.mutate({ fileID, text: commentText });
+    const trimmed = commentText.trim();
+    if (!trimmed) return;
+    addCommentMutation.mutate({ fileId: fileID, content: trimmed });
   };
 
   return (
@@ -63,7 +64,7 @@ export default function CommentSection({ fileID }: { fileID: number }) {
                   </span>
                 </div>
                 <p className="text-sm text-slate-700 dark:text-white/80 leading-relaxed pr-8">
-                  {comment.text}
+                  {comment.content}
                 </p>
               </motion.div>
             ))}

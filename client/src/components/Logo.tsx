@@ -1,9 +1,10 @@
+import type React from "react";
 import { motion } from "framer-motion";
 import { Flower, Hexagon, Sparkles } from "lucide-react";
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 
-export default function Logo({ className = "" }: { className?: string }) {
+export default function Logo({ className = "", style }: { className?: string; style?: React.CSSProperties }) {
   const { user } = useAuth();
   const [, navigate] = useLocation();
 
@@ -12,6 +13,7 @@ export default function Logo({ className = "" }: { className?: string }) {
       whileHover={{ scale: 1.05, y: -2 }}
       onClick={() => navigate(user ? "/files" : "/")}
       className={`flex items-center gap-3 cursor-pointer select-none ${className}`}
+      style={style}
     >
       <div className="relative">
         <motion.div

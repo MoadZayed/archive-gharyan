@@ -5,6 +5,13 @@ import { getDb, getStudentComments } from "../db.ts";
 import { comments, students, academicFiles } from "../../drizzle/schema.ts";
 import { eq, and, desc, asc, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
+import DOMPurify from "isomorphic-dompurify";
+
+function sanitizeCommentContent(raw: string): string {
+  return DOMPurify.sanitize(raw, { ALLOWED_TAGS: [], ALLOWED_ATTR: [] })
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+    .trim();
+}
 
 export const commentsRouter = router({
   list: studentProcedure
@@ -59,10 +66,15 @@ export const commentsRouter = router({
     }),
 
   create: studentProcedure
-    .input(z.object({ fileId: z.number(), content: z.string().max(500) }))
+    .input(z.object({ fileId: z.number(), content: z.string().trim().min(1, "التعليق لا يمكن أن يكون فارغاً").max(500, "الحد الأقصى للتعليق 500 حرف") }))
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+
+      const cleanContent = sanitizeCommentContent(input.content);
+      if (!cleanContent) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "محتوى التعليق غير صالح" });
+      }
 
       // Check file exists and is approved
       const [file] = await db.select().from(academicFiles).where(eq(academicFiles.id, input.fileId));
@@ -81,17 +93,22 @@ export const commentsRouter = router({
       await db.insert(comments).values({
         fileId: input.fileId,
         studentId: id,
-        content: input.content,
+        content: cleanContent,
       });
 
       return { success: true };
     }),
 
   reply: studentProcedure
-    .input(z.object({ commentId: z.number(), content: z.string().max(500) }))
+    .input(z.object({ commentId: z.number(), content: z.string().trim().min(1, "الرد لا يمكن أن يكون فارغاً").max(500, "الحد الأقصى للرد 500 حرف") }))
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+
+      const cleanContent = sanitizeCommentContent(input.content);
+      if (!cleanContent) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "محتوى الرد غير صالح" });
+      }
 
       const id = (ctx.student.studentDbId as string | number) === "super-admin" ? -1 : ctx.student.studentDbId;
       if (typeof id !== "number" || id === -1) throw new TRPCError({ code: "FORBIDDEN" });
@@ -110,7 +127,7 @@ export const commentsRouter = router({
         fileId: parentComment.fileId,
         studentId: id,
         parentId: parentComment.id,
-        content: input.content,
+        content: cleanContent,
       });
 
       return { success: true };

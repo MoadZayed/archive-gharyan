@@ -27,6 +27,7 @@ export const FK_ORDERED_TABLES = [
   "semesters",
   "announcements",
   "adminNotifications",
+  "adminAuthState",
   // Tier 1: Tables referencing `students`
   "academicFiles",
   "semesterVotes",

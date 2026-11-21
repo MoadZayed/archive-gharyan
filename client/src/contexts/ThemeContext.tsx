@@ -1,5 +1,4 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { useAuth } from "@/_core/hooks/useAuth";
 
 export type GenderTheme = "male" | "female";
 export type ModeTheme = "dark" | "light";
@@ -7,41 +6,36 @@ export type ModeTheme = "dark" | "light";
 interface ThemeContextType {
   gender: GenderTheme;
   mode: ModeTheme;
+  theme: ModeTheme;
   setGender: (gender: GenderTheme) => void;
   setMode: (mode: ModeTheme) => void;
   toggleMode: () => void;
+  toggleTheme: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 interface ThemeProviderProps {
   children: React.ReactNode;
+  defaultTheme?: ModeTheme;
+  switchable?: boolean;
 }
 
-export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
-  const { user } = useAuth(); // If available, although the hook might need the provider context differently depending on your app structure. We'll use the user safely.
-
+export const ThemeProvider: React.FC<ThemeProviderProps> = ({
+  children,
+  defaultTheme = "dark",
+}) => {
   const [gender, setGenderState] = useState<GenderTheme>(() => {
     const saved = localStorage.getItem("gita-gender");
     if (saved === "male" || saved === "female") return saved;
-    // Default fallback, could be detected from user profile
-    if (user?.gender === "male") return "male";
-    if (user?.gender === "female") return "female";
-    return "male"; // default to male dark theme
+    return "male";
   });
 
   const [mode, setModeState] = useState<ModeTheme>(() => {
     const saved = localStorage.getItem("gita-mode");
     if (saved === "dark" || saved === "light") return saved;
-    return "dark"; // default to male dark theme
+    return defaultTheme;
   });
-
-  useEffect(() => {
-    // Also try to detect gender from user if it becomes available and not set
-    if (user && user.gender && !localStorage.getItem("gita-gender")) {
-       setGenderState(user.gender === "female" ? "female" : "male");
-    }
-  }, [user]);
 
   useEffect(() => {
     localStorage.setItem("gita-gender", gender);
@@ -62,11 +56,21 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
   };
 
   const toggleMode = () => {
-    setModeState(prev => prev === "dark" ? "light" : "dark");
+    setModeState((prev) => (prev === "dark" ? "light" : "dark"));
   };
 
   return (
-    <ThemeContext.Provider value={{ gender, mode, setGender, setMode, toggleMode }}>
+    <ThemeContext.Provider
+      value={{
+        gender,
+        mode,
+        theme: mode,
+        setGender,
+        setMode,
+        toggleMode,
+        toggleTheme: toggleMode,
+      }}
+    >
       {children}
     </ThemeContext.Provider>
   );

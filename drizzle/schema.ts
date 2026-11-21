@@ -400,3 +400,18 @@ export const professorInviteCodes = mysqlTable('professorInviteCodes', {
 
 export type ProfessorInviteCode = typeof professorInviteCodes.$inferSelect;
 export type InsertProfessorInviteCode = typeof professorInviteCodes.$inferInsert;
+
+/**
+ * Persistent Admin 2FA state table (survives Render sleep/restarts):
+ * - stateKey="totp:last_accepted_timestep" -> last accepted 30s TOTP timeStep
+ * - stateKey="backup_code_used:<sha256>"   -> consumed single-use backup code hash
+ */
+export const adminAuthState = mysqlTable("adminAuthState", {
+  id: int("id").autoincrement().primaryKey(),
+  stateKey: varchar("stateKey", { length: 128 }).notNull().unique(),
+  stateValue: text("stateValue").notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type AdminAuthState = typeof adminAuthState.$inferSelect;
+export type InsertAdminAuthState = typeof adminAuthState.$inferInsert;

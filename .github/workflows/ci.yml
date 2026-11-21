@@ -1,0 +1,33 @@
+name: CI — Install, TypeCheck & Build
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: npm ci, tsc --noEmit, npm run build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Clean install dependencies (npm ci)
+        run: npm ci
+
+      - name: TypeScript type check (npx tsc --noEmit)
+        run: npx tsc --noEmit
+
+      - name: Production build (npm run build)
+        run: npm run build

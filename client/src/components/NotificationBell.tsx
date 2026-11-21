@@ -10,7 +10,7 @@ import { ar } from "date-fns/locale";
 export default function NotificationBell() {
   const utils = trpc.useUtils();
   const { data: notifications, isLoading } = trpc.notifications.getUnreadNotifications.useQuery();
-  const markAsRead = trpc.notifications.markAsRead.useMutation({
+  const markAllAsRead = trpc.notifications.markAllAsRead.useMutation({
     onSuccess: () => {
       utils.notifications.getUnreadNotifications.invalidate();
     },
@@ -26,7 +26,7 @@ export default function NotificationBell() {
 
   const handleOpenChange = (open: boolean) => {
     if (open && unreadCount > 0) {
-      markAsRead.mutate();
+      markAllAsRead.mutate();
     }
   };
 

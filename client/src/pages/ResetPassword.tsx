@@ -31,6 +31,10 @@ export default function ResetPassword() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (password.length < 8) {
+      toast.error("كلمة المرور يجب أن تكون 8 أحرف على الأقل");
+      return;
+    }
     if (password !== confirmPassword) {
       toast.error("كلمات المرور غير متطابقة");
       return;

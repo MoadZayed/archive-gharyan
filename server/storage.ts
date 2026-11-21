@@ -21,6 +21,36 @@ export const ALLOWED_UPLOAD_MIME_TYPES = [
 
 export const MAX_UPLOAD_SIZE_BYTES = 50 * 1024 * 1024; // 50MB general limit
 export const MAX_OFFICE_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15MB strict limit for full-file Office inspection
+export const MAX_CONCURRENT_OFFICE_INSPECTIONS = 2; // Cap simultaneous full Office buffer reads to protect RAM
+
+let activeOfficeInspections = 0;
+const officeInspectionWaiters: Array<() => void> = [];
+
+/**
+ * Concurrency semaphore for full-file Office inspections (docx/xlsx/pptx):
+ * Allows at most 2 concurrent full-buffer reads/inspections; additional callers wait in FIFO queue.
+ */
+export async function withOfficeInspectionSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (activeOfficeInspections >= MAX_CONCURRENT_OFFICE_INSPECTIONS) {
+    await new Promise<void>((resolve) => officeInspectionWaiters.push(resolve));
+  }
+  activeOfficeInspections += 1;
+  try {
+    return await task();
+  } finally {
+    activeOfficeInspections -= 1;
+    const next = officeInspectionWaiters.shift();
+    if (next) next();
+  }
+}
+
+export function getOfficeInspectionStats() {
+  return {
+    active: activeOfficeInspections,
+    queued: officeInspectionWaiters.length,
+    maxConcurrent: MAX_CONCURRENT_OFFICE_INSPECTIONS,
+  };
+}
 
 const s3 = new S3Client({
   endpoint: process.env.B2_ENDPOINT!,
