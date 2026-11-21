@@ -14,11 +14,16 @@ const queryClient = new QueryClient({
     queries: {
       retry: (count, err) => {
         const code = (err as any)?.data?.code;
-        if (code === "UNAUTHORIZED" || code === "FORBIDDEN") return false;
-        return count < 2;
+        if (code === "UNAUTHORIZED") return false;
+        return count < 2; // حاول مرتين إضافيتين قبل إعلان الفشل النهائي
       },
+      retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 10000), // تأخير تصاعدي (1ث، 2ث، 4ث...)
       refetchOnWindowFocus: false,
     },
+    mutations: {
+      // للمهمات الحساسة كالرفع، يمكننا أيضاً تفعيل إعادة المحاولة
+      retry: 1, 
+    }
   },
 });
 
@@ -31,9 +36,10 @@ function redirectToLoginIfUnauthorized(error: unknown) {
       : undefined;
 
   if (
-    (code === "UNAUTHORIZED" || code === "FORBIDDEN") &&
+    code === "UNAUTHORIZED" &&
     window.location.pathname !== "/login" &&
-    window.location.pathname !== "/register"
+    window.location.pathname !== "/register" &&
+    window.location.pathname !== "/admin-login"
   ) {
     // Token غير صالح/منتهي أو توقيعه غير صحيح → امسحه لتجنب loop
     localStorage.removeItem(TOKEN_KEY);

@@ -47,7 +47,7 @@ export default function Onboarding() {
       toast.success("تم تحديث موادك بنجاح! جاري توجيهك...");
       // Use window.location.href for a full reload to ensure global state (onboardingCompleted) is updated
       setTimeout(() => {
-        window.location.href = "/";
+        window.location.href = "/files";
       }, 1500);
     },
     onError: (err) => {
@@ -169,6 +169,14 @@ export default function Onboarding() {
 
       <main className="max-w-7xl mx-auto px-6 py-12 relative z-10 flex flex-col min-h-screen">
         <header className="text-center mb-12">
+          {!user.onboardingCompleted && (
+            <motion.div 
+              initial={{ opacity: 0 }} animate={{ opacity: 1 }} 
+              className="text-sm font-black text-red-500 mb-4 bg-red-500/10 inline-block px-4 py-1.5 rounded-full"
+            >
+              اختر موادك الدراسية للمتابعة إلى المنصة
+            </motion.div>
+          )}
           <motion.div 
             initial={{ y: -20, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}

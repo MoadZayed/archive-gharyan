@@ -16,6 +16,7 @@ export function useAuth(options?: UseAuthOptions) {
   const meQuery = trpc.auth.me.useQuery(undefined, {
     retry: false,
     refetchOnWindowFocus: false,
+    staleTime: 5 * 60 * 1000,
   });
 
   const logoutMutation = trpc.auth.logout.useMutation({
@@ -39,6 +40,7 @@ export function useAuth(options?: UseAuthOptions) {
       throw error;
     } finally {
       removeToken();
+      localStorage.removeItem("gita_user");
       utils.auth.me.setData(undefined, undefined);
       queryClient.clear(); // Complete cache wipe for security
     }
@@ -54,17 +56,30 @@ export function useAuth(options?: UseAuthOptions) {
   );
 
   const state = useMemo(() => {
-    localStorage.setItem(
-      "manus-runtime-user-info",
-      JSON.stringify(meQuery.data)
-    );
+    const cached = localStorage.getItem('gita_user');
+    let user = null;
 
     const error = meQuery.error ?? logoutMutation.error ?? null;
-    const user = error ? null : meQuery.data ?? null;
+    const isAuthError = error?.data?.code === "UNAUTHORIZED" || error?.data?.httpStatus === 401;
+
+    if (meQuery.data && !isAuthError) {
+      user = meQuery.data;
+      localStorage.setItem('gita_user', JSON.stringify(user));
+    } else if (cached && !isAuthError && !meQuery.isError) {
+      // Use cache while loading or if there's a non-auth error (like timeout)
+      try {
+        user = JSON.parse(cached);
+      } catch (e) {
+        user = null;
+      }
+    } else if (isAuthError) {
+      localStorage.removeItem('gita_user');
+      user = null;
+    }
 
     return {
       user,
-      loading: meQuery.isLoading || logoutMutation.isPending,
+      loading: meQuery.isLoading && !user, // don't block UI if we have cached user
       error,
       isAuthenticated: Boolean(user),
     };
@@ -82,16 +97,38 @@ export function useAuth(options?: UseAuthOptions) {
     if (typeof window === "undefined") return;
     if (state.user) return;
 
-    // Token غير صالح → مسحه لتفادي loop
-    removeToken();
+    // Check if there's an error. Only redirect on actual 401.
+    if (meQuery.error) {
+      if (
+        meQuery.error.data?.code === "UNAUTHORIZED" || 
+        meQuery.error.data?.httpStatus === 401
+      ) {
+        removeToken();
+        localStorage.removeItem('gita_user');
+        window.location.href = redirectPath;
+      } else {
+        console.warn("API Error (Timeout / Network issue), staying on page...", meQuery.error);
+      }
+      return;
+    }
 
-    window.location.href = redirectPath;
+    // Only redirect when TRULY unauthenticated: no user, no error (token simply absent), not loading.
+    // A network error (timeout/500) is NOT a logout signal — we show a warning instead.
+    if (!state.user && !meQuery.isLoading && !meQuery.error) {
+      removeToken();
+      localStorage.removeItem('gita_user');
+      window.location.href = redirectPath;
+    } else if (!state.user && !meQuery.isLoading && meQuery.error) {
+      // Non-401 error with no cached user — warn but do NOT redirect (could be transient)
+      console.warn("[useAuth] Non-auth error with no cached session. Staying on page.");
+    }
   }, [
     redirectOnUnauthenticated,
     redirectPath,
     logoutMutation.isPending,
     meQuery.isLoading,
     state.user,
+    meQuery.error,
   ]);
 
   return {

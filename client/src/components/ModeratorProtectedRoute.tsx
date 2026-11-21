@@ -15,9 +15,7 @@ export default function ModeratorProtectedRoute({ children }: ModeratorProtected
     if (!loading) {
       if (!user) {
         navigate("/login", { replace: true });
-      } else if (user.isAdmin) {
-        navigate("/admin", { replace: true });
-      } else if (user.role !== "moderator") {
+      } else if (user.role !== "moderator" && !user.isAdmin) {
         navigate("/files", { replace: true });
       }
     }
@@ -34,7 +32,7 @@ export default function ModeratorProtectedRoute({ children }: ModeratorProtected
     );
   }
 
-  if (!user || user.role !== "moderator" || user.isAdmin) {
+  if (!user || (user.role !== "moderator" && !user.isAdmin)) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#050506] text-white">
         <div className="flex flex-col items-center gap-4 text-center p-8">

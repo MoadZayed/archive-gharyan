@@ -268,12 +268,15 @@ export default function Files() {
     // Safety frontend filter for "current" tab in case backend didn't filter perfectly
     if (activeTab === "current" && enrolledSubjectNames.length > 0) {
       files = files.filter(f => 
-        f && f.subject && enrolledSubjectNames.some(name => {
-          if (!name) return false;
-          const s = f.subject.toLowerCase().trim();
-          const n = name.toLowerCase().trim();
-          return s.includes(n) || n.includes(s);
-        })
+        f && f.subject && (
+          f.uploadedByStudentID === -1 ||
+          enrolledSubjectNames.some(name => {
+            if (!name) return false;
+            const s = f.subject.toLowerCase().trim();
+            const n = name.toLowerCase().trim();
+            return s.includes(n) || n.includes(s);
+          })
+        )
       );
     }
     
@@ -520,8 +523,120 @@ export default function Files() {
           </div>
         )}
 
+        {/* --- MOBILE LAYOUT START --- */}
+        <div className="md:hidden flex flex-col w-full mb-6 relative">
+          
+          {/* Mobile Top Bar */}
+          <div className="flex items-center justify-between w-full mb-6">
+            <div className="flex items-center gap-3">
+              <div className="relative">
+                <div className="w-12 h-12 rounded-full flex items-center justify-center text-white font-bold text-lg" style={{ backgroundColor: 'var(--glass-white)', border: '1px solid var(--border-pink)' }}>
+                   {user?.fullName?.charAt(0) || "U"}
+                </div>
+              </div>
+            </div>
+            <Logo className="scale-75 origin-right" />
+          </div>
+
+          {/* Mobile Search */}
+          <div className="relative w-full mb-6">
+            <Search className="absolute right-4 top-1/2 -translate-y-1/2 h-6 w-6 opacity-50" style={{ color: 'var(--text-primary)' }} />
+            <Input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="ابحث عن ملف، امتحان..."
+              className="w-full min-h-[56px] pr-14 pl-4 rounded-2xl text-base outline-none border transition-all text-right shadow-sm"
+              style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
+            />
+          </div>
+
+          {/* Mobile Hero Text */}
+          <div className="flex flex-col gap-2 mb-6 text-right w-full">
+            <h1 className="text-4xl font-[900] tracking-tight text-white">الأرشيف الأكاديمي</h1>
+            <p className="text-base font-medium opacity-80 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              تصفح وشارك المصادر الأكاديمية مع زملائك في بيئة تعليمية متكاملة
+            </p>
+          </div>
+
+          {/* Mobile Categories Pill Scroll */}
+          <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide mb-4 pb-2 w-full" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
+            {[
+              { id: "", label: "كافة الفئات" },
+              { id: "exam_mid", label: "امتحانات" },
+              { id: "summary", label: "ملخصات" },
+              { id: "curriculum", label: "ملازم" }
+            ].map(cat => (
+              <button
+                key={cat.label}
+                onClick={() => setSelectedType(cat.id)}
+                className="px-5 py-3 rounded-full whitespace-nowrap text-sm font-bold border transition-colors shrink-0 min-touch-target flex items-center justify-center"
+                style={{ 
+                  backgroundColor: selectedType === cat.id ? 'var(--accent-primary)' : 'var(--glass-white)',
+                  color: selectedType === cat.id ? 'white' : 'var(--text-primary)',
+                  borderColor: selectedType === cat.id ? 'var(--accent-primary)' : 'var(--border-pink)'
+                }}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Mobile Dropdowns */}
+          <div className="flex flex-col gap-2 w-full mb-4">
+            <div className="relative">
+              <select 
+                value={selectedYear} 
+                onChange={e => setSelectedYear(e.target.value)}
+                className="w-full min-h-[56px] min-touch-target rounded-2xl px-4 appearance-none outline-none text-sm font-bold text-right border"
+                style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
+                dir="rtl"
+              >
+                <option value="" className="bg-[#1a101f]">كافة السنوات</option>
+                {Array.from({ length: 6 }, (_, i) => 2020 + i).map(y => (
+                  <option key={y} value={y} className="bg-[#1a101f]">{y}</option>
+                ))}
+              </select>
+              <ChevronDown className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 opacity-50 pointer-events-none" style={{ color: 'var(--text-primary)' }} />
+            </div>
+
+            <div className="relative">
+              <select 
+                value={selectedSubject} 
+                onChange={e => setSelectedSubject(e.target.value)}
+                className="w-full min-h-[56px] min-touch-target rounded-2xl px-4 appearance-none outline-none text-sm font-bold text-right border"
+                style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
+                dir="rtl"
+              >
+                <option value="" className="bg-[#1a101f]">كافة المواد</option>
+                {COURSES.map(c => (
+                  <option key={c.code} value={c.name} className="bg-[#1a101f]">{c.name}</option>
+                ))}
+              </select>
+              <ChevronDown className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 opacity-50 pointer-events-none" style={{ color: 'var(--text-primary)' }} />
+            </div>
+
+            <div className="relative">
+              <select 
+                value={selectedDoctor} 
+                onChange={e => setSelectedDoctor(e.target.value)}
+                className="w-full min-h-[56px] min-touch-target rounded-2xl px-4 appearance-none outline-none text-sm font-bold text-right border"
+                style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
+                dir="rtl"
+              >
+                <option value="" className="bg-[#1a101f]">كافة الدكاترة</option>
+                {PROFESSORS.map(p => (
+                  <option key={p} value={p} className="bg-[#1a101f]">{p}</option>
+                ))}
+              </select>
+              <ChevronDown className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 opacity-50 pointer-events-none" style={{ color: 'var(--text-primary)' }} />
+            </div>
+          </div>
+        </div>
+        {/* --- MOBILE LAYOUT END --- */}
+
         {/* Hero Section */}
-        <div className="flex flex-col md:flex-row items-center justify-between w-full md:pt-[100px] md:pb-[40px] mt-[24px] md:mt-0 gap-6">
+        <div className="hidden md:flex flex-col md:flex-row items-center justify-between w-full md:pt-[100px] md:pb-[40px] mt-[24px] md:mt-0 gap-6">
           <div className="w-full flex flex-col items-center md:items-start text-center md:text-right gap-3">
             <h1 className="text-[32px] md:text-[56px] font-[900] tracking-tight text-transparent bg-clip-text" style={{ backgroundImage: 'linear-gradient(to left, #ffffff, #ff4081)' }}>
               الأرشيف الأكاديمي
@@ -544,7 +659,7 @@ export default function Files() {
         </div>
 
         {/* Search Section */}
-        <div className="w-full mb-8 md:mb-12">
+        <div className="hidden md:block w-full mb-8 md:mb-12">
           <div className="relative w-full">
             <Search className="absolute right-5 top-1/2 -translate-y-1/2 h-6 w-6" style={{ color: 'var(--text-muted)' }} />
             <Input
@@ -565,7 +680,7 @@ export default function Files() {
         </div>
 
         {/* Filter Section */}
-        <div className="mb-10 sticky top-[56px] md:top-[70px] z-30 py-3" style={{ backgroundColor: 'var(--bg-primary)' }}>
+        <div className="hidden md:block mb-10 sticky top-[56px] md:top-[70px] z-30 py-3" style={{ backgroundColor: 'var(--bg-primary)' }}>
           <div className="flex flex-col gap-[20px] w-full">
             {/* Category Tabs */}
             <div className="flex items-center gap-[12px] w-full overflow-x-auto pb-2 scrollbar-hide" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
@@ -719,7 +834,38 @@ export default function Files() {
             ))}
           </div>
         ) : filteredFiles.length === 0 ? (
-          <EmptyState />
+          <>
+            {/* Desktop Empty State */}
+            <div className="hidden md:block">
+              <EmptyState />
+            </div>
+            {/* Mobile Empty State */}
+            <div className="md:hidden flex flex-col items-center justify-center text-center mt-12 mb-20 px-4">
+              <div className="relative w-[200px] h-[160px] mb-8">
+                {/* Simulated 3D Folder Graphic */}
+                <div className="absolute inset-0 bg-[#ffd7a0] rounded-xl transform -rotate-6 shadow-lg border border-orange-200"></div>
+                <div className="absolute inset-0 bg-[#ffb74d] rounded-xl shadow-xl flex items-center justify-center border border-orange-300">
+                  <div className="absolute top-[-10px] right-4 bg-white/80 p-2 rounded transform rotate-12 shadow-sm border border-gray-100">
+                    <FileText size={24} className="text-gray-400" />
+                  </div>
+                  <div className="absolute top-[-20px] left-8 bg-white/90 p-2 rounded transform -rotate-12 shadow-sm border border-gray-100">
+                    <FileText size={32} className="text-gray-300" />
+                  </div>
+                </div>
+              </div>
+              <h2 className="text-[24px] font-black text-white mb-2 tracking-tight">لا توجد ملفات حالياً</h2>
+              <p className="text-[14px] font-bold text-gray-400 mb-8 leading-relaxed">
+                كن أول من يشارك في بناء هذا الأرشيف!<br/>
+                لا توجد ملفات في هذا القسم بعد
+              </p>
+              <Button 
+                onClick={() => navigate("/upload")}
+                className="w-full h-[54px] bg-white text-[#1a101f] hover:bg-gray-200 rounded-full font-black text-[16px] shadow-lg"
+              >
+                رفع ملف الآن
+              </Button>
+            </div>
+          </>
         ) : (
           <>
             <div className={`grid ${viewMode === 'grid' ? 'grid-cols-1 sm:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]' : 'grid-cols-1'} gap-[16px] lg:gap-[24px]`}>
@@ -766,6 +912,14 @@ export default function Files() {
                           )}
                         </div>
                       )}
+                      
+                      {file.source === 'professor' && (
+                        <div className="mt-1" onClick={(e) => e.stopPropagation()}>
+                          <div className="px-2 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20 text-[10px] font-bold flex items-center gap-1 opacity-90" title="تم رفع هذا الملف بواسطة أستاذ المادة">
+                            📌 ملف رسمي
+                          </div>
+                        </div>
+                      )}
                     </div>
                     
                     {/* Actions */}
@@ -775,7 +929,7 @@ export default function Files() {
                           e.stopPropagation();
                           toggleFavoriteMutation.mutate({ fileId: file.id });
                         }}
-                        className="w-[44px] h-[44px] flex items-center justify-center rounded-full transition-all hover:scale-110 active:scale-95"
+                        className="h-[56px] min-touch-target w-[56px] rounded-2xl flex items-center justify-center border transition-colors shrink-0 hover:scale-110 active:scale-95"
                         style={{ color: file.isFavorite ? 'var(--accent-primary)' : 'var(--text-muted)', backgroundColor: 'var(--glass-white)' }}
                       >
                         <Heart size={18} className={file.isFavorite ? "fill-current" : ""} />
@@ -940,6 +1094,17 @@ export default function Files() {
       />
 
         <Footer />
+      </div>
+
+      {/* Mobile Floating Action Button (FAB) */}
+      <div className="md:hidden fixed bottom-[80px] left-4 z-50">
+        <Button 
+          onClick={() => navigate("/upload")}
+          className="w-14 h-14 rounded-full shadow-[0_8px_20px_rgba(233,30,99,0.4)] flex items-center justify-center transition-transform active:scale-90"
+          style={{ background: 'var(--button-gradient)', color: 'white', border: 'none' }}
+        >
+          <Plus size={28} strokeWidth={2.5} />
+        </Button>
       </div>
 
       {/* Delete Confirmation Modal */}

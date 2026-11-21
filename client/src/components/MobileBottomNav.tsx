@@ -1,5 +1,5 @@
 import { useLocation } from "wouter";
-import { LayoutGrid, Upload, User, Trophy, Sparkles } from "lucide-react";
+import { Folder, User, Star, FileText } from "lucide-react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/_core/hooks/useAuth";
 
@@ -10,20 +10,19 @@ export default function MobileBottomNav() {
   if (!user || ["/", "/login", "/register", "/onboarding"].includes(location)) return null;
 
   const navItems = [
-    { icon: LayoutGrid, label: "الأرشيف", path: "/files" },
-    { icon: Trophy, label: "الصدارة", path: "/leaderboard" },
-    { icon: Upload, label: "رفع", path: "/upload", center: true },
-    { icon: Sparkles, label: "المواد", path: "/courses" },
-    { icon: User, label: "حسابي", path: "/profile" },
+    { icon: Folder, label: "الأرشيف", path: "/files" },
+    { icon: User, label: "مساهماتي", path: "/profile" },
+    { icon: Star, label: "المفضلة", path: "/files?tab=favorites" },
+    { icon: FileText, label: "موادي", path: "/courses" },
   ];
 
   return (
-    <div className="md:hidden fixed bottom-0 left-0 right-0 w-full flex justify-around items-center backdrop-blur-3xl z-[100] px-4 pt-2 border-t shadow-[0_-10px_30px_rgba(0,0,0,0.5)]" style={{ backgroundColor: 'rgba(26,10,15,0.9)', borderColor: 'rgba(233, 30, 99, 0.2)', height: 'calc(64px + env(safe-area-inset-bottom))', paddingBottom: 'env(safe-area-inset-bottom)' }} dir="rtl">
+    <div className="md:hidden fixed bottom-0 left-0 right-0 w-full flex justify-around items-center backdrop-blur-xl bg-[#0d0d0f]/80 z-[100] px-4 pt-2 border-t border-white/10" style={{ height: 'calc(64px + max(16px, env(safe-area-inset-bottom)))', paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }} dir="rtl">
       {navItems.map((item) => {
         const isActive = location === item.path;
         const Icon = item.icon;
 
-        if (item.center) {
+        if ('center' in item && item.center) {
           return (
             <div key={item.path} className="relative -mt-[40px]">
               <motion.button
@@ -32,11 +31,11 @@ export default function MobileBottomNav() {
                 transition={{ repeat: Infinity, duration: 2, ease: "easeInOut" }}
                 onClick={() => navigate(item.path)}
                 onTouchStart={(e) => e.stopPropagation()}
-                className="w-14 h-14 rounded-full flex items-center justify-center shadow-[0_10px_20px_rgba(233,30,99,0.4)] relative"
+                className="w-14 h-14 rounded-full flex items-center justify-center shadow-[0_0_20px_rgba(236,72,153,0.3)] relative"
                 style={{ background: 'var(--button-gradient)', color: 'white' }}
               >
                 <div className="absolute inset-0 rounded-full border border-white/20"></div>
-                <Icon size={28} strokeWidth={2.5} />
+                <Icon className="w-8 h-8" strokeWidth={2.5} />
               </motion.button>
             </div>
           );
@@ -46,14 +45,14 @@ export default function MobileBottomNav() {
           <button
             key={item.path}
             onClick={() => navigate(item.path)}
-            className="flex flex-col items-center gap-1 p-2 relative w-[60px]"
+            className="flex flex-col items-center justify-center gap-1 p-2 relative w-[60px] min-touch-target"
           >
             <Icon 
-              size={22} 
+              size={26} 
               className="transition-all duration-300"
               style={{ color: isActive ? 'var(--accent-primary)' : 'var(--text-muted)' }} 
             />
-            <span className="text-xs font-medium tracking-tight mt-1" style={{ color: isActive ? 'var(--accent-primary)' : '#9ca3af' }}>
+            <span className="text-xs font-bold tracking-tight mt-1" style={{ color: isActive ? 'var(--accent-primary)' : '#9ca3af' }}>
               {item.label}
             </span>
             {isActive && (

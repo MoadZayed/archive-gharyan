@@ -59,11 +59,11 @@ export default function Leaderboard() {
       />
 
       {/* Header */}
-      <div className="w-full px-4 md:px-12 pt-[100px] md:pt-[120px] flex justify-between items-center relative z-10">
+      <div className="w-full px-4 md:px-12 flex justify-between items-center relative z-10" style={{ paddingTop: 'calc(100px + var(--sat))' }}>
         <Button 
           variant="outline" 
           onClick={() => navigate("/files")} 
-          className="backdrop-blur-xl rounded-[14px] flex items-center gap-2 font-black border min-h-[44px]"
+          className="backdrop-blur-xl rounded-[14px] flex items-center gap-2 font-black border min-h-[56px] min-touch-target text-base px-6"
           style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
         >
           <ChevronRight />
@@ -76,7 +76,7 @@ export default function Leaderboard() {
         <div className="w-[100px] hidden md:block" /> {/* Spacer */}
       </div>
 
-      <main className="max-w-5xl mx-auto px-6 mt-20 relative z-10">
+      <main className="w-full max-w-7xl mx-auto px-6 mt-20 relative z-10">
         {/* Podium Section */}
         <div className="flex flex-col md:flex-row items-end justify-center gap-6 mb-20 pt-20">
           {/* Second Place */}
@@ -224,7 +224,7 @@ export default function Leaderboard() {
           </p>
           <Button 
             onClick={() => navigate("/upload")}
-            className="h-[56px] md:h-20 px-8 md:px-12 rounded-full md:rounded-[2.5rem] font-black text-lg md:text-2xl shadow-2xl transition-all hover:scale-110 active:scale-95 border-none"
+            className="min-h-[56px] min-touch-target md:h-20 px-8 md:px-12 rounded-full md:rounded-[2.5rem] font-black text-lg md:text-2xl shadow-2xl transition-all hover:scale-110 active:scale-95 border-none w-full md:w-auto"
             style={{ background: 'var(--button-gradient)', color: 'white' }}
           >
             <Upload className="ml-3 h-5 w-5 md:h-6 md:w-6" />

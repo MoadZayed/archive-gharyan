@@ -3,7 +3,7 @@ import { Route, Switch } from "wouter";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "./contexts/ThemeContext";
-import GlobalErrorBoundary from "./components/GlobalErrorBoundary";
+import ErrorBoundary from "./components/ErrorBoundary";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "./_core/hooks/useAuth";
@@ -25,6 +25,7 @@ import WhatsAppButton from "./components/WhatsAppButton";
 // Lazy Loaded Pages
 const Home = lazy(() => import("./pages/Home"));
 const Login = lazy(() => import("./pages/Login"));
+const RoleSelector = lazy(() => import("./pages/RoleSelector"));
 const Register = lazy(() => import("./pages/Register"));
 const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
@@ -40,6 +41,10 @@ const Courses = lazy(() => import("./pages/Courses"));
 const NotFound = lazy(() => import("@/pages/NotFound"));
 const ModeratorPanel = lazy(() => import("./pages/ModeratorPanel"));
 
+const ProfessorOnboarding = lazy(() => import("./pages/ProfessorOnboarding"));
+const ProfessorDashboard = lazy(() => import("./pages/ProfessorDashboard"));
+const ProfessorUpload = lazy(() => import("./pages/ProfessorUpload"));
+const ProfessorFiles = lazy(() => import("./pages/ProfessorFiles"));
 function Router() {
   const { user, loading, refresh } = useAuth();
   const [location, navigate] = useLocation();
@@ -96,6 +101,7 @@ function Router() {
         <Switch>
           <Route path="/" component={Home} />
           <Route path="/login" component={Login} />
+          <Route path="/choose-role" component={RoleSelector} />
           <Route path="/admin-login" component={AdminLogin} />
           <Route path="/forgot-password" component={ForgotPassword} />
           <Route path="/reset-password" component={ResetPassword} />
@@ -113,16 +119,20 @@ function Router() {
               <Onboarding />
             </ProtectedRoute>
           </Route>
-          <Route path="/files">
-            <ProtectedRoute>
+        <Route path="/files">
+          <ProtectedRoute>
+            <ErrorBoundary>
               <Files />
-            </ProtectedRoute>
-          </Route>
-          <Route path="/upload">
-            <ProtectedRoute>
+            </ErrorBoundary>
+          </ProtectedRoute>
+        </Route>
+        <Route path="/upload">
+          <ProtectedRoute>
+            <ErrorBoundary>
               <Upload />
-            </ProtectedRoute>
-          </Route>
+            </ErrorBoundary>
+          </ProtectedRoute>
+        </Route>
           <Route path="/profile">
             <ProtectedRoute>
               <Profile />
@@ -139,11 +149,34 @@ function Router() {
             </ProtectedRoute>
           </Route>
 
-          <Route path="/admin">
-            <AdminProtectedRoute>
-              <Admin />
-            </AdminProtectedRoute>
+          <Route path="/professor/onboarding">
+            <ProtectedRoute>
+              <ProfessorOnboarding />
+            </ProtectedRoute>
           </Route>
+          <Route path="/professor/dashboard">
+            <ProtectedRoute>
+              <ProfessorDashboard />
+            </ProtectedRoute>
+          </Route>
+          <Route path="/professor/upload">
+            <ProtectedRoute>
+              <ProfessorUpload />
+            </ProtectedRoute>
+          </Route>
+          <Route path="/professor/files">
+            <ProtectedRoute>
+              <ProfessorFiles />
+            </ProtectedRoute>
+          </Route>
+
+        <Route path="/admin">
+          <AdminProtectedRoute>
+            <ErrorBoundary>
+              <Admin />
+            </ErrorBoundary>
+          </AdminProtectedRoute>
+        </Route>
           <Route path="/moderator/panel">
             <ModeratorProtectedRoute>
               <ModeratorPanel />
@@ -197,6 +230,18 @@ function AppContent() {
 
 function App() {
   const { i18n } = useTranslation();
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   useEffect(() => {
     const dir = i18n.language === "ar" ? "rtl" : "ltr";
@@ -224,16 +269,21 @@ function App() {
   }, [i18n.language]);
 
   return (
-    <GlobalErrorBoundary>
-        <ThemeProvider defaultTheme="dark" switchable={true}>
+    <ErrorBoundary>
+        <ThemeProvider>
           <TooltipProvider>
+            {!isOnline && (
+              <div className="fixed top-0 left-0 right-0 z-[9999] bg-red-500 text-white text-center py-2 text-sm font-medium">
+                ⚠️ لا يوجد اتصال بالإنترنت — بعض الميزات غير متاحة
+              </div>
+            )}
             <Toaster />
             <AppContent />
             <MobileBottomNav />
             <WhatsAppButton />
           </TooltipProvider>
         </ThemeProvider>
-    </GlobalErrorBoundary>
+    </ErrorBoundary>
   );
 }
 

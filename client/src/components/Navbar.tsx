@@ -34,10 +34,24 @@ import {
 } from "@/components/ui/sheet";
 import { Menu } from "lucide-react";
 
+import { trpc } from "@/lib/trpc";
+import { Loader2 } from "lucide-react";
+
 export default function Navbar() {
-  const { user, logout } = useAuth();
+  const { user, logout, login } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [location, navigate] = useLocation();
+
+  const switchProfileMutation = trpc.auth.switchProfile.useMutation({
+    onSuccess: async (data) => {
+      await login(data.token);
+      toast.success(`تم التبديل إلى حساب ${data.role === 'moderator' ? 'المشرف' : 'الطالب'} بنجاح`);
+      window.location.reload();
+    },
+    onError: (err) => {
+      toast.error(err.message || "فشل التبديل");
+    }
+  });
 
   const handleLogout = async () => {
     try {
@@ -54,7 +68,7 @@ export default function Navbar() {
   const isVerified = user.verificationStatus === 'VERIFIED' || user.isAdmin;
 
   return (
-    <header className="gita-nav fixed top-0 left-0 right-0 z-50 flex flex-col w-full transition-all duration-300" style={{ backgroundColor: 'rgba(26,10,15,0.85)', backdropFilter: 'blur(20px)' }} dir="rtl">
+    <header className="gita-nav fixed top-0 left-0 right-0 z-50 flex flex-col w-full transition-all duration-300" style={{ backgroundColor: 'rgba(26,10,15,0.85)', backdropFilter: 'blur(20px)', paddingTop: 'max(16px, env(safe-area-inset-top))' }} dir="rtl">
       {/* Top Row */}
       <div className="h-[64px] lg:h-[70px] flex items-center justify-between px-4 lg:px-8 w-full">
         {/* Right Side: Logo */}
@@ -122,7 +136,7 @@ export default function Navbar() {
 
         <Sheet>
           <SheetTrigger asChild>
-             <button className="h-[38px] w-[38px] lg:h-[42px] lg:w-[42px] rounded-full flex items-center justify-center transition-all hover:scale-105 border shadow-sm" style={{ backgroundColor: 'var(--glass-white)', color: 'var(--text-primary)', borderColor: 'var(--border-pink)' }}>
+             <button className="min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 h-[38px] w-[38px] lg:h-[42px] lg:w-[42px] rounded-full flex items-center justify-center transition-all hover:scale-105 border shadow-sm" style={{ backgroundColor: 'var(--glass-white)', color: 'var(--text-primary)', borderColor: 'var(--border-pink)' }}>
                <Menu className="lg:hidden" size={20} />
                <UserIcon className="hidden lg:block" size={20} />
              </button>
@@ -176,6 +190,24 @@ export default function Navbar() {
                   <Button onClick={() => navigate("/admin")} className="w-full h-14 justify-start rounded-2xl font-black gap-4 px-6 bg-violet-600/20 text-violet-400 hover:bg-violet-600/30">
                     <ShieldCheck size={20} />
                     لوحة الإدارة
+                  </Button>
+                )}
+
+                {user.role === "moderator" && (
+                  <Button onClick={() => navigate("/moderator/panel")} className="w-full h-14 justify-start rounded-2xl font-black gap-4 px-6 bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30">
+                    <ShieldCheck size={20} />
+                    لوحة الإشراف
+                  </Button>
+                )}
+
+                {(user.isModerator || user.isAdmin) && (
+                  <Button 
+                    onClick={() => switchProfileMutation.mutate({ targetProfile: user.role === 'moderator' ? 'student' : 'moderator' })} 
+                    disabled={switchProfileMutation.isPending}
+                    className="w-full h-14 justify-start rounded-2xl font-black gap-4 px-6 bg-pink-600/20 text-pink-400 hover:bg-pink-600/30"
+                  >
+                    {switchProfileMutation.isPending ? <Loader2 className="animate-spin" size={20} /> : <UserIcon size={20} />}
+                    {user.role === 'moderator' ? 'العودة لحساب الطالب' : 'التبديل لحساب المشرف'}
                   </Button>
                 )}
               </div>

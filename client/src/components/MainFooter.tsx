@@ -16,7 +16,7 @@ export default function MainFooter() {
       
       <div className="flex justify-center gap-6 mb-8">
         <a 
-          href="https://wa.me/218944879547" 
+          href="https://wa.me/218930959763" 
           target="_blank" 
           rel="noopener noreferrer"
           className={`flex items-center gap-3 px-6 py-3 rounded-2xl transition-all duration-300 border border-white/5 bg-white/[0.02] hover:bg-white/[0.05] ${

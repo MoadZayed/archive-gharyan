@@ -4,31 +4,65 @@ import { useEffect, ReactNode } from "react";
 import { Loader2, Clock, ShieldX } from "lucide-react";
 
 export default function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { user, loading: isLoading } = useAuth();
+  const { user, loading: isLoading, error } = useAuth();
   const [location, navigate] = useLocation();
 
   useEffect(() => {
     if (!isLoading) {
-      if (!user) {
+      if (error && (error.data?.code === "UNAUTHORIZED" || error.data?.httpStatus === 401)) {
         navigate("/login", { replace: true });
         return;
       }
-      // Role-based redirects
-      if (user.isAdmin && location !== "/admin") {
-        navigate("/admin", { replace: true });
+      
+      // ONLY redirect if user is null AND it's an unauthorized error
+      // Do NOT redirect if it's a network error or a timeout
+      if (!user && error && (error.data?.code === "UNAUTHORIZED" || error.data?.httpStatus === 401)) {
+        navigate("/login", { replace: true });
         return;
       }
-      if (user.role === "moderator" && location !== "/moderator/panel") {
-        navigate("/moderator/panel", { replace: true });
-        return;
-      }
-      // Onboarding redirect
-      if (user.onboardingCompleted && location === "/onboarding") {
-        navigate("/files", { replace: true });
-        return;
+      
+      if (user) {
+        // Role-based redirects: only redirect if they are actively in the admin or moderator role AND attempting to access a student-only root route like /files. 
+        // Wait, if we want them to be able to browse /files when they switch roles, we just check their ACTIVE role.
+        if (user.role === "admin" && location !== "/admin") {
+          navigate("/admin", { replace: true });
+          return;
+        }
+        if (user.role === "moderator" && location !== "/moderator/panel") {
+          navigate("/moderator/panel", { replace: true });
+          return;
+        }
+        
+        if (user.role === "professor") {
+          if (!user.professorOnboardingCompleted && location !== "/professor/onboarding") {
+            navigate("/professor/onboarding", { replace: true });
+            return;
+          }
+          if (user.professorOnboardingCompleted && location === "/professor/onboarding") {
+            navigate("/professor/dashboard", { replace: true });
+            return;
+          }
+          if (user.professorOnboardingCompleted && !location.startsWith("/professor")) {
+            navigate("/professor/dashboard", { replace: true });
+            return;
+          }
+          return;
+        }
+
+        // Force Onboarding redirect for students
+        if (!user.onboardingCompleted && location !== "/my-subjects" && location !== "/onboarding") {
+          navigate("/my-subjects", { replace: true });
+          return;
+        }
+
+        // Prevent accessing onboarding if already completed
+        if (user.onboardingCompleted && (location === "/onboarding" || location === "/my-subjects")) {
+          navigate("/files", { replace: true });
+          return;
+        }
       }
     }
-  }, [user, isLoading, location, navigate]);
+  }, [user, isLoading, error, location, navigate]);
 
   if (isLoading) {
     return (
@@ -38,39 +72,20 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
     );
   }
 
-  if (!user) return null;
+  // Only block if it's an actual auth failure
+  if (error && (error.data?.code === "UNAUTHORIZED" || error.data?.httpStatus === 401)) return null;
+  // If no user and no error, we might be in an edge case (e.g. offline). We let ErrorBoundary or Skeleton handle it.
+  if (!user && !error && !isLoading) return null;
 
   // Block admin from student pages
-  if (user.isAdmin) return null;
+  if (user?.isAdmin) return null;
 
   // Block moderators from student pages
-  if (user.role === "moderator") return null;
+  if (user?.role === "moderator") return null;
 
   // Show pending-approval message instead of page content
-  const registrationStatus = (user as any).registrationStatus;
-  if (registrationStatus === "pending") {
-    return (
-      <div className="min-h-screen flex items-center justify-center p-6" style={{ backgroundColor: "var(--bg-primary)", color: "var(--text-primary)" }} dir="rtl">
-        <div className="max-w-md w-full text-center space-y-6">
-          <div className="w-20 h-20 mx-auto rounded-full flex items-center justify-center" style={{ backgroundColor: "rgba(251,191,36,0.1)" }}>
-            <Clock className="w-10 h-10 text-amber-400" />
-          </div>
-          <h1 className="text-2xl font-black">طلبك قيد المراجعة</h1>
-          <p className="font-bold" style={{ color: "var(--text-muted)" }}>
-            تم استلام طلب تسجيلك بنجاح. يرجى الانتظار حتى يتم مراجعة طلبك من قبل الإدارة.
-            سيتم إخطارك عند قبول طلبك.
-          </p>
-          <button
-            onClick={() => { localStorage.removeItem("auth_token"); window.location.href = "/login"; }}
-            className="px-6 py-3 rounded-2xl font-bold text-sm border"
-            style={{ borderColor: "var(--border-pink)", color: "var(--text-muted)" }}
-          >
-            تسجيل الخروج
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const registrationStatus = user ? (user as any).registrationStatus : null;
+  // تم إزالة شاشة 'طلبك قيد المراجعة' للسماح للطلاب بالدخول مباشرة
 
   if (registrationStatus === "rejected") {
     const rejectionReason = (user as any).rejectionReason;
@@ -101,8 +116,11 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
     );
   }
 
-  // Prevent rendering children if redirecting from onboarding
-  if (user.onboardingCompleted && location === "/onboarding") {
+  // Prevent rendering children if redirecting from onboarding or forcing onboarding
+  if (user?.onboardingCompleted && (location === "/onboarding" || location === "/my-subjects")) {
+    return null;
+  }
+  if (!user?.onboardingCompleted && location !== "/onboarding" && location !== "/my-subjects") {
     return null;
   }
 

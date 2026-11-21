@@ -9,14 +9,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import FilePreviewModal from "@/components/FilePreviewModal";
 
-export default function PendingFilesTab() {
+export default function PendingFilesTab({ focusedFileId }: { focusedFileId?: number }) {
   const { data: files, isLoading, refetch } = trpc.admin.getPendingFiles.useQuery();
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState<number | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
-  const [previewFile, setPreviewFile] = useState<{ id: number; fileName: string; fileUrl: string; mimeType: string } | null>(null);
+  const [previewFile, setPreviewFile] = useState<{ id: number; fileName: string; fileUrl: string; mimeType: string; uploadedByStudentID: number } | null>(null);
 
   const approveMutation = trpc.admin.approveFile.useMutation({
     onSuccess: () => {
@@ -48,7 +48,7 @@ export default function PendingFilesTab() {
   };
 
   const handlePreview = (file: any) => {
-    setPreviewFile({ id: file.id, fileName: file.fileName, fileUrl: file.fileUrl, mimeType: file.mimeType });
+    setPreviewFile({ id: file.id, fileName: file.fileName, fileUrl: file.fileUrl, mimeType: file.mimeType, uploadedByStudentID: file.uploadedByStudentID });
     setPreviewModalOpen(true);
   };
 
@@ -72,7 +72,11 @@ export default function PendingFilesTab() {
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
       {files.map((file) => (
-        <Card key={file.id} className="p-5 flex flex-col justify-between gap-4 rounded-2xl" style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}>
+        <Card 
+          key={file.id} 
+          className={`p-5 flex flex-col justify-between gap-4 rounded-2xl transition-all duration-1000 ${focusedFileId === file.id ? 'ring-4 ring-pink-500 shadow-[0_0_20px_rgba(233,30,99,0.5)] scale-[1.02]' : ''}`} 
+          style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}
+        >
           <div className="text-right">
             <h3 className="font-bold text-lg text-primary truncate" title={file.fileName}>{file.fileName}</h3>
             <p className="text-sm font-semibold text-muted-foreground mt-1">

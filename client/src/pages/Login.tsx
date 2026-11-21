@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,9 +53,14 @@ export default function Login() {
     },
   });
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    loginMutation.mutate({ studentID, password });
+    try {
+      await loginMutation.mutateAsync({ studentID, password });
+    } catch (err) {
+      // Error is caught gracefully to prevent Uncaught Promise Error.
+      // Visual toast is already handled by onError callback.
+    }
   };
 
 
@@ -65,7 +71,8 @@ export default function Login() {
          dir="rtl"
     >
       {/* 1. Global Navigation */}
-      <div className="flex items-center gap-4 absolute top-4 left-4 z-50">
+      <div className="flex items-center gap-4 absolute left-4 z-50" style={{ top: 'calc(1rem + env(safe-area-inset-top))' }}>
+        <ThemeToggle />
         <Button 
           variant="outline" 
           size="icon" 
@@ -94,7 +101,7 @@ export default function Login() {
                style={{ background: 'var(--button-gradient)', borderColor: 'var(--accent-secondary)', color: 'white' }}>
             <Sparkles size={32} />
           </div>
-          <h1 className="text-2xl font-bold mb-1" style={{ color: 'var(--text-primary)' }}>{t("login")}</h1>
+          <h1 className="text-3xl lg:text-4xl font-bold mb-1" style={{ color: 'var(--text-primary)' }}>{t("login")}</h1>
           <p className="text-[10px] font-black uppercase tracking-widest" style={{ color: 'var(--text-muted)' }}>
             بوابة الأرشيف الأكاديمي 🛡️
           </p>
@@ -102,12 +109,12 @@ export default function Login() {
 
         <form onSubmit={handleLogin} className="space-y-6">
           <div className="space-y-2">
-            <label className="text-[12px] font-black px-4 uppercase tracking-widest" style={{ color: 'var(--accent-secondary)' }}>{t("student_id")}</label>
+            <label className="text-sm font-black px-4 uppercase tracking-widest" style={{ color: 'var(--accent-secondary)' }}>{t("student_id")}</label>
             <Input 
               value={studentID} 
               onChange={(e) => setStudentID(e.target.value)} 
               placeholder="00000" 
-              className="h-[52px] rounded-2xl font-bold transition-all border outline-none focus:ring-0 text-right pr-4"
+              className="min-h-[56px] text-base rounded-2xl font-bold transition-all border outline-none focus:ring-0 text-right pr-4"
               style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
               onFocus={(e) => e.target.style.boxShadow = '0 0 0 3px rgba(233,30,99,0.3)'}
               onBlur={(e) => e.target.style.boxShadow = 'none'}
@@ -117,24 +124,24 @@ export default function Login() {
 
           <div className="space-y-2">
             <div className="flex justify-between items-center px-4">
-              <label className="text-[12px] font-black uppercase tracking-widest" style={{ color: 'var(--accent-secondary)' }}>{t("password")}</label>
+              <label className="text-sm font-black uppercase tracking-widest" style={{ color: 'var(--accent-secondary)' }}>{t("password")}</label>
             </div>
             <div className="relative">
-              <Lock className="absolute right-5 top-1/2 -translate-y-1/2 h-5 w-5" style={{ color: 'var(--text-muted)' }} />
+              <Lock className="absolute right-5 top-1/2 -translate-y-1/2 h-6 w-6" style={{ color: 'var(--text-muted)' }} />
               <button 
                 type="button" 
                 onClick={() => setShowPassword(!showPassword)}
                 className="absolute left-5 top-1/2 -translate-y-1/2 transition-colors hover:text-[var(--accent-primary)] focus:outline-none"
                 style={{ color: 'var(--text-muted)' }}
               >
-                {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                {showPassword ? <EyeOff className="h-6 w-6" /> : <Eye className="h-6 w-6" />}
               </button>
               <Input 
                 type={showPassword ? "text" : "password"}
                 value={password} 
                 onChange={(e) => setPassword(e.target.value)} 
                 placeholder="••••••••" 
-                className="h-[52px] pr-12 pl-12 rounded-2xl font-bold transition-all border outline-none focus:ring-0 text-right"
+                className="min-h-[56px] text-base pr-14 pl-14 rounded-2xl font-bold transition-all border outline-none focus:ring-0 text-right"
                 style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
                 onFocus={(e) => e.target.style.boxShadow = '0 0 0 3px rgba(233,30,99,0.3)'}
                 onBlur={(e) => e.target.style.boxShadow = 'none'}
@@ -142,23 +149,23 @@ export default function Login() {
               />
             </div>
             <div className="my-4 text-center">
-              <button type="button" onClick={() => navigate("/forgot-password")} className="text-[13px] font-bold hover:underline transition-colors" style={{ color: 'var(--accent-primary)' }}>نسيت كلمة المرور؟</button>
+              <button type="button" onClick={() => navigate("/forgot-password")} className="text-base min-touch-target font-bold hover:underline transition-colors" style={{ color: 'var(--accent-primary)' }}>نسيت كلمة المرور؟</button>
             </div>
           </div>
 
-          <Button type="submit" disabled={loginMutation.isPending} className="w-full h-[56px] font-black text-[16px] rounded-[14px] shadow-[0_10px_30px_rgba(233,30,99,0.3)] transition-all hover:scale-[1.02] active:scale-95 border-none" style={{ background: 'var(--button-gradient)', color: 'white' }}>
+          <Button type="submit" disabled={loginMutation.isPending} className="w-full min-h-[56px] min-touch-target font-black text-lg rounded-[14px] shadow-[0_10px_30px_rgba(233,30,99,0.3)] transition-all hover:scale-[1.02] active:scale-95 border-none" style={{ background: 'var(--button-gradient)', color: 'white' }}>
             {loginMutation.isPending ? <Loader2 className="animate-spin" /> : 'تسجيل الدخول'}
           </Button>
         </form>
 
         <div className="text-center pt-6 border-t mt-6" style={{ borderColor: 'var(--glass-white)' }}>
-          <p className="text-[14px] mb-3 font-medium" style={{ color: 'var(--text-muted)' }}>
+          <p className="text-base mb-3 font-medium" style={{ color: 'var(--text-muted)' }}>
             {t("dont_have_account")}
           </p>
           <Button 
             variant="link" 
             onClick={() => navigate("/register")} 
-            className="font-bold hover:underline p-0 h-auto text-[15px]"
+            className="font-bold hover:underline p-0 h-auto text-lg min-touch-target inline-flex items-center justify-center"
             style={{ color: 'var(--accent-primary)' }}
           >
             {t("register")}

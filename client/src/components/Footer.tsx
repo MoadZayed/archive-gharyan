@@ -4,7 +4,7 @@ import { motion } from "framer-motion";
 export default function Footer() {
   
   return (
-    <footer className="relative z-50 w-full px-6 pb-28 md:pb-12 mt-auto" dir="rtl">
+    <footer className="relative z-50 w-full px-6 pb-6 mt-auto" dir="rtl">
       <motion.div 
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}

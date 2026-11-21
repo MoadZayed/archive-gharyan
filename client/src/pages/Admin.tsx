@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -13,6 +13,7 @@ import {
   LogOut,
   Loader2,
   ShieldCheck,
+  ShieldOff,
   FileText,
   Users,
   MessageSquare,
@@ -37,7 +38,10 @@ import {
   Undo,
   RotateCcw,
   Bomb,
-  Cpu
+  Cpu,
+  Bell,
+  CheckCircle2,
+  AlertCircle
 } from "lucide-react";
 import { 
   Command, 
@@ -78,6 +82,7 @@ import PendingStudentsList from "@/components/PendingStudentsList";
 import PendingStudentsTab from "@/components/admin/PendingStudentsTab";
 import PendingFilesTab from "@/components/admin/PendingFilesTab";
 import ModeratorManagementTab from "@/components/admin/ModeratorManagementTab";
+import AdminInvitesTab from "@/components/admin/AdminInvitesTab";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import {
   Dialog,
@@ -96,14 +101,17 @@ export default function Admin() {
 
   useDocumentTitle("لوحة الإدارة");
   const [searchTerm, setSearchTerm] = useState("");
-  const [activeTab, setActiveTab] = useState<"analytics" | "files" | "students" | "seeding" | "pendingStudents" | "pendingFiles" | "moderators">("analytics");
-  const [fileFilter, setFileFilter] = useState<"all" | "active" | "trash">("active");
+  const [activeTab, setActiveTab] = useState<"analytics" | "files" | "students" | "seeding" | "pendingStudents" | "pendingFiles" | "moderators" | "invites">("analytics");
+  const [fileFilter, setFileFilter] = useState<"all" | "active" | "trash" | "admin" | "professor">("active");
   const [isResetAllOpen, setIsResetAllOpen] = useState(false);
+  const [focusedItemId, setFocusedItemId] = useState<number | undefined>();
 
   const SUBJECTS = COURSES.map(c => `${c.code} - ${c.name}`);
   const DOCTORS = PROFESSORS;
 
   // Seeding States
+  const [deleteData, setDeleteData] = useState<{ isOpen: boolean; id: number | null }>({ isOpen: false, id: null });
+  const bulkUploadInputRef = useRef<HTMLInputElement>(null);
   const [seedFiles, setSeedFiles] = useState<File[]>([]);
   const [seedMetadata, setSeedMetadata] = useState({
     fileType: "exam_mid",
@@ -118,8 +126,15 @@ export default function Admin() {
   const systemStatsQuery = trpc.admin.getSystemStats.useQuery();
   const allFilesQuery = trpc.admin.getAllFiles.useQuery();
   const allStudentsQuery = trpc.admin.getAllStudents.useQuery();
+  const notificationsQuery = trpc.admin.getNotifications.useQuery();
 
   // Mutations
+  const markNotificationAsReadMutation = trpc.admin.markNotificationAsRead.useMutation({
+    onSuccess: () => notificationsQuery.refetch(),
+  });
+  const markAllNotificationsAsReadMutation = trpc.admin.markAllNotificationsAsRead.useMutation({
+    onSuccess: () => notificationsQuery.refetch(),
+  });
   const approveFileMutation = trpc.files.approve.useMutation({
     onSuccess: () => {
       allFilesQuery.refetch();
@@ -178,7 +193,12 @@ export default function Admin() {
 
   const bulkUploadMutation = trpc.admin.bulkUploadFiles.useMutation({
     onSuccess: (data) => {
-      toast.success(`تم رفع ${data.count} ملف بنجاح!`);
+      if (data.count > 0) {
+        toast.success(`تم رفع ${data.count} ملف بنجاح!`);
+      }
+      if (data.skipped && data.skipped > 0) {
+        toast.warning(`تم تخطي ${data.skipped} ملف لأنها موجودة مسبقاً (مكررة).`);
+      }
       setSeedFiles([]);
       allFilesQuery.refetch();
       statsQuery.refetch();
@@ -198,6 +218,14 @@ export default function Admin() {
     onError: (err) => {
       toast.error(err.message || "فشل حذف الطالب");
     }
+  });
+
+  const updateModeratorMutation = trpc.admin.updateModeratorStatus.useMutation({
+    onSuccess: () => {
+      allStudentsQuery.refetch();
+      toast.success("تم تحديث حالة إشراف الطالب بنجاح");
+    },
+    onError: (err) => toast.error(err.message || "فشل التحديث"),
   });
 
   const handleLogout = async () => {
@@ -247,6 +275,8 @@ export default function Admin() {
     
     if (fileFilter === "active") return matchesSearch && !file.deletedAt;
     if (fileFilter === "trash") return matchesSearch && file.deletedAt;
+    if (fileFilter === "admin") return matchesSearch && file.uploadedByStudentID === -1;
+    if (fileFilter === "professor") return matchesSearch && file.source === "professor";
     return matchesSearch;
   }) || [];
 
@@ -261,10 +291,27 @@ export default function Admin() {
     }
   };
 
-  if (user && !user.isAdmin) {
-    navigate("/files", { replace: true });
-    return null;
+  // Redirect non-admin users — must be in useEffect to avoid React render error
+  useEffect(() => {
+    if (user !== undefined && user !== null && !user.isAdmin) {
+      navigate("/files", { replace: true });
+    }
+  }, [user, navigate]);
+
+  // Show loading while auth resolves
+  const { loading: authLoading } = useAuth();
+  if (authLoading || !user) {
+    return (
+      <div className="min-h-screen flex items-center justify-center" style={{ backgroundColor: 'var(--bg-primary)' }}>
+        <div className="flex flex-col items-center gap-4">
+          <Loader2 className="h-12 w-12 animate-spin" style={{ color: 'var(--accent-primary)' }} />
+          <p className="text-xs font-black uppercase tracking-[0.3em]" style={{ color: 'var(--text-muted)' }}>جاري التحقق...</p>
+        </div>
+      </div>
+    );
   }
+
+  if (!user.isAdmin) return null;
 
   return (
     <div className="min-h-screen font-sans transition-colors duration-500 pb-20" style={{ backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
@@ -280,7 +327,7 @@ export default function Admin() {
 
       {/* Navigation */}
       <nav className="sticky top-0 z-50 backdrop-blur-2xl border-b px-6 py-4" style={{ backgroundColor: 'var(--navbar-bg)', borderColor: 'var(--border-pink)' }}>
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
+        <div className="w-full px-4 md:px-10 mx-auto flex items-center justify-between">
           <div className="flex items-center gap-4">
             <div className="w-12 h-12 rounded-2xl flex items-center justify-center shadow-[0_10px_30px_rgba(233,30,99,0.3)]" style={{ background: 'var(--button-gradient)' }}>
               <ShieldCheck className="h-6 w-6 text-white" />
@@ -291,6 +338,86 @@ export default function Admin() {
             </div>
           </div>
           <div className="flex items-center gap-3">
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="outline" size="icon" className="relative bg-card/50 border-border rounded-xl">
+                  <Bell className="h-5 w-5 dark:text-white" />
+                  {notificationsQuery.data && notificationsQuery.data.length > 0 && (
+                    <span className="absolute -top-2 -right-2 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-[10px] font-black text-white animate-bounce shadow-[0_0_10px_rgba(239,68,68,0.5)]">
+                      {notificationsQuery.data.length}
+                    </span>
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-[90vw] sm:w-[500px] md:w-[700px] p-0 mt-4 bg-white dark:bg-card border-border rounded-3xl shadow-2xl overflow-hidden z-50">
+                <div className="p-6 border-b border-border bg-muted/30 flex items-center justify-between">
+                  <h3 className="font-black text-lg md:text-2xl text-black dark:text-white flex items-center gap-2"><Bell className="w-6 h-6"/> الإشعارات الإدارية</h3>
+                  {notificationsQuery.data && notificationsQuery.data.length > 0 && (
+                    <Button 
+                      variant="ghost" 
+                      size="sm" 
+                      onClick={() => markAllNotificationsAsReadMutation.mutate()}
+                      className="text-[10px] h-6 text-primary hover:text-primary/80 font-bold px-2"
+                      disabled={markAllNotificationsAsReadMutation.isPending}
+                    >
+                      قراءة الكل
+                    </Button>
+                  )}
+                </div>
+                <div className="max-h-[60vh] overflow-y-auto bg-white dark:bg-card">
+                  {notificationsQuery.isLoading ? (
+                    <div className="p-8 flex justify-center"><Loader2 className="animate-spin text-primary opacity-50" /></div>
+                  ) : notificationsQuery.data && notificationsQuery.data.length > 0 ? (
+                    <div className="flex flex-col">
+                      {notificationsQuery.data.map((notification) => (
+                        <div 
+                          key={notification.id} 
+                          className="relative p-4 border-b border-border/50 cursor-pointer transition-colors hover:bg-muted/50 bg-white dark:bg-card text-black dark:text-white group"
+                        >
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="absolute top-2 left-2 z-10 min-h-[32px] min-w-[32px] opacity-0 group-hover:opacity-100 transition-opacity"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              markNotificationAsReadMutation.mutate({ id: notification.id });
+                            }}
+                          >
+                            <X className="h-4 w-4" />
+                          </Button>
+                           <div 
+                             className="flex items-start gap-4 p-2"
+                             onClick={() => {
+                               if (notification.type === 'NEW_STUDENT') {
+                                 setActiveTab('pendingStudents');
+                                 if (notification.referenceId) setFocusedItemId(parseInt(notification.referenceId));
+                               } else if (notification.type === 'NEW_FILE') {
+                                 setActiveTab('pendingFiles');
+                                 if (notification.referenceId) setFocusedItemId(parseInt(notification.referenceId));
+                               }
+                             }}
+                           >
+                             <div className={`mt-1 p-3 rounded-xl flex-shrink-0 bg-background dark:bg-background/50 shadow-inner ${notification.type === 'SYSTEM_ERROR' ? 'text-destructive' : notification.type === 'NEW_FILE' ? 'text-blue-500' : 'text-emerald-500'}`}>
+                               {notification.type === 'SYSTEM_ERROR' ? <AlertCircle size={24} /> : notification.type === 'NEW_FILE' ? <Files size={24} /> : <UserMinus size={24} />}
+                             </div>
+                             <div className="flex-1 space-y-2">
+                               <p className="text-base md:text-xl font-black leading-tight text-black dark:text-white pr-8">{notification.title}</p>
+                               <p className="text-sm md:text-base font-bold text-slate-500 dark:text-slate-400 line-clamp-3 leading-relaxed mt-1">{notification.message}</p>
+                               <p className="text-xs md:text-sm text-slate-400 dark:text-slate-500 mt-2 font-black tracking-widest">{new Date(notification.createdAt).toLocaleDateString('ar-LY')} - {new Date(notification.createdAt).toLocaleTimeString('ar-LY')}</p>
+                             </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="p-8 text-center flex flex-col items-center justify-center min-h-[200px] bg-white dark:bg-card">
+                      <p className="text-base font-bold text-slate-400 dark:text-slate-500">لا توجد إشعارات جديدة</p>
+                    </div>
+                  )}
+                </div>
+              </PopoverContent>
+            </Popover>
+
             <Button variant="outline" size="icon" onClick={() => i18n.changeLanguage(i18n.language === 'ar' ? 'en' : 'ar')} className="bg-card/50 border-border rounded-xl">
               <Languages className="h-5 w-5 dark:text-white" />
             </Button>
@@ -305,7 +432,7 @@ export default function Admin() {
         </div>
       </nav>
 
-      <main className="max-w-7xl mx-auto px-6 py-10">
+      <main className="w-full px-4 md:px-12 lg:px-20 mx-auto py-10">
         {/* Semester Management Header */}
         <section className="mb-12 backdrop-blur-3xl border p-8 rounded-[3rem] shadow-2xl flex flex-col md:flex-row items-center justify-between gap-8" style={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-pink)' }}>
           <div className="flex items-center gap-6 text-center md:text-right">
@@ -359,6 +486,7 @@ export default function Admin() {
             { id: "files", label: "إدارة الملفات", icon: <Files size={18} /> },
             { id: "students", label: "إدارة الطلاب", icon: <Users size={18} /> },
             { id: "moderators", label: "إدارة المشرفين", icon: <ShieldCheck size={18} /> },
+            { id: "invites", label: "دعوات الأساتذة", icon: <UserMinus size={18} /> },
             { id: "seeding", label: "الرفع المكثف (Seeding)", icon: <Database size={18} /> }
           ].map(tab => (
             <button 
@@ -389,7 +517,7 @@ export default function Admin() {
                   },
                   { 
                     label: "معدل النمو الأسبوعي", 
-                    value: `${systemStatsQuery.data?.dailyUploads.reduce((a: number, b: { count: number }) => a + b.count, 0) || 0} ملف`, 
+                    value: `${systemStatsQuery.data?.dailyUploads.reduce((a: number, b: { count: number }) => a + b.count, 0) || 0} ملف`,
                     icon: <TrendingUp />, 
                     trend: "+12% عن الأسبوع الماضي",
                     color: "text-green-500 dark:text-white bg-green-500/10" 
@@ -685,19 +813,24 @@ export default function Admin() {
                     اختيار الملفات المكثف
                   </h3>
                   
-                  <label className="flex flex-col items-center justify-center border-2 border-dashed border-primary/20 rounded-[2.5rem] p-16 cursor-pointer hover:bg-primary/5 transition-all group mb-8">
+                  <div 
+                    className="flex flex-col items-center justify-center border-2 border-dashed border-primary/20 rounded-[2.5rem] p-16 cursor-pointer hover:bg-primary/5 transition-all group mb-8"
+                    onClick={() => bulkUploadInputRef.current?.click()}
+                  >
                     <input 
+                      ref={bulkUploadInputRef}
                       type="file" 
                       multiple 
                       onChange={e => {
                         if (e.target.files) setSeedFiles(prev => [...prev, ...Array.from(e.target.files!)]);
                       }} 
+                      accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.zip,.rar,.txt"
                       className="hidden" 
                     />
                     <CloudUpload className="h-16 w-16 text-primary mb-4 group-hover:scale-110 transition-transform" />
                     <span className="font-black text-xl dark:text-white">اسحب الملفات هنا أو انقر للاختيار</span>
-                    <span className="text-xs text-muted-foreground dark:text-slate-400 mt-2 font-bold uppercase tracking-widest">يدعم الرفع المتعدد (PDF, JPG, PNG)</span>
-                  </label>
+                    <span className="text-xs text-muted-foreground dark:text-slate-400 mt-2 font-bold uppercase tracking-widest">يدعم الرفع المتعدد (PDF, DOC, PPT, ZIP, RAR, TXT)</span>
+                  </div>
 
                   {seedFiles.length > 0 && (
                     <div className="space-y-3 mb-10">
@@ -737,15 +870,19 @@ export default function Admin() {
             </motion.div>
           ) : activeTab === "pendingStudents" ? (
             <motion.div key="pendingStudents" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
-              <PendingStudentsTab />
+              <PendingStudentsTab focusedStudentId={focusedItemId} />
             </motion.div>
           ) : activeTab === "pendingFiles" ? (
             <motion.div key="pendingFiles" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
-              <PendingFilesTab />
+              <PendingFilesTab focusedFileId={focusedItemId} />
             </motion.div>
           ) : activeTab === "moderators" ? (
             <motion.div key="moderators" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
               <ModeratorManagementTab />
+            </motion.div>
+          ) : activeTab === "invites" ? (
+            <motion.div key="invites" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
+              <AdminInvitesTab />
             </motion.div>
           ) : (
             <motion.div key="data-table" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }}>
@@ -771,6 +908,14 @@ export default function Admin() {
                         onClick={() => setFileFilter("active")}
                         className={`px-4 py-2 rounded-lg text-[10px] font-black transition-all ${fileFilter === "active" ? "btn-rgb shadow-lg scale-105" : "text-muted-foreground hover:bg-white/5"}`}
                       >النشطة</button>
+                      <button 
+                        onClick={() => setFileFilter("admin")}
+                        className={`px-4 py-2 rounded-lg text-[10px] font-black transition-all ${fileFilter === "admin" ? "btn-rgb shadow-lg scale-105" : "text-muted-foreground hover:bg-white/5"}`}
+                      >ملفات الإدارة</button>
+                      <button 
+                        onClick={() => setFileFilter("professor")}
+                        className={`px-4 py-2 rounded-lg text-[10px] font-black transition-all ${fileFilter === "professor" ? "btn-rgb shadow-lg scale-105" : "text-muted-foreground hover:bg-white/5"}`}
+                      >ملفات الأساتذة</button>
                       <button 
                         onClick={() => setFileFilter("trash")}
                         className={`px-4 py-2 rounded-lg text-[10px] font-black transition-all ${fileFilter === "trash" ? "btn-rgb shadow-lg scale-105" : "text-muted-foreground hover:bg-white/5"}`}
@@ -812,7 +957,12 @@ export default function Admin() {
                                 <p className="text-[10px] font-black text-primary dark:text-primary-foreground uppercase">السنة: {file.year}</p>
                               </td>
                               <td className="px-8 py-6">
-                                <p className="font-black text-sm text-slate-900 dark:text-white">{file.uploadedBy || "إدارة المنصة"}</p>
+                                <div className="flex items-center gap-2">
+                                  <p className="font-black text-sm text-slate-900 dark:text-white">{file.uploadedBy || "إدارة المنصة"}</p>
+                                  {file.source === "professor" && (
+                                    <span className="px-2 py-0.5 bg-blue-500/10 text-blue-500 border border-blue-500/20 text-[10px] font-bold rounded-full">أستاذ</span>
+                                  )}
+                                </div>
                                 <p className="text-[10px] font-bold text-muted-foreground dark:text-slate-400 tracking-tighter">ID: {file.studentID || "SYSTEM"}</p>
                               </td>
                               <td className="px-8 py-6">
@@ -973,6 +1123,15 @@ export default function Admin() {
                                   >
                                     <UserMinus className="h-3 w-3" />
                                     تصفير المواد
+                                  </Button>
+                                  <Button 
+                                    variant="outline" 
+                                    size="sm" 
+                                    onClick={() => updateModeratorMutation.mutate({ studentDbId: student.id, isModerator: !student.isModerator })}
+                                    className={`h-8 border-transparent text-white flex gap-2 rounded-lg text-[10px] font-black ${student.isModerator ? 'bg-pink-600 hover:bg-pink-700' : 'bg-indigo-600 hover:bg-indigo-700'}`}
+                                  >
+                                    {student.isModerator ? <ShieldOff className="h-3 w-3" /> : <ShieldCheck className="h-3 w-3" />}
+                                    {student.isModerator ? 'سحب الإشراف' : 'ترقية لمشرف'}
                                   </Button>
                                 </div>
                               </td>
