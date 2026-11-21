@@ -8,7 +8,7 @@
 
 | اسم المتغير | الوصف |
 |---|---|
-| `NODE_ENV` | بيئة التشغيل، وتُضبط على `production` لتفعيل سياس ات الأمان وCORS الإنتاجية. |
+| `NODE_ENV` | بيئة التشغيل، وتُضبط على `production` لتفعيل سياس ات الأمان وCORS   الإنتاجية. |
 | `PORT` | رقم المنفذ الذي يستمع عليه الخادم (يمرره Render تلقائياً في البيئة). |
 | `DATABASE_URL` | رابط اتصال MySQL الخاص بـ TiDB Cloud Starter على المنفذ `4000`. |
 | `JWT_SECRET` | المفتاح السري لتوقيع والتحقق من توكنات جلسات الطلاب (`aud="student"`). |
@@ -30,8 +30,9 @@
 | `SMTP_SECURE` | تحديد استخدام اتصال TLS مباشر (`true` للمنفذ `465` أو `false` للمنفذ `587`). |
 | `SMTP_USER` | عنوان البريد الإلكتروني المُرسِل في خادم SMTP. |
 | `SMTP_PASS` | كلمة مرور التطبيق (App Password) الخاصة بحساب البريد في SMTP. |
-| `GOOGLE_CLIENT_ID` | معرّف عميل Google OAuth لتسجيل الدخول عبر حساب Google. |
-| `GOOGLE_CLIENT_SECRET` | السر الخاص بعميل Google OAuth في الخادم الخلفي. |
+| `GOOGLE_CLIENT_ID` | معرّف عميل Google OAuth لتسجيل الدخول عبر حساب Google (للطلبة فقط). |
+| `GOOGLE_CLIENT_SECRET` | السر الخاص بعميل Google OAuth في الخادم الخلفي لتبادل `code` والتحقق من `id_token`. |
+| `GOOGLE_REDIRECT_URI` | رابط إعادة التوجيه المسجّل في Google Cloud Console (مثال: `https://<backend-domain>/api/auth/google/callback`). |
 | `GOOGLE_SERVICE_ACCOUNT_EMAIL` | البريد الإلكتروني لحساب الخدمة (Service Account) المشارَك معه جدول Google Sheet. |
 | `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY` | المفتاح الخاص (Private Key PEM) لحساب الخدمة للكتابة في Google Sheets API v4. |
 | `GOOGLE_SHEET_ID` | معرّف جدول Google Sheet الخاص بنسخة بيانات الطلاب المسجلين. |

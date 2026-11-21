@@ -16,7 +16,7 @@ function extractBearerOrCookieToken(req: any): string | undefined {
  * Strictly accepts student session tokens (`aud="student"`).
  * Admin tokens (`aud="admin"`) are rejected here to enforce strict token isolation.
  */
-export const studentProcedure = publicProcedure.use(async ({ ctx, next }) => {
+export const studentProcedure = publicProcedure.use(async ({ ctx, path, next }) => {
   const token = extractBearerOrCookieToken(ctx.req);
   if (!token) throw new TRPCError({ code: "UNAUTHORIZED", message: "يرجى تسجيل الدخول" });
 
@@ -32,21 +32,40 @@ export const studentProcedure = publicProcedure.use(async ({ ctx, next }) => {
     throw new TRPCError({ code: "UNAUTHORIZED", message: "الحساب غير موجود أو تم حذفه" });
   }
 
-  if (studentData.isAccountLocked) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "تم تعطيل حسابك من قبل الإدارة" });
+  if (studentData.registrationStatus === "rejected" || studentData.registrationStatus === "suspended") {
+    throw new TRPCError({ code: "FORBIDDEN", message: "تم تعطيل أو رفض حسابك من قبل الإدارة" });
+  }
+
+  // Enforce forced password change (e.g. after Admin-assisted professor password reset)
+  const allowedDuringForcedChange = new Set(["auth.me", "auth.changePassword", "auth.logout"]);
+  if (studentData.mustChangePassword && !allowedDuringForcedChange.has(path)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "يجب تعيين كلمة مرور جديدة قبل متابعة استخدام المنصة",
+    });
   }
 
   const freshIsModerator = studentData.isModerator ?? false;
   const freshModeratorPermissions = freshIsModerator ? (studentData.moderatorPermissions ?? null) : null;
+
+  // Always derive role from DB (never trust a tampered client role)
+  const effectiveRole =
+    studentData.role === "moderator" && decoded.role === "student"
+      ? "student"
+      : studentData.role;
 
   return next({
     ctx: {
       ...ctx,
       student: {
         ...decoded,
-        role: (decoded.role || studentData.role || "student") as string,
+        studentID: studentData.studentID || studentData.teacherUsername || decoded.studentID,
+        teacherUsername: studentData.teacherUsername ?? null,
+        role: effectiveRole,
+        registrationStatus: studentData.registrationStatus || "pending",
         verificationStatus: studentData.verificationStatus || "PENDING",
-        isOAuth: false,
+        mustChangePassword: Boolean(studentData.mustChangePassword),
+        isOAuth: Boolean(studentData.googleId),
         isAdmin: false,
         isModerator: freshIsModerator,
         moderatorPermissions: freshModeratorPermissions,
@@ -57,9 +76,12 @@ export const studentProcedure = publicProcedure.use(async ({ ctx, next }) => {
 
 export type StudentSessionContext = {
   studentID: string;
+  teacherUsername?: string | null;
   studentDbId: number;
   role: string;
+  registrationStatus?: string;
   verificationStatus: string;
+  mustChangePassword?: boolean;
   isOAuth: boolean;
   isAdmin: boolean;
   isModerator?: boolean;
@@ -104,9 +126,16 @@ export const optionalStudentProcedure = publicProcedure.use(async ({ ctx, next }
 
   const studentCtx: StudentSessionContext = {
     ...decoded,
-    role: (decoded.role || studentData.role || "student") as string,
+    studentID: studentData.studentID || studentData.teacherUsername || decoded.studentID,
+    teacherUsername: studentData.teacherUsername ?? null,
+    role:
+      studentData.role === "moderator" && decoded.role === "student"
+        ? "student"
+        : studentData.role,
+    registrationStatus: studentData.registrationStatus || "pending",
     verificationStatus: studentData.verificationStatus || "PENDING",
-    isOAuth: false,
+    mustChangePassword: Boolean(studentData.mustChangePassword),
+    isOAuth: Boolean(studentData.googleId),
     isAdmin: false,
     isModerator: freshIsModerator,
     moderatorPermissions: freshModeratorPermissions,
@@ -122,8 +151,12 @@ export const optionalStudentProcedure = publicProcedure.use(async ({ ctx, next }
 
 export const verifiedProcedure = studentProcedure.use(async ({ ctx, next }) => {
   if (!ctx.student) throw new TRPCError({ code: "UNAUTHORIZED" });
-  if (ctx.student.verificationStatus !== "VERIFIED")
-    throw new TRPCError({ code: "FORBIDDEN", message: "حسابك قيد المراجعة حالياً" });
+  if (
+    ctx.student.verificationStatus !== "VERIFIED" ||
+    ctx.student.registrationStatus !== "approved"
+  ) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "حسابك قيد المراجعة حالياً، لا يمكن إتمام هذه العملية قبل موافقة الإدارة" });
+  }
   return next();
 });
 

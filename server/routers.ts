@@ -9,6 +9,9 @@ import {
   getStudentByID,
   getStudentByDbId,
   getStudentByEmail,
+  getStudentByGoogleId,
+  getStudentByTeacherUsername,
+  createAccount,
   createStudent,
   updateStudent,
   getAllAcademicFiles,
@@ -82,6 +85,29 @@ import { eq, sql, and, isNull } from "drizzle-orm";
 import { academicFiles, students, adminNotifications, notifications } from "../drizzle/schema";
 import DOMPurify from "isomorphic-dompurify";
 import { appendStudentToGoogleSheet, buildStudentsXlsxBuffer, toSafeStudentExportRow } from "./studentExport";
+import {
+  studentIdSchema,
+  teacherUsernameSchema,
+  passwordMinSchema,
+  optionalEmailSchema,
+  inviteCodeInputSchema,
+} from "../shared/authValidation";
+import {
+  bindInviteCodeToProfessor,
+  computeInviteExpiryDate,
+  consumeProfessorInviteCodeAtomically,
+  DEFAULT_INVITE_EXPIRY_DAYS,
+  extractInviteCodePrefix,
+  generateUniqueInviteCodeBatch,
+  hashInviteCode,
+  MAX_INVITE_EXPIRY_DAYS,
+  releaseConsumedInviteCode,
+} from "./inviteCodes";
+import {
+  GOOGLE_STUDENTS_ONLY_MSG,
+  consumeGoogleLoginExchangeCode,
+  verifyGoogleOnboardingTicket,
+} from "./googleAuth";
 
 const sanitize = (text: string) =>
   DOMPurify.sanitize(text, { ALLOWED_TAGS: [], ALLOWED_ATTR: [] });
@@ -149,85 +175,62 @@ export const authRouter = router({
 
   register: publicProcedure
     .input(
-      z.object({
-        studentID: z.string().min(1, "يرجى إدخال رقم القيد"),
-        fullName: z.string().min(1, "يرجى إدخال الاسم الكامل"),
-        email: z.string().email("يجب إدخال بريد إلكتروني صحيح").optional(),
-        // Simplified password requirement: minimum 8 characters only, no complexity rules
-        password: z.string().min(8, "كلمة المرور يجب أن تكون 8 أحرف على الأقل"),
-        // Security question removed from student registration flow (kept optional for legacy callers)
-        securityQuestion: z.string().optional(),
-        securityAnswer: z.string().optional(),
-        role: z.enum(["student", "professor"]).default("student"),
-        inviteCode: z.string().optional(),
-      })
+      z
+        .object({
+          studentID: studentIdSchema,
+          fullName: z.string().trim().min(1, "يرجى إدخال الاسم الكامل"),
+          email: optionalEmailSchema,
+          password: passwordMinSchema,
+          // Reject any client attempt to request non-student roles on the student registration route
+          role: z.string().optional(),
+        })
+        .strict()
     )
     .mutation(async ({ input }) => {
       try {
-        let verifiedInviteCodeId: number | null = null;
-        if (input.role === "professor") {
-          const { getDb } = await import("./db");
-          const db_inst = await getDb();
-          if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: GENERIC_SERVER_ERROR_MSG });
-          const { professorInviteCodes } = await import("../drizzle/schema");
-          
-          const invite = await db_inst.select().from(professorInviteCodes).where(
-            and(
-              eq(professorInviteCodes.code, input.inviteCode || ""),
-              eq(professorInviteCodes.status, "active")
-            )
-          );
-          if (invite.length === 0) {
-            throw new TRPCError({ code: "FORBIDDEN", message: "كود الدعوة غير صحيح أو ملغى." });
-          }
-          verifiedInviteCodeId = invite[0].id;
-
-          if (!input.studentID || input.studentID.trim() === "") {
-            input.studentID = `PROF-${Date.now()}`;
-          }
+        if (input.role !== undefined && input.role !== "student") {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "لا يُسمح باختيار هذا الدور من مسار تسجيل الطلبة",
+          });
         }
-        
+
         const existing = await getStudentByID(input.studentID);
         if (existing) throw new TRPCError({ code: "CONFLICT", message: "رقم القيد مسجل مسبقاً" });
         const existingEmail = input.email ? await getStudentByEmail(input.email) : null;
         if (existingEmail) throw new TRPCError({ code: "CONFLICT", message: "البريد الإلكتروني مسجل مسبقاً" });
+
         const passwordHash = await hashPassword(input.password);
+        // Role is strictly server-enforced as "student"; starts as pending until admin approval
         await createStudent(
-          input.studentID.trim(),
+          input.studentID,
           passwordHash,
           sanitize(input.fullName),
           null,
           null,
-          input.role,
-          input.email ? sanitize(input.email) : undefined
+          "student",
+          input.email ? sanitize(input.email) : null,
+          {
+            teacherUsername: null,
+            mustChangePassword: false,
+            registrationStatus: "pending",
+            verificationStatus: "PENDING",
+            isApproved: false,
+          }
         );
-        const student = await getStudentByID(input.studentID.trim());
+        const student = await getStudentByID(input.studentID);
         if (!student) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: GENERIC_SERVER_ERROR_MSG });
 
-        if (verifiedInviteCodeId) {
-          const { getDb } = await import("./db");
-          const db_inst = await getDb();
-          if (db_inst) {
-            const { professorInviteCodes } = await import("../drizzle/schema");
-            await db_inst.update(professorInviteCodes)
-              .set({ status: "used", usedByStudentId: student.id, usedAt: new Date() })
-              .where(eq(professorInviteCodes.id, verifiedInviteCodeId));
-          }
-        }
-
-        // Send Notification to Admin
         const db_inst = await getDb();
         if (db_inst) {
           await db_inst.insert(adminNotifications).values({
             type: "NEW_STUDENT",
             title: "طالب جديد ينتظر المراجعة",
-            message: `انضم الطالب ${input.fullName} (${input.studentID}) للمنصة وهو بانتظار الاعتماد.`,
+            message: `انضم الطالب ${sanitize(input.fullName)} (${input.studentID}) للمنصة وهو بانتظار الاعتماد.`,
             referenceId: student.id.toString(),
           });
         }
 
-        // Stage 4: Background sync to private Google Sheet (id, الاسم, رقم القيد, الإيميل, التخصص, التاريخ)
-        // Executed asynchronously in try/catch; never blocks or fails student registration.
         try {
           const safeRow = toSafeStudentExportRow(student);
           void appendStudentToGoogleSheet(safeRow).catch((sheetErr) => {
@@ -239,10 +242,183 @@ export const authRouter = router({
 
         return {
           success: true,
-          message: "تم إرسال طلب التسجيل بنجاح، يرجى انتظار موافقة الإدارة قبل تسجيل الدخول. سيتم إخطارك عند قبول طلبك.",
+          message: "تم إرسال طلب التسجيل بنجاح، يرجى انتظار موافقة الإدارة لاعتماد كافة الصلاحيات.",
         };
       } catch (err) {
         rethrowOrWrapServerError("auth.register", err);
+      }
+    }),
+
+  registerStudent: publicProcedure
+    .input(
+      z
+        .object({
+          studentID: studentIdSchema,
+          fullName: z.string().trim().min(1, "يرجى إدخال الاسم الكامل"),
+          email: optionalEmailSchema,
+          password: passwordMinSchema,
+        })
+        .strict()
+    )
+    .mutation(async ({ input }) => {
+      try {
+        const existing = await getStudentByID(input.studentID);
+        if (existing) throw new TRPCError({ code: "CONFLICT", message: "رقم القيد مسجل مسبقاً" });
+        const existingEmail = input.email ? await getStudentByEmail(input.email) : null;
+        if (existingEmail) throw new TRPCError({ code: "CONFLICT", message: "البريد الإلكتروني مسجل مسبقاً" });
+
+        const passwordHash = await hashPassword(input.password);
+        await createStudent(
+          input.studentID,
+          passwordHash,
+          sanitize(input.fullName),
+          null,
+          null,
+          "student",
+          input.email ? sanitize(input.email) : null,
+          {
+            teacherUsername: null,
+            mustChangePassword: false,
+            registrationStatus: "pending",
+            verificationStatus: "PENDING",
+            isApproved: false,
+          }
+        );
+        const student = await getStudentByID(input.studentID);
+        if (!student) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: GENERIC_SERVER_ERROR_MSG });
+
+        const db_inst = await getDb();
+        if (db_inst) {
+          await db_inst.insert(adminNotifications).values({
+            type: "NEW_STUDENT",
+            title: "طالب جديد ينتظر المراجعة",
+            message: `انضم الطالب ${sanitize(input.fullName)} (${input.studentID}) للمنصة وهو بانتظار الاعتماد.`,
+            referenceId: student.id.toString(),
+          });
+        }
+
+        try {
+          const safeRow = toSafeStudentExportRow(student);
+          void appendStudentToGoogleSheet(safeRow).catch((sheetErr) => {
+            console.error("⚠️ [GoogleSheet] Unhandled background error:", sheetErr);
+          });
+        } catch (syncErr) {
+          console.error("⚠️ [GoogleSheet] Failed to schedule background sync:", syncErr);
+        }
+
+        return {
+          success: true,
+          message: "تم إرسال طلب التسجيل بنجاح، يرجى انتظار موافقة الإدارة لاعتماد كافة الصلاحيات.",
+        };
+      } catch (err) {
+        rethrowOrWrapServerError("auth.registerStudent", err);
+      }
+    }),
+
+  /**
+   * Professor registration:
+   * - Requires a valid, active, unexpired, single-use admin invite code (consumed atomically by SHA-256 hash).
+   * - Uses unique `teacherUsername` (NOT student 8-digit studentID).
+   * - Email is strictly OPTIONAL (`null` allowed).
+   * - Server strictly forces `role = "professor"` (never accepts client role / never grants admin).
+   */
+  registerProfessor: publicProcedure
+    .input(
+      z
+        .object({
+          inviteCode: inviteCodeInputSchema,
+          teacherUsername: teacherUsernameSchema,
+          fullName: z.string().trim().min(2, "يرجى إدخال الاسم الكامل"),
+          password: passwordMinSchema,
+          email: optionalEmailSchema,
+          role: z.string().optional(),
+        })
+        .strict()
+    )
+    .mutation(async ({ input }) => {
+      try {
+        if (input.role !== undefined && input.role !== "professor") {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "كود الدعوة مخصص لإنشاء حساب أستاذ فقط ولا يمنح أي صلاحية أخرى",
+          });
+        }
+
+        const existingTeacher = await getStudentByTeacherUsername(input.teacherUsername);
+        if (existingTeacher) {
+          throw new TRPCError({ code: "CONFLICT", message: "معرّف الأستاذ مسجّل مسبقاً، اختر معرّفاً آخر" });
+        }
+        if (input.email) {
+          const existingEmail = await getStudentByEmail(input.email);
+          if (existingEmail) {
+            throw new TRPCError({ code: "CONFLICT", message: "البريد الإلكتروني مسجل مسبقاً" });
+          }
+        }
+
+        const db_inst = await getDb();
+        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: GENERIC_SERVER_ERROR_MSG });
+
+        // Atomically consume the invite code BEFORE creating the professor row to prevent concurrent reuse
+        const consumption = await consumeProfessorInviteCodeAtomically(db_inst, input.inviteCode);
+        if (!consumption.consumed) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "كود الدعوة غير صحيح أو منتهي الصلاحية أو مستخدم مسبقاً",
+          });
+        }
+
+        const passwordHash = await hashPassword(input.password);
+        try {
+          await createAccount({
+            studentID: null,
+            teacherUsername: input.teacherUsername,
+            googleId: null,
+            passwordHash,
+            mustChangePassword: false,
+            fullName: sanitize(input.fullName),
+            role: "professor",
+            isModerator: false,
+            email: input.email ? sanitize(input.email) : null,
+            verificationStatus: "VERIFIED",
+            registrationStatus: "approved",
+            isApproved: true,
+            approvedAt: new Date(),
+          });
+        } catch (insertErr: any) {
+          // Restore the invite code ONLY if creating the professor row itself failed (e.g. race on teacherUsername)
+          await releaseConsumedInviteCode(db_inst, consumption.inviteId).catch(() => {});
+          const code = insertErr?.code || insertErr?.cause?.code || "";
+          if (code === "ER_DUP_ENTRY") {
+            throw new TRPCError({ code: "CONFLICT", message: "معرّف الأستاذ أو البريد مسجّل مسبقاً" });
+          }
+          throw insertErr;
+        }
+
+        const created = await getStudentByTeacherUsername(input.teacherUsername);
+        if (!created) {
+          await releaseConsumedInviteCode(db_inst, consumption.inviteId).catch(() => {});
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: GENERIC_SERVER_ERROR_MSG });
+        }
+
+        await bindInviteCodeToProfessor(db_inst, consumption.inviteId, created.id);
+
+        await db_inst
+          .insert(adminNotifications)
+          .values({
+            type: "NEW_STUDENT",
+            title: "تسجيل أستاذ جديد بكود دعوة",
+            message: `تم إنشاء حساب الأستاذ ${sanitize(input.fullName)} (@${input.teacherUsername}) باستخدام كود دعوة صالح.`,
+            referenceId: created.id.toString(),
+          })
+          .catch(() => {});
+
+        return {
+          success: true,
+          teacherUsername: created.teacherUsername,
+          message: "تم إنشاء حساب الأستاذ بنجاح! يمكنك الآن تسجيل الدخول بمعرّف الأستاذ وكلمة المرور.",
+        };
+      } catch (err) {
+        rethrowOrWrapServerError("auth.registerProfessor", err);
       }
     }),
 
@@ -324,24 +500,20 @@ export const authRouter = router({
     }),
 
   login: publicProcedure
-    .input(z.object({ studentID: z.string(), password: z.string() }))
+    .input(z.object({ studentID: studentIdSchema, password: z.string().min(1) }))
     .mutation(async ({ input }) => {
       try {
-        const student = await getStudentByID(input.studentID.trim());
-        if (!student) {
-          // Constant-time dummy bcrypt compare so non-existent studentID has same timing as wrong password
+        const student = await getStudentByID(input.studentID);
+        if (!student || student.role === "professor" || student.role === "admin") {
           await verifyPassword(input.password, DUMMY_BCRYPT_HASH);
           throw new TRPCError({ code: "UNAUTHORIZED", message: STUDENT_INVALID_CREDENTIALS_MSG });
         }
 
-        // Always verify password FIRST before revealing any account state
         const valid = student.passwordHash
           ? await verifyPassword(input.password, student.passwordHash)
           : (await verifyPassword(input.password, DUMMY_BCRYPT_HASH)) && false;
 
         if (!valid) {
-          // Brute-force protection is strictly handled per (IP+studentID=6) and (IP=60) in authRateLimit.ts
-          // so an attacker from IP A cannot lock out a student logging in from IP B or flood admin alerts.
           throw new TRPCError({ code: "UNAUTHORIZED", message: STUDENT_INVALID_CREDENTIALS_MSG });
         }
 
@@ -353,10 +525,9 @@ export const authRouter = router({
           throw new TRPCError({ code: "FORBIDDEN", message: "تم تعليق حسابك، يرجى التواصل مع الإدارة" });
         }
 
-        // Success: record login timestamps only (no student account lockout columns mutated)
         await updateStudent(student.id, {
           lastInteractionAt: new Date(),
-          lastLoginAt: new Date()
+          lastLoginAt: new Date(),
         });
 
         const emailVal = (student.email || "").trim().toLowerCase();
@@ -370,19 +541,515 @@ export const authRouter = router({
           success: true,
           token: generateToken(student.studentID!, student.id, student.role, "180d", student.moderatorPermissions, student.isModerator),
           requiresEmailUpdate,
+          mustChangePassword: Boolean(student.mustChangePassword),
           student: {
             id: student.id,
             studentID: student.studentID,
             fullName: student.fullName,
             role: student.role,
+            registrationStatus: student.registrationStatus,
+            verificationStatus: student.verificationStatus,
             isAdmin: false,
             moderatorPermissions: student.moderatorPermissions || null,
             isModerator: student.isModerator,
             requiresEmailUpdate,
+            mustChangePassword: Boolean(student.mustChangePassword),
           },
         };
       } catch (err) {
         rethrowOrWrapServerError("auth.login", err);
+      }
+    }),
+
+  loginStudent: publicProcedure
+    .input(z.object({ studentID: studentIdSchema, password: z.string().min(1) }))
+    .mutation(async ({ input }) => {
+      try {
+        const student = await getStudentByID(input.studentID);
+        if (!student || student.role === "professor" || student.role === "admin") {
+          await verifyPassword(input.password, DUMMY_BCRYPT_HASH);
+          throw new TRPCError({ code: "UNAUTHORIZED", message: STUDENT_INVALID_CREDENTIALS_MSG });
+        }
+
+        const valid = student.passwordHash
+          ? await verifyPassword(input.password, student.passwordHash)
+          : (await verifyPassword(input.password, DUMMY_BCRYPT_HASH)) && false;
+
+        if (!valid) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: STUDENT_INVALID_CREDENTIALS_MSG });
+        }
+
+        if (student.registrationStatus === "rejected") {
+          throw new TRPCError({ code: "FORBIDDEN", message: `تم رفض طلب تسجيلك: ${student.rejectionReason || "بدون سبب مسجل"}` });
+        }
+        if (student.registrationStatus === "suspended") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "تم تعليق حسابك، يرجى التواصل مع الإدارة" });
+        }
+
+        await updateStudent(student.id, {
+          lastInteractionAt: new Date(),
+          lastLoginAt: new Date(),
+        });
+
+        const emailVal = (student.email || "").trim().toLowerCase();
+        const requiresEmailUpdate =
+          !emailVal ||
+          emailVal.endsWith("@placeholder.local") ||
+          emailVal.endsWith("@temp.local") ||
+          emailVal.endsWith("@example.com");
+
+        return {
+          success: true,
+          token: generateToken(student.studentID!, student.id, student.role, "180d", student.moderatorPermissions, student.isModerator),
+          requiresEmailUpdate,
+          mustChangePassword: Boolean(student.mustChangePassword),
+          student: {
+            id: student.id,
+            studentID: student.studentID,
+            fullName: student.fullName,
+            role: student.role,
+            registrationStatus: student.registrationStatus,
+            verificationStatus: student.verificationStatus,
+            isAdmin: false,
+            moderatorPermissions: student.moderatorPermissions || null,
+            isModerator: student.isModerator,
+            requiresEmailUpdate,
+            mustChangePassword: Boolean(student.mustChangePassword),
+          },
+        };
+      } catch (err) {
+        rethrowOrWrapServerError("auth.loginStudent", err);
+      }
+    }),
+
+  /**
+   * Professor login:
+   * Uses unique `teacherUsername` + password (never enforces student 8-digit studentID rule).
+   * Invite code is NOT required for login.
+   */
+  loginProfessor: publicProcedure
+    .input(z.object({ teacherUsername: teacherUsernameSchema, password: z.string().min(1) }))
+    .mutation(async ({ input }) => {
+      try {
+        const INVALID_PROF_MSG = "معرّف الأستاذ أو كلمة المرور غير صحيحة";
+        const prof = await getStudentByTeacherUsername(input.teacherUsername);
+        if (!prof || prof.role !== "professor") {
+          await verifyPassword(input.password, DUMMY_BCRYPT_HASH);
+          throw new TRPCError({ code: "UNAUTHORIZED", message: INVALID_PROF_MSG });
+        }
+
+        const valid = prof.passwordHash
+          ? await verifyPassword(input.password, prof.passwordHash)
+          : (await verifyPassword(input.password, DUMMY_BCRYPT_HASH)) && false;
+
+        if (!valid) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: INVALID_PROF_MSG });
+        }
+
+        if (prof.registrationStatus === "rejected") {
+          throw new TRPCError({ code: "FORBIDDEN", message: `تم رفض الحساب: ${prof.rejectionReason || "بدون سبب مسجل"}` });
+        }
+        if (prof.registrationStatus === "suspended") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "تم تعليق حسابك، يرجى التواصل مع الإدارة" });
+        }
+
+        await updateStudent(prof.id, {
+          lastInteractionAt: new Date(),
+          lastLoginAt: new Date(),
+        });
+
+        return {
+          success: true,
+          token: generateToken(prof.teacherUsername!, prof.id, "professor", "180d", null, false),
+          mustChangePassword: Boolean(prof.mustChangePassword),
+          student: {
+            id: prof.id,
+            studentID: prof.teacherUsername,
+            teacherUsername: prof.teacherUsername,
+            fullName: prof.fullName,
+            role: "professor" as const,
+            registrationStatus: prof.registrationStatus,
+            verificationStatus: prof.verificationStatus,
+            isAdmin: false,
+            isModerator: false,
+            moderatorPermissions: null,
+            mustChangePassword: Boolean(prof.mustChangePassword),
+          },
+        };
+      } catch (err) {
+        rethrowOrWrapServerError("auth.loginProfessor", err);
+      }
+    }),
+
+  /**
+   * Change password for authenticated student/professor (required when `mustChangePassword === true`).
+   */
+  changePassword: studentProcedure
+    .input(
+      z.object({
+        currentPassword: z.string().min(1, "يرجى إدخال كلمة المرور الحالية"),
+        newPassword: passwordMinSchema,
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      try {
+        const account = await getStudentByDbId(ctx.student.studentDbId);
+        if (!account || !account.passwordHash) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "بيانات الحساب غير صالحة" });
+        }
+
+        const currentValid = await verifyPassword(input.currentPassword, account.passwordHash);
+        if (!currentValid) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "كلمة المرور الحالية غير صحيحة" });
+        }
+
+        if (input.currentPassword === input.newPassword) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "يجب أن تختلف كلمة المرور الجديدة عن كلمة المرور المؤقتة الحالية",
+          });
+        }
+
+        const newHash = await hashPassword(input.newPassword);
+        await updateStudent(account.id, {
+          passwordHash: newHash,
+          mustChangePassword: false,
+          resetToken: null,
+          resetTokenExpiry: null,
+        });
+
+        return { success: true, message: "تم تحديث كلمة المرور بنجاح" };
+      } catch (err) {
+        rethrowOrWrapServerError("auth.changePassword", err);
+      }
+    }),
+
+  /**
+   * Professor recovery when no email is registered:
+   * NEVER claims an email was sent when no email exists. Records an audited request for Administration.
+   */
+  requestProfessorRecovery: publicProcedure
+    .input(z.object({ teacherUsername: teacherUsernameSchema }))
+    .mutation(async ({ input, ctx }) => {
+      try {
+        const prof = await getStudentByTeacherUsername(input.teacherUsername);
+        const clientIp = getClientIp(ctx.req);
+
+        if (prof && prof.role === "professor") {
+          const hasVerifiedEmail =
+            Boolean(prof.email) &&
+            !prof.email!.toLowerCase().endsWith(".local") &&
+            !prof.email!.toLowerCase().endsWith("@example.com");
+
+          if (hasVerifiedEmail) {
+            return {
+              success: true,
+              emailSent: false,
+              requiresAdminAssistance: false,
+              hasEmail: true,
+              message: "هذا الحساب مرتبط ببريد إلكتروني، يمكنك استخدام خيار استعادة كلمة المرور عبر البريد الإلكتروني.",
+            };
+          }
+
+          const db_inst = await getDb();
+          if (db_inst) {
+            await db_inst
+              .insert(adminNotifications)
+              .values({
+                type: "SYSTEM_ERROR",
+                title: "طلب استعادة كلمة مرور أستاذ (بدون بريد)",
+                message: `طلب الأستاذ ${prof.fullName} (@${prof.teacherUsername} - ID:${prof.id}) استعادة كلمة المرور بدون بريد إلكتروني | IP: ${clientIp} | الوقت: ${new Date().toISOString()}`,
+                referenceId: `prof-recovery:${prof.id}`,
+              })
+              .catch(() => {});
+          }
+        }
+
+        // Never claim an email was sent when no email exists
+        return {
+          success: true,
+          emailSent: false,
+          requiresAdminAssistance: true,
+          hasEmail: false,
+          message:
+            "لا يتم إرسال رابط بريد للحسابات غير المرتبطة ببريد إلكتروني. تم تسجيل طلبك لدى الإدارة؛ يرجى التواصل مع الإدارة لإصدار كلمة مرور مؤقتة.",
+        };
+      } catch (err) {
+        rethrowOrWrapServerError("auth.requestProfessorRecovery", err);
+      }
+    }),
+
+  /**
+   * Inspects a verified 10-minute Google onboarding ticket (display-only metadata for the UI).
+   */
+  inspectGoogleTicket: publicProcedure
+    .input(z.object({ ticket: z.string().min(1) }))
+    .query(({ input }) => {
+      const identity = verifyGoogleOnboardingTicket(input.ticket);
+      if (!identity) {
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "انتهت صلاحية جلسة التحقق من Google، حاول مجدداً" });
+      }
+      return {
+        email: identity.email,
+        name: identity.name,
+      };
+    }),
+
+  /**
+   * Exchanges a single-use 60-second code issued by `/api/auth/google/callback` for a Student session JWT.
+   * Strictly rejects professors/admins and NEVER bypasses pending admin approval.
+   */
+  exchangeGoogleCode: publicProcedure
+    .input(z.object({ code: z.string().min(1) }))
+    .mutation(async ({ input }) => {
+      try {
+        const studentDbId = consumeGoogleLoginExchangeCode(input.code);
+        if (!studentDbId) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "رمز مصادقة Google غير صالح أو منتهي الصلاحية" });
+        }
+
+        const student = await getStudentByDbId(studentDbId);
+        if (!student || !student.googleId) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "الحساب المرتبط غير موجود" });
+        }
+
+        if (student.role !== "student") {
+          throw new TRPCError({ code: "FORBIDDEN", message: GOOGLE_STUDENTS_ONLY_MSG });
+        }
+        if (student.registrationStatus === "rejected") {
+          throw new TRPCError({ code: "FORBIDDEN", message: `تم رفض طلب تسجيلك: ${student.rejectionReason || "بدون سبب مسجل"}` });
+        }
+        if (student.registrationStatus === "suspended") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "تم تعليق حسابك، يرجى التواصل مع الإدارة" });
+        }
+
+        await updateStudent(student.id, {
+          lastInteractionAt: new Date(),
+          lastLoginAt: new Date(),
+        });
+
+        return {
+          success: true,
+          token: generateToken(student.studentID!, student.id, "student", "180d", student.moderatorPermissions, student.isModerator),
+          student: {
+            id: student.id,
+            studentID: student.studentID,
+            fullName: student.fullName,
+            role: "student" as const,
+            registrationStatus: student.registrationStatus,
+            verificationStatus: student.verificationStatus,
+            isAdmin: false,
+            isModerator: student.isModerator,
+            moderatorPermissions: student.moderatorPermissions || null,
+          },
+        };
+      } catch (err) {
+        rethrowOrWrapServerError("auth.exchangeGoogleCode", err);
+      }
+    }),
+
+  /**
+   * Links a verified Google `sub` to an EXISTING student account.
+   * Requires strict proof of ownership: 8-digit studentID + password (`bcrypt`).
+   * Strictly rejects professors/admins (`403`) and preserves existing approval status.
+   */
+  linkGoogleAccount: publicProcedure
+    .input(
+      z.object({
+        ticket: z.string().min(1),
+        studentID: studentIdSchema,
+        password: z.string().min(1),
+      })
+    )
+    .mutation(async ({ input }) => {
+      try {
+        const identity = verifyGoogleOnboardingTicket(input.ticket);
+        if (!identity) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "انتهت صلاحية جلسة التحقق من Google، حاول مجدداً" });
+        }
+
+        const student = await getStudentByID(input.studentID);
+        if (!student) {
+          await verifyPassword(input.password, DUMMY_BCRYPT_HASH);
+          throw new TRPCError({ code: "UNAUTHORIZED", message: STUDENT_INVALID_CREDENTIALS_MSG });
+        }
+
+        if (student.role !== "student") {
+          await verifyPassword(input.password, DUMMY_BCRYPT_HASH);
+          throw new TRPCError({ code: "FORBIDDEN", message: GOOGLE_STUDENTS_ONLY_MSG });
+        }
+
+        const validPassword = student.passwordHash
+          ? await verifyPassword(input.password, student.passwordHash)
+          : (await verifyPassword(input.password, DUMMY_BCRYPT_HASH)) && false;
+
+        if (!validPassword) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: STUDENT_INVALID_CREDENTIALS_MSG });
+        }
+
+        if (student.registrationStatus === "rejected" || student.registrationStatus === "suspended") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن ربط حساب مرفوض أو معلّق" });
+        }
+
+        const existingBySub = await getStudentByGoogleId(identity.sub);
+        if (existingBySub && existingBySub.id !== student.id) {
+          throw new TRPCError({ code: "CONFLICT", message: "حساب Google هذا مرتبط بحساب طالب آخر بالفعل" });
+        }
+        if (student.googleId && student.googleId !== identity.sub) {
+          throw new TRPCError({ code: "CONFLICT", message: "حساب الطالب مرتبط مسبقاً بحساب Google آخر" });
+        }
+
+        await updateStudent(student.id, {
+          googleId: identity.sub,
+          lastInteractionAt: new Date(),
+          lastLoginAt: new Date(),
+        });
+
+        return {
+          success: true,
+          token: generateToken(student.studentID!, student.id, "student", "180d", student.moderatorPermissions, student.isModerator),
+          student: {
+            id: student.id,
+            studentID: student.studentID,
+            fullName: student.fullName,
+            role: "student" as const,
+            registrationStatus: student.registrationStatus,
+            verificationStatus: student.verificationStatus,
+            isAdmin: false,
+            isModerator: student.isModerator,
+            moderatorPermissions: student.moderatorPermissions || null,
+          },
+        };
+      } catch (err) {
+        rethrowOrWrapServerError("auth.linkGoogleAccount", err);
+      }
+    }),
+
+  /**
+   * Registers a brand-new student account linked to a verified Google `sub`.
+   * Enforces: 8-digit studentID, server-fixed role="student", and standard pending approval policy.
+   */
+  registerStudentWithGoogle: publicProcedure
+    .input(
+      z
+        .object({
+          ticket: z.string().min(1),
+          studentID: studentIdSchema,
+          fullName: z.string().trim().min(1, "يرجى إدخال الاسم الكامل"),
+          password: passwordMinSchema,
+        })
+        .strict()
+    )
+    .mutation(async ({ input }) => {
+      try {
+        const identity = verifyGoogleOnboardingTicket(input.ticket);
+        if (!identity) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "انتهت صلاحية جلسة التحقق من Google، حاول مجدداً" });
+        }
+
+        const existingBySub = await getStudentByGoogleId(identity.sub);
+        if (existingBySub) {
+          throw new TRPCError({ code: "CONFLICT", message: "حساب Google هذا مرتبط بحساب طالب مسجل بالفعل" });
+        }
+
+        const existingById = await getStudentByID(input.studentID);
+        if (existingById) {
+          throw new TRPCError({ code: "CONFLICT", message: "رقم القيد مسجل مسبقاً — استخدم خيار ربط حساب موجود مع كلمة المرور" });
+        }
+
+        const existingByEmail = await getStudentByEmail(identity.email);
+        if (existingByEmail) {
+          throw new TRPCError({ code: "CONFLICT", message: "البريد الإلكتروني مسجل مسبقاً — استخدم خيار ربط حساب موجود لإثبات الملكية" });
+        }
+
+        const passwordHash = await hashPassword(input.password);
+        await createStudent(
+          input.studentID,
+          passwordHash,
+          sanitize(input.fullName),
+          null,
+          null,
+          "student",
+          sanitize(identity.email),
+          {
+            googleId: identity.sub,
+            teacherUsername: null,
+            mustChangePassword: false,
+            registrationStatus: "pending",
+            verificationStatus: "PENDING",
+            isApproved: false,
+          }
+        );
+
+        const created = await getStudentByID(input.studentID);
+        if (!created) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: GENERIC_SERVER_ERROR_MSG });
+
+        const db_inst = await getDb();
+        if (db_inst) {
+          await db_inst
+            .insert(adminNotifications)
+            .values({
+              type: "NEW_STUDENT",
+              title: "طالب جديد ينتظر المراجعة (Google)",
+              message: `انضم الطالب ${sanitize(input.fullName)} (${input.studentID}) عبر Google وهو بانتظار الاعتماد.`,
+              referenceId: created.id.toString(),
+            })
+            .catch(() => {});
+        }
+
+        return {
+          success: true,
+          token: generateToken(created.studentID!, created.id, "student", "180d", null, false),
+          message: "تم إنشاء حسابك وربطه بـ Google بنجاح. حسابك قيد مراجعة الإدارة لاعتماد كامل الصلاحيات.",
+          student: {
+            id: created.id,
+            studentID: created.studentID,
+            fullName: created.fullName,
+            role: "student" as const,
+            registrationStatus: created.registrationStatus,
+            verificationStatus: created.verificationStatus,
+            isAdmin: false,
+            isModerator: false,
+            moderatorPermissions: null,
+          },
+        };
+      } catch (err) {
+        rethrowOrWrapServerError("auth.registerStudentWithGoogle", err);
+      }
+    }),
+
+  /**
+   * Direct authenticated Google link endpoint (strictly rejects professors & admins).
+   */
+  linkGoogleForCurrentUser: studentProcedure
+    .input(z.object({ ticket: z.string().min(1), password: z.string().min(1) }))
+    .mutation(async ({ input, ctx }) => {
+      try {
+        if (ctx.student.role !== "student") {
+          throw new TRPCError({ code: "FORBIDDEN", message: GOOGLE_STUDENTS_ONLY_MSG });
+        }
+        const identity = verifyGoogleOnboardingTicket(input.ticket);
+        if (!identity) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "انتهت صلاحية جلسة التحقق من Google، حاول مجدداً" });
+        }
+        const student = await getStudentByDbId(ctx.student.studentDbId);
+        if (!student || student.role !== "student") {
+          throw new TRPCError({ code: "FORBIDDEN", message: GOOGLE_STUDENTS_ONLY_MSG });
+        }
+        const valid = student.passwordHash
+          ? await verifyPassword(input.password, student.passwordHash)
+          : false;
+        if (!valid) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: STUDENT_INVALID_CREDENTIALS_MSG });
+        }
+        const existingBySub = await getStudentByGoogleId(identity.sub);
+        if (existingBySub && existingBySub.id !== student.id) {
+          throw new TRPCError({ code: "CONFLICT", message: "حساب Google هذا مرتبط بحساب آخر بالفعل" });
+        }
+        await updateStudent(student.id, { googleId: identity.sub });
+        return { success: true, message: "تم ربط حساب Google بنجاح" };
+      } catch (err) {
+        rethrowOrWrapServerError("auth.linkGoogleForCurrentUser", err);
       }
     }),
 
@@ -497,8 +1164,18 @@ export const authRouter = router({
       typeof ctx.student.studentDbId === "number"
         ? await getStudentByDbId(ctx.student.studentDbId)
         : null;
+    let parsedProfessorSubjects: string[] = [];
+    try {
+      if (student?.professorSubjects) {
+        parsedProfessorSubjects = JSON.parse(student.professorSubjects);
+      }
+    } catch {}
     return {
       ...ctx.student,
+      teacherUsername: student?.teacherUsername ?? null,
+      email: student?.email ?? null,
+      hasGoogleLinked: Boolean(student?.googleId),
+      mustChangePassword: Boolean(student?.mustChangePassword),
       fullName: student?.fullName || ctx.student.studentID,
       onboardingCompleted: student?.onboardingCompleted ?? false,
       enrolledCourses: student?.enrolledCourses ? JSON.parse(student.enrolledCourses) : [],
@@ -509,9 +1186,10 @@ export const authRouter = router({
       rejectionReason: student?.rejectionReason ?? null,
       moderatorPermissions: (student as any)?.moderatorPermissions ?? (ctx.student as any).moderatorPermissions ?? null,
       isModerator: student?.isModerator ?? false,
-      isAdmin: student?.role === "admin",
+      isAdmin: false,
       professorOnboardingCompleted: student?.professorOnboardingCompleted ?? false,
       professorName: student?.professorName ?? null,
+      professorSubjects: parsedProfessorSubjects,
     };
   }),
 
@@ -520,15 +1198,18 @@ export const authRouter = router({
     .mutation(async ({ input, ctx }) => {
       const student = await getStudentByDbId(ctx.student.studentDbId as number);
       if (!student) throw new TRPCError({ code: "NOT_FOUND" });
-      
-      if (input.targetProfile === "moderator" && !student.isModerator && student.role !== "admin") {
+
+      if (student.role === "professor") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن تبديل دور حساب الأستاذ" });
+      }
+
+      if (input.targetProfile === "moderator" && !student.isModerator) {
         throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك حساب إشراف" });
       }
 
-      // If switching to moderator, we use their system role (which should be moderator or admin).
-      // If switching to student, we force role to be 'student' for this session.
-      const sessionRole = input.targetProfile === "moderator" ? student.role : "student";
-      
+      // Strictly only toggles between "moderator" (when student.isModerator is true) and "student"; NEVER "admin"
+      const sessionRole = input.targetProfile === "moderator" ? "moderator" : "student";
+
       return {
         success: true,
         token: generateToken(student.studentID!, student.id, sessionRole, "180d", student.moderatorPermissions, student.isModerator),
@@ -597,66 +1278,152 @@ export const appRouter = router({
 
   admin: router({
     generateInvites: adminProcedure
-      .input(z.object({ count: z.number().min(1).max(100) }))
+      .input(
+        z.object({
+          count: z.number().int().min(1).max(100),
+          expiresInDays: z.number().int().min(1).max(MAX_INVITE_EXPIRY_DAYS).default(DEFAULT_INVITE_EXPIRY_DAYS),
+        })
+      )
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
-        const { getDb } = await import("./db");
         const db_inst = await getDb();
         if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
         const { professorInviteCodes } = await import("../drizzle/schema");
-        
-        const newCodes: string[] = [];
-        for (let i = 0; i < input.count; i++) {
-          const randomPart = Math.random().toString(36).substring(2, 6).toUpperCase();
-          const randomPart2 = Math.random().toString(36).substring(2, 6).toUpperCase();
-          newCodes.push(`PROF-${randomPart}-${randomPart2}`);
-        }
-        
+
+        const plaintextCodes = generateUniqueInviteCodeBatch(input.count);
+        const expiresAt = computeInviteExpiryDate(input.expiresInDays);
+        const adminUsername = ctx.student.studentID || "admin";
+
+        // Store ONLY SHA-256 hash + safe prefix in DB; NEVER store or log plaintext code
         await db_inst.insert(professorInviteCodes).values(
-          newCodes.map(code => ({ code, status: "active" as const }))
+          plaintextCodes.map((rawCode) => ({
+            code: null,
+            codeHash: hashInviteCode(rawCode),
+            codePrefix: extractInviteCodePrefix(rawCode),
+            status: "active" as const,
+            expiresAt,
+            createdByAdmin: adminUsername,
+          }))
         );
-        
-        return { success: true, codes: newCodes };
-      }),
-    listAllInvites: adminProcedure
-      .query(async ({ ctx }) => {
-        if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
-        const { getDb } = await import("./db");
-        const db_inst = await getDb();
-        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-        const { professorInviteCodes, students } = await import("../drizzle/schema");
-        const { eq, desc } = await import("drizzle-orm");
-        
-        const records = await db_inst
-          .select({
-            id: professorInviteCodes.id,
-            code: professorInviteCodes.code,
-            status: professorInviteCodes.status,
-            createdAt: professorInviteCodes.createdAt,
-            usedAt: professorInviteCodes.usedAt,
-            studentName: students.fullName,
+
+        await db_inst
+          .insert(adminNotifications)
+          .values({
+            type: "NEW_STUDENT",
+            title: "تدقيق: إنشاء أكواد دعوة للأساتذة",
+            message: `أنشأ المدير (${adminUsername}) عدد ${plaintextCodes.length} كود دعوة جديد للأساتذة (تنتهي في ${expiresAt.toISOString()}).`,
+            referenceId: "admin-invites",
           })
-          .from(professorInviteCodes)
-          .leftJoin(students, eq(professorInviteCodes.usedByStudentId, students.id))
-          .orderBy(desc(professorInviteCodes.createdAt));
-          
-        return records;
+          .catch(() => {});
+
+        // Plaintext codes are returned ONCE to the admin in this response only
+        return {
+          success: true,
+          codes: plaintextCodes,
+          expiresAt: expiresAt.toISOString(),
+        };
       }),
+
+    listAllInvites: adminProcedure.query(async ({ ctx }) => {
+      if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
+      const db_inst = await getDb();
+      if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const { professorInviteCodes, students } = await import("../drizzle/schema");
+      const { eq, desc } = await import("drizzle-orm");
+
+      const records = await db_inst
+        .select({
+          id: professorInviteCodes.id,
+          codePrefix: professorInviteCodes.codePrefix,
+          status: professorInviteCodes.status,
+          expiresAt: professorInviteCodes.expiresAt,
+          createdByAdmin: professorInviteCodes.createdByAdmin,
+          createdAt: professorInviteCodes.createdAt,
+          usedAt: professorInviteCodes.usedAt,
+          revokedAt: professorInviteCodes.revokedAt,
+          studentName: students.fullName,
+          teacherUsername: students.teacherUsername,
+        })
+        .from(professorInviteCodes)
+        .leftJoin(students, eq(professorInviteCodes.usedByStudentId, students.id))
+        .orderBy(desc(professorInviteCodes.createdAt));
+
+      const now = Date.now();
+      return records.map((r) => ({
+        ...r,
+        codePrefix: r.codePrefix || "PROF-****…",
+        isExpired: Boolean(r.expiresAt && new Date(r.expiresAt).getTime() <= now),
+      }));
+    }),
+
     revokeInvite: adminProcedure
-      .input(z.object({ id: z.number() }))
+      .input(z.object({ id: z.number().int().positive() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
-        const { getDb } = await import("./db");
         const db_inst = await getDb();
         if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
         const { professorInviteCodes } = await import("../drizzle/schema");
-        const { eq } = await import("drizzle-orm");
-        
-        await db_inst.update(professorInviteCodes)
-          .set({ status: "revoked" })
-          .where(eq(professorInviteCodes.id, input.id));
-          
+        const { eq, and } = await import("drizzle-orm");
+
+        await db_inst
+          .update(professorInviteCodes)
+          .set({ status: "revoked", revokedAt: new Date() })
+          .where(and(eq(professorInviteCodes.id, input.id), eq(professorInviteCodes.status, "active")));
+
         return { success: true };
+      }),
+
+    /**
+     * Admin-assisted password recovery for professors (especially when no email is registered).
+     * - Verifies target strictly has `role === "professor"`.
+     * - Issues high-entropy one-time temporary password via `crypto.randomBytes`.
+     * - Sets `mustChangePassword = true` so professor MUST choose a new password on next login.
+     * - Audits the operation in `adminNotifications` (NEVER logging the temporary password).
+     */
+    issueProfessorTemporaryPassword: adminProcedure
+      .input(z.object({ professorId: z.number().int().positive() }))
+      .mutation(async ({ input, ctx }) => {
+        if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
+
+        const target = await getStudentByDbId(input.professorId);
+        if (!target || target.role !== "professor") {
+          throw new TRPCError({ code: "NOT_FOUND", message: "حساب الأستاذ غير موجود" });
+        }
+
+        const temporaryPassword = `Tmp-${crypto.randomBytes(12).toString("base64url")}`;
+        const passwordHash = await hashPassword(temporaryPassword);
+
+        await updateStudent(target.id, {
+          passwordHash,
+          mustChangePassword: true,
+          resetToken: null,
+          resetTokenExpiry: null,
+        });
+
+        const clientIp = getClientIp(ctx.req);
+        const adminUsername = ctx.student.studentID || "admin";
+        const db_inst = await getDb();
+        if (db_inst) {
+          await db_inst
+            .insert(adminNotifications)
+            .values({
+              type: "SYSTEM_ERROR",
+              title: "تدقيق: إصدار كلمة مرور مؤقتة لأستاذ",
+              message: `أصدر المدير (${adminUsername}) كلمة مرور مؤقتة للأستاذ ${target.fullName} (@${target.teacherUsername || target.id}) مع إلزام التغيير عند الدخول | IP: ${clientIp} | الوقت: ${new Date().toISOString()}`,
+              referenceId: `prof-temp-pass:${target.id}`,
+            })
+            .catch(() => {});
+        }
+
+        // Returned ONCE to the admin; never persisted or logged in plaintext
+        return {
+          success: true,
+          professorId: target.id,
+          teacherUsername: target.teacherUsername,
+          fullName: target.fullName,
+          temporaryPassword,
+          mustChangePassword: true,
+        };
       }),
     getDashboardStats: adminProcedure.query(async ({ ctx }) => {
       if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
@@ -1317,8 +2084,11 @@ export const appRouter = router({
           throw new TRPCError({ code: "CONFLICT", message: "هذا الملف موجود مسبقاً في الأرشيف" });
         }
 
-        if (ctx.student.verificationStatus !== 'VERIFIED' && !ctx.student.isAdmin) {
-          throw new TRPCError({ code: "UNAUTHORIZED", message: "حسابك قيد المراجعة، لا يمكنك رفع الملفات حتى يتم التفعيل من الإدارة." });
+        if (
+          !ctx.student.isAdmin &&
+          (ctx.student.verificationStatus !== "VERIFIED" || ctx.student.registrationStatus !== "approved")
+        ) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "حسابك قيد المراجعة، لا يمكنك رفع الملفات حتى يتم الاعتماد من الإدارة." });
         }
 
         const safePrefix = `uploads/${ctx.student.studentDbId}/`;
@@ -1347,6 +2117,13 @@ export const appRouter = router({
         })
       )
       .mutation(async ({ input, ctx }) => {
+        if (
+          !ctx.student.isAdmin &&
+          (ctx.student.verificationStatus !== "VERIFIED" || ctx.student.registrationStatus !== "approved")
+        ) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "حسابك قيد المراجعة، لا يمكنك إتمام رفع الملفات حتى يتم الاعتماد من الإدارة." });
+        }
+
         // 1. Prefix Validation (Ensure they are not finalizing an arbitrary B2 key)
         const expectedPrefix = `uploads/${ctx.student.studentDbId}/`;
         if (!input.fileKey.startsWith(expectedPrefix)) {

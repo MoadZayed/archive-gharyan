@@ -191,6 +191,24 @@ export default function Admin() {
     },
   });
 
+  const [tempPasswordModal, setTempPasswordModal] = useState<{
+    fullName: string;
+    teacherUsername: string | null;
+    temporaryPassword: string;
+  } | null>(null);
+
+  const issueProfessorTempPassMutation = trpc.admin.issueProfessorTemporaryPassword.useMutation({
+    onSuccess: (data) => {
+      setTempPasswordModal({
+        fullName: data.fullName,
+        teacherUsername: data.teacherUsername,
+        temporaryPassword: data.temporaryPassword,
+      });
+      toast.success("تم إصدار كلمة مرور مؤقتة للأستاذ مع إلزام التغيير عند الدخول");
+    },
+    onError: (err) => toast.error(err.message || "تعذّر إصدار كلمة المرور المؤقتة"),
+  });
+
   const bulkUploadMutation = trpc.admin.bulkUploadFiles.useMutation({
     onSuccess: (data) => {
       if (data.count > 0) {
@@ -1091,7 +1109,11 @@ export default function Admin() {
                             <tr key={student.id} className="hover:bg-primary/5 transition-colors">
                               <td className="px-8 py-6 font-black text-sm dark:text-white">{student.fullName}</td>
                               <td className="px-8 py-6">
-                                <p className="font-bold text-sm dark:text-white">{student.studentID}</p>
+                                <p className="font-bold text-sm dark:text-white">
+                                  {student.role === "professor"
+                                    ? `@${(student as any).teacherUsername || student.studentID || "---"}`
+                                    : student.studentID}
+                                </p>
                               </td>
                               <td className="px-8 py-6">
                                 <div className="flex flex-wrap gap-1 max-w-[200px]">
@@ -1124,6 +1146,17 @@ export default function Admin() {
                                     <UserMinus className="h-3 w-3" />
                                     تصفير المواد
                                   </Button>
+                                  {student.role === "professor" && (
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={issueProfessorTempPassMutation.isPending}
+                                      onClick={() => issueProfessorTempPassMutation.mutate({ professorId: student.id })}
+                                      className="h-8 border-blue-500/30 text-blue-500 hover:bg-blue-600 hover:text-white flex gap-2 rounded-lg text-[10px] font-black"
+                                    >
+                                      كلمة مرور مؤقتة
+                                    </Button>
+                                  )}
                                   <Button 
                                     variant="outline" 
                                     size="sm" 
@@ -1147,6 +1180,42 @@ export default function Admin() {
           )}
         </AnimatePresence>
       </main>
+
+      {/* One-time Professor Temporary Password Modal */}
+      <Dialog open={Boolean(tempPasswordModal)} onOpenChange={(o) => !o && setTempPasswordModal(null)}>
+        <DialogContent className="max-w-md bg-card/95 backdrop-blur-2xl border-border rounded-[2rem] p-8 outline-none" dir="rtl">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-black text-center">كلمة مرور مؤقتة للأستاذ</DialogTitle>
+            <DialogDescription className="text-center font-bold text-muted-foreground">
+              سُلّمت لمرة واحدة فقط للأستاذ {tempPasswordModal?.fullName}
+              {tempPasswordModal?.teacherUsername ? ` (@${tempPasswordModal.teacherUsername})` : ""}. سيُجبر الأستاذ على تعيين كلمة مرور جديدة فور تسجيل الدخول.
+            </DialogDescription>
+          </DialogHeader>
+          {tempPasswordModal && (
+            <div className="my-4 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-center space-y-3">
+              <code dir="ltr" className="block text-lg font-mono font-black text-primary select-all">
+                {tempPasswordModal.temporaryPassword}
+              </code>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  navigator.clipboard.writeText(tempPasswordModal.temporaryPassword);
+                  toast.success("تم نسخ كلمة المرور المؤقتة");
+                }}
+                className="rounded-xl font-bold"
+              >
+                نسخ كلمة المرور المؤقتة
+              </Button>
+            </div>
+          )}
+          <DialogFooter>
+            <Button onClick={() => setTempPasswordModal(null)} className="w-full rounded-xl font-black">
+              إغلاق (بعد الحفظ والتسليم)
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Reset All Confirm Modal */}
       <Dialog open={isResetAllOpen} onOpenChange={setIsResetAllOpen}>

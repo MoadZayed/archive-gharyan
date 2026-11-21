@@ -40,7 +40,7 @@ const t = initTRPC.context<TrpcContext>().create({
 
 // Runs once per procedure — including each procedure inside a batched request.
 const authRateLimit = t.middleware(async ({ ctx, path, getRawInput, next }) => {
-  if (path === "auth.login") {
+  if (path === "auth.login" || path === "auth.loginStudent" || path === "auth.loginProfessor") {
     const rawInput = await getRawInput();
     const loginKeys = checkLoginRateLimitBeforeAttempt(ctx.req, rawInput);
     const result = await next();

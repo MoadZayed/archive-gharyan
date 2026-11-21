@@ -37,8 +37,15 @@ export const UPLOAD_INTENT_USER_MAX = 30;
 
 const SEPARATE_AUTH_IP_PROCEDURES = new Set([
   "auth.register",
+  "auth.registerStudent",
+  "auth.registerProfessor",
   "auth.forgotPassword",
   "auth.resetPassword",
+  "auth.requestProfessorRecovery",
+  "auth.linkGoogleAccount",
+  "auth.registerStudentWithGoogle",
+  "auth.exchangeGoogleCode",
+  "auth.changePassword",
 ]);
 
 type Bucket = { count: number; resetAt: number };
@@ -125,13 +132,10 @@ function throwRateLimitError(resetAt: number, now: number): never {
 function extractStudentIdFromRawInput(rawInput: unknown): string {
   if (!rawInput || typeof rawInput !== "object") return "unknown";
   const obj = rawInput as Record<string, unknown>;
-  if (typeof obj.studentID === "string" && obj.studentID.trim()) {
-    return obj.studentID.trim().toLowerCase();
-  }
-  if (obj.json && typeof obj.json === "object") {
-    const inner = obj.json as Record<string, unknown>;
-    if (typeof inner.studentID === "string" && inner.studentID.trim()) {
-      return inner.studentID.trim().toLowerCase();
+  const target = (obj.json && typeof obj.json === "object" ? (obj.json as Record<string, unknown>) : obj);
+  for (const field of ["studentID", "teacherUsername", "username"]) {
+    if (typeof target[field] === "string" && (target[field] as string).trim()) {
+      return (target[field] as string).trim().toLowerCase();
     }
   }
   return "unknown";

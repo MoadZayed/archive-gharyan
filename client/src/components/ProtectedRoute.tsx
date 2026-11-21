@@ -22,6 +22,10 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
       }
       
       if (user) {
+        if ((user as any).mustChangePassword && location !== "/change-password") {
+          navigate("/change-password", { replace: true });
+          return;
+        }
         // Role-based redirects: only redirect if they are actively in the admin or moderator role AND attempting to access a student-only root route like /files. 
         // Wait, if we want them to be able to browse /files when they switch roles, we just check their ACTIVE role.
         if (user.role === "admin" && location !== "/admin") {
@@ -116,13 +120,39 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
     );
   }
 
-  // Prevent rendering children if redirecting from onboarding or forcing onboarding
-  if (user?.onboardingCompleted && (location === "/onboarding" || location === "/my-subjects")) {
-    return null;
-  }
-  if (!user?.onboardingCompleted && location !== "/onboarding" && location !== "/my-subjects") {
+  // Prevent rendering children if forced password change is pending
+  if ((user as any)?.mustChangePassword && location !== "/change-password") {
     return null;
   }
 
-  return <>{children}</>;
+  // Prevent rendering children if redirecting from onboarding or forcing onboarding
+  if (user?.role !== "professor") {
+    if (user?.onboardingCompleted && (location === "/onboarding" || location === "/my-subjects")) {
+      return null;
+    }
+    if (!user?.onboardingCompleted && location !== "/onboarding" && location !== "/my-subjects") {
+      return null;
+    }
+  }
+
+  const isPendingStudent =
+    user?.role === "student" &&
+    (registrationStatus === "pending" || (user as any).verificationStatus !== "VERIFIED");
+
+  return (
+    <>
+      {isPendingStudent && (
+        <div
+          dir="rtl"
+          className="w-full bg-amber-500/15 border-b border-amber-500/30 text-amber-300 px-4 py-2 text-center text-xs font-bold flex items-center justify-center gap-2"
+        >
+          <Clock className="h-4 w-4 shrink-0" />
+          <span>
+            حسابك قيد مراجعة الإدارة — يمكنك التصفح حالياً، وستُفعّل صلاحيات الرفع والتعليق فور اعتماد حسابك.
+          </span>
+        </div>
+      )}
+      {children}
+    </>
+  );
 }

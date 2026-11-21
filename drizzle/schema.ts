@@ -27,14 +27,16 @@ export type InsertUser = typeof users.$inferInsert;
  */
 export const students = mysqlTable('students', {
   id: int('id').primaryKey().autoincrement(),
-  studentID: varchar('studentID', { length: 50 }).notNull().unique(),
-  googleId: varchar('googleId', { length: 255 }).unique(), // Added for OAuth
+  studentID: varchar('studentID', { length: 50 }).unique(), // 8-digit string for students; NULL for professors
+  teacherUsername: varchar('teacherUsername', { length: 64 }).unique(), // Unique handle for professors; NULL for students
+  googleId: varchar('googleId', { length: 255 }).unique(), // Immutable Google OIDC `sub` (students only)
   passwordHash: varchar('passwordHash', { length: 255 }),
+  mustChangePassword: boolean("mustChangePassword").default(false).notNull(),
   fullName: varchar('fullName', { length: 255 }).notNull(),
   role: mysqlEnum('role', ['student', 'professor', 'moderator', 'admin']).default('student').notNull(),
   isModerator: boolean("isModerator").default(false).notNull(),
   moderatorPermissions: text('moderatorPermissions'), // JSON representation of permissions
-  email: varchar('email', { length: 320 }).notNull().unique(), // SECURITY: notNull enforces email at DB level
+  email: varchar('email', { length: 320 }).unique(), // Optional for professors (NULL allowed); students keep existing policy
   avatarUrl: text("avatarUrl"),
   resetToken: varchar("resetToken", { length: 255 }),
   resetTokenExpiry: timestamp("resetTokenExpiry"),
@@ -391,11 +393,17 @@ export type ApiKey = typeof apiKeys.$inferSelect;
 export type InsertApiKey = typeof apiKeys.$inferInsert;
 export const professorInviteCodes = mysqlTable('professorInviteCodes', {
   id: int('id').autoincrement().primaryKey(),
-  code: varchar('code', { length: 20 }).notNull().unique(),
+  // Legacy column kept nullable for non-destructive migration; new invites store NULL here and store ONLY codeHash.
+  code: varchar('code', { length: 20 }).unique(),
+  codeHash: varchar('codeHash', { length: 64 }).unique(),
+  codePrefix: varchar('codePrefix', { length: 24 }),
   status: mysqlEnum('status', ['active', 'used', 'revoked']).notNull().default('active'),
+  expiresAt: timestamp('expiresAt'),
+  createdByAdmin: varchar('createdByAdmin', { length: 64 }),
   usedByStudentId: int('usedByStudentId').references(() => students.id, { onDelete: 'set null' }),
   createdAt: timestamp('createdAt').defaultNow().notNull(),
   usedAt: timestamp('usedAt'),
+  revokedAt: timestamp('revokedAt'),
 });
 
 export type ProfessorInviteCode = typeof professorInviteCodes.$inferSelect;

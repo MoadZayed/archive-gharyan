@@ -166,6 +166,13 @@ const SCHEMA_SQL = [
     stateValue TEXT NOT NULL,
     updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP NOT NULL
   )`,
+  `ALTER TABLE students ADD COLUMN teacherUsername VARCHAR(64) UNIQUE NULL`,
+  `ALTER TABLE students ADD COLUMN mustChangePassword BOOLEAN DEFAULT FALSE NOT NULL`,
+  `ALTER TABLE professorInviteCodes ADD COLUMN codeHash VARCHAR(64) UNIQUE NULL`,
+  `ALTER TABLE professorInviteCodes ADD COLUMN codePrefix VARCHAR(24) NULL`,
+  `ALTER TABLE professorInviteCodes ADD COLUMN expiresAt TIMESTAMP NULL`,
+  `ALTER TABLE professorInviteCodes ADD COLUMN createdByAdmin VARCHAR(64) NULL`,
+  `ALTER TABLE professorInviteCodes ADD COLUMN revokedAt TIMESTAMP NULL`,
   `CREATE INDEX idx_academic_files_search ON academicFiles(subject, year, fileType)`,
   `CREATE INDEX idx_ai_jobs_status ON aiJobs(status)`,
 ];
@@ -302,6 +309,18 @@ export async function getStudentByGoogleId(googleId: string) {
   return result[0] ?? undefined;
 }
 
+export async function getStudentByTeacherUsername(teacherUsername: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database connection unavailable");
+  const normalized = teacherUsername.trim().toLowerCase();
+  const result = await db
+    .select()
+    .from(students)
+    .where(and(eq(students.teacherUsername, normalized), isNull(students.deletedAt)))
+    .limit(1);
+  return result[0] ?? undefined;
+}
+
 export async function getStudentByID(studentID: string) {
   const db = await getDb();
   if (!db) throw new Error("Database connection unavailable");
@@ -338,19 +357,30 @@ export async function getStudentByResetToken(token: string) {
   return result[0] ?? undefined;
 }
 
+export async function createAccount(values: InsertStudent) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  return db.insert(students).values(values as any);
+}
+
 export async function createStudent(
-  studentID: string, passwordHash: string, fullName: string,
+  studentID: string | null, passwordHash: string, fullName: string,
   securityQuestion?: string | null, securityAnswerHash?: string | null,
   role: "student" | "professor" | "admin" = "student",
-  email?: string
+  email?: string | null,
+  extra?: Partial<InsertStudent>
 ) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   return db.insert(students).values({
-    studentID, passwordHash, fullName, email,
+    studentID: studentID ?? null,
+    passwordHash,
+    fullName,
+    email: email ?? null,
     securityQuestion: securityQuestion ?? null,
     securityAnswerHash: securityAnswerHash ?? null,
     role,
+    ...extra,
   } as any);
 }
 

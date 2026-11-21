@@ -29,5 +29,8 @@ jobs:
       - name: TypeScript type check (npx tsc --noEmit)
         run: npx tsc --noEmit
 
+      - name: Run auth & security test suite (npm test)
+        run: npm test
+
       - name: Production build (npm run build)
         run: npm run build

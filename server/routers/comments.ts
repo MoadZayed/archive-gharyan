@@ -83,7 +83,10 @@ export const commentsRouter = router({
         throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن التعليق على ملف غير معتمد بعد" });
       }
 
-      if (ctx.student.verificationStatus !== "VERIFIED" && !ctx.student.isAdmin) {
+      if (
+        !ctx.student.isAdmin &&
+        (ctx.student.verificationStatus !== "VERIFIED" || ctx.student.registrationStatus !== "approved")
+      ) {
         throw new TRPCError({ code: "FORBIDDEN", message: "حسابك قيد المراجعة، لا يمكنك إضافة تعليقات حتى يتم التفعيل." });
       }
 

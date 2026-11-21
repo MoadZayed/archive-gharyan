@@ -29,6 +29,7 @@ const RoleSelector = lazy(() => import("./pages/RoleSelector"));
 const Register = lazy(() => import("./pages/Register"));
 const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
+const ChangePassword = lazy(() => import("./pages/ChangePassword"));
 const Files = lazy(() => import("./pages/Files"));
 const Upload = lazy(() => import("./pages/Upload"));
 const Profile = lazy(() => import("./pages/Profile"));
@@ -105,6 +106,7 @@ function Router() {
           <Route path="/admin-login" component={AdminLogin} />
           <Route path="/forgot-password" component={ForgotPassword} />
           <Route path="/reset-password" component={ResetPassword} />
+          <Route path="/change-password" component={ChangePassword} />
           <Route path="/register" component={Register} />
           <Route path="/privacy" component={PrivacyPolicy} />
           
