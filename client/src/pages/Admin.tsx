@@ -192,21 +192,44 @@ export default function Admin() {
   });
 
   const [tempPasswordModal, setTempPasswordModal] = useState<{
+    roleLabel: "الأستاذ" | "الطالب";
     fullName: string;
-    teacherUsername: string | null;
+    identifierLabel: string | null;
     temporaryPassword: string;
   } | null>(null);
 
   const issueProfessorTempPassMutation = trpc.admin.issueProfessorTemporaryPassword.useMutation({
     onSuccess: (data) => {
       setTempPasswordModal({
+        roleLabel: "الأستاذ",
         fullName: data.fullName,
-        teacherUsername: data.teacherUsername,
+        identifierLabel: data.teacherUsername ? `@${data.teacherUsername}` : null,
         temporaryPassword: data.temporaryPassword,
       });
       toast.success("تم إصدار كلمة مرور مؤقتة للأستاذ مع إلزام التغيير عند الدخول");
     },
     onError: (err) => toast.error(err.message || "تعذّر إصدار كلمة المرور المؤقتة"),
+  });
+
+  const issueStudentTempPassMutation = trpc.admin.issueStudentTemporaryPassword.useMutation({
+    onSuccess: (data) => {
+      setTempPasswordModal({
+        roleLabel: "الطالب",
+        fullName: data.fullName,
+        identifierLabel: data.studentID ? `رقم القيد: ${data.studentID}` : null,
+        temporaryPassword: data.temporaryPassword,
+      });
+      toast.success("تم إصدار كلمة مرور مؤقتة للطالب مع إلزام التغيير عند الدخول");
+    },
+    onError: (err) => toast.error(err.message || "تعذّر إصدار كلمة المرور المؤقتة للطالب"),
+  });
+
+  const approveStudentInlineMutation = trpc.admin.approveStudent.useMutation({
+    onSuccess: () => {
+      allStudentsQuery.refetch();
+      toast.success("تم اعتماد الحساب وتفعيله (VERIFIED)");
+    },
+    onError: (err) => toast.error(err.message || "تعذّر اعتماد الحساب"),
   });
 
   const bulkUploadMutation = trpc.admin.bulkUploadFiles.useMutation({
@@ -1095,8 +1118,9 @@ export default function Admin() {
                     <table className="w-full text-right border-collapse">
                       <thead>
                         <tr className="bg-muted/30">
-                          <th className="px-8 py-5 text-[10px] font-black text-muted-foreground dark:text-white uppercase tracking-widest">الطالب</th>
+                          <th className="px-8 py-5 text-[10px] font-black text-muted-foreground dark:text-white uppercase tracking-widest">الطالب / الأستاذ</th>
                           <th className="px-8 py-5 text-[10px] font-black text-muted-foreground dark:text-white uppercase tracking-widest">رقم القيد / الهوية</th>
+                          <th className="px-8 py-5 text-[10px] font-black text-muted-foreground dark:text-white uppercase tracking-widest">حالة التوثيق</th>
                           <th className="px-8 py-5 text-[10px] font-black text-muted-foreground dark:text-white uppercase tracking-widest">المواد المسجلة</th>
                           <th className="px-8 py-5 text-[10px] font-black text-muted-foreground dark:text-white uppercase tracking-widest">آخر تحديث</th>
                           <th className="px-8 py-5 text-[10px] font-black text-muted-foreground dark:text-white uppercase tracking-widest">الإجراءات</th>
@@ -1105,15 +1129,36 @@ export default function Admin() {
                       <tbody className="divide-y divide-border/50">
                         {filteredStudents.map((student) => {
                           const courses = student.enrolledCourses ? JSON.parse(student.enrolledCourses as string) : [];
+                          const isVerified =
+                            student.verificationStatus === "VERIFIED" &&
+                            student.registrationStatus === "approved";
+                          const isRejected =
+                            student.registrationStatus === "rejected" ||
+                            student.verificationStatus === "REJECTED";
                           return (
                             <tr key={student.id} className="hover:bg-primary/5 transition-colors">
                               <td className="px-8 py-6 font-black text-sm dark:text-white">{student.fullName}</td>
                               <td className="px-8 py-6">
                                 <p className="font-bold text-sm dark:text-white">
                                   {student.role === "professor"
-                                    ? `@${(student as any).teacherUsername || student.studentID || "---"}`
-                                    : student.studentID}
+                                    ? `@${(student as any).teacherUsername || (student as any).archivedTeacherUsername || student.studentID || "---"}`
+                                    : student.studentID || (student as any).archivedStudentID || "---"}
                                 </p>
+                              </td>
+                              <td className="px-8 py-6">
+                                {isVerified ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-green-500/15 text-green-500 border border-green-500/30 text-[10px] font-black">
+                                    مفعّل (VERIFIED)
+                                  </span>
+                                ) : isRejected ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-red-500/15 text-red-500 border border-red-500/30 text-[10px] font-black">
+                                    مرفوض (محرّر)
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/30 text-[10px] font-black">
+                                    قيد المراجعة (PENDING)
+                                  </span>
+                                )}
                               </td>
                               <td className="px-8 py-6">
                                 <div className="flex flex-wrap gap-1 max-w-[200px]">
@@ -1126,7 +1171,19 @@ export default function Admin() {
                                 {student.coursesUpdatedAt ? new Date(student.coursesUpdatedAt).toLocaleDateString("ar-LY") : "---"}
                               </td>
                               <td className="px-8 py-6">
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center flex-wrap gap-2">
+                                  {!isVerified && !isRejected && (
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={approveStudentInlineMutation.isPending}
+                                      onClick={() => approveStudentInlineMutation.mutate({ userId: student.id })}
+                                      className="h-8 border-green-500/30 text-green-600 hover:bg-green-600 hover:text-white flex gap-1.5 rounded-lg text-[10px] font-black"
+                                    >
+                                      <CheckCircle className="h-3 w-3" />
+                                      اعتماد (VERIFIED)
+                                    </Button>
+                                  )}
                                   <Button 
                                     variant="outline" 
                                     size="sm" 
@@ -1146,12 +1203,23 @@ export default function Admin() {
                                     <UserMinus className="h-3 w-3" />
                                     تصفير المواد
                                   </Button>
-                                  {student.role === "professor" && (
+                                  {student.role === "professor" && !isRejected && (
                                     <Button
                                       variant="outline"
                                       size="sm"
                                       disabled={issueProfessorTempPassMutation.isPending}
                                       onClick={() => issueProfessorTempPassMutation.mutate({ professorId: student.id })}
+                                      className="h-8 border-blue-500/30 text-blue-500 hover:bg-blue-600 hover:text-white flex gap-2 rounded-lg text-[10px] font-black"
+                                    >
+                                      كلمة مرور مؤقتة
+                                    </Button>
+                                  )}
+                                  {(student.role === "student" || student.role === "moderator") && !isRejected && (
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={issueStudentTempPassMutation.isPending}
+                                      onClick={() => issueStudentTempPassMutation.mutate({ studentDbId: student.id })}
                                       className="h-8 border-blue-500/30 text-blue-500 hover:bg-blue-600 hover:text-white flex gap-2 rounded-lg text-[10px] font-black"
                                     >
                                       كلمة مرور مؤقتة
@@ -1181,14 +1249,16 @@ export default function Admin() {
         </AnimatePresence>
       </main>
 
-      {/* One-time Professor Temporary Password Modal */}
+      {/* One-time Student/Professor Temporary Password Modal */}
       <Dialog open={Boolean(tempPasswordModal)} onOpenChange={(o) => !o && setTempPasswordModal(null)}>
         <DialogContent className="max-w-md bg-card/95 backdrop-blur-2xl border-border rounded-[2rem] p-8 outline-none" dir="rtl">
           <DialogHeader>
-            <DialogTitle className="text-xl font-black text-center">كلمة مرور مؤقتة للأستاذ</DialogTitle>
+            <DialogTitle className="text-xl font-black text-center">
+              كلمة مرور مؤقتة ل{tempPasswordModal?.roleLabel === "الطالب" ? "لطالب" : "لأستاذ"}
+            </DialogTitle>
             <DialogDescription className="text-center font-bold text-muted-foreground">
-              سُلّمت لمرة واحدة فقط للأستاذ {tempPasswordModal?.fullName}
-              {tempPasswordModal?.teacherUsername ? ` (@${tempPasswordModal.teacherUsername})` : ""}. سيُجبر الأستاذ على تعيين كلمة مرور جديدة فور تسجيل الدخول.
+              سُلّمت لمرة واحدة فقط ل{tempPasswordModal?.roleLabel === "الطالب" ? "لطالب" : "لأستاذ"} {tempPasswordModal?.fullName}
+              {tempPasswordModal?.identifierLabel ? ` (${tempPasswordModal.identifierLabel})` : ""}. سيُجبر المستخدم على تعيين كلمة مرور شخصية جديدة فور تسجيل الدخول.
             </DialogDescription>
           </DialogHeader>
           {tempPasswordModal && (

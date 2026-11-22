@@ -134,6 +134,9 @@ export default function ForgotPassword() {
                     <>
                       <p className="text-sm text-center font-medium leading-relaxed" style={{ color: "var(--text-muted)" }}>
                         أدخل بريدك الإلكتروني المسجّل وسنرسل لك رابطاً مؤقتاً لإعادة تعيين كلمة المرور.
+                        <span className="block text-xs mt-1 opacity-80">
+                          إذا لم يكن لديك بريد إلكتروني مسجّل، يمكنك التواصل مع الإدارة لإصدار كلمة مرور مؤقتة لحسابك.
+                        </span>
                       </p>
                       <div className="space-y-2">
                         <label className="text-[10px] font-black px-4 uppercase tracking-widest" style={{ color: "var(--text-muted)" }}>

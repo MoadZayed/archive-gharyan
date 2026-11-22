@@ -26,7 +26,7 @@ import {
   normalizeStudentIdInput,
   studentIdSchema,
   teacherUsernameSchema,
-  passwordMinSchema,
+  validatePasswordAgainstPolicy,
   inviteCodeInputSchema,
   optionalEmailSchema,
 } from "@shared/authValidation";
@@ -116,12 +116,6 @@ export default function Register() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    const parsedPass = passwordMinSchema.safeParse(password);
-    if (!parsedPass.success) {
-      toast.error(parsedPass.error.issues[0]?.message || "كلمة المرور يجب أن تكون 8 أحرف على الأقل");
-      return;
-    }
-
     const parsedEmail = optionalEmailSchema.safeParse(email);
     if (!parsedEmail.success) {
       toast.error(parsedEmail.error.issues[0]?.message || "يجب إدخال بريد إلكتروني صحيح");
@@ -132,6 +126,11 @@ export default function Register() {
       const parsedId = studentIdSchema.safeParse(studentID);
       if (!parsedId.success) {
         toast.error(parsedId.error.issues[0]?.message || "رقم القيد يجب أن يتكون من 8 أرقام بالضبط");
+        return;
+      }
+      const passCheck = validatePasswordAgainstPolicy(password, { studentID: parsedId.data });
+      if (!passCheck.valid) {
+        toast.error(passCheck.message);
         return;
       }
       registerStudentMutation.mutate({
@@ -149,6 +148,13 @@ export default function Register() {
       const parsedTeacher = teacherUsernameSchema.safeParse(teacherUsername);
       if (!parsedTeacher.success) {
         toast.error(parsedTeacher.error.issues[0]?.message || "معرّف الأستاذ غير صالح");
+        return;
+      }
+      const passCheck = validatePasswordAgainstPolicy(password, {
+        teacherUsername: parsedTeacher.data,
+      });
+      if (!passCheck.valid) {
+        toast.error(passCheck.message);
         return;
       }
       registerProfessorMutation.mutate({

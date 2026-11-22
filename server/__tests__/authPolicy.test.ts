@@ -18,6 +18,9 @@ process.env.B2_APPLICATION_KEY_ID = "test-key-id";
 process.env.B2_APPLICATION_KEY = "test-app-key";
 process.env.DATABASE_URL = "mysql://mockuser:mockpass@127.0.0.1:3306/gita_test";
 process.env.OAUTH_SERVER_URL = "http://localhost:4001";
+process.env.BREVO_API_KEY = "test-brevo-api-key-mock-only";
+process.env.MAIL_FROM = '"GITA Platform" <noreply@gharyan-archive.edu.ly>';
+process.env.RESET_TOKEN_SECRET = "vitest-reset-token-secret-at-least-32-chars";
 
 describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Admin Recovery Policy", () => {
   let server: import("http").Server;
@@ -272,6 +275,10 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
             studentID: null,
             teacherUsername: null,
             googleId: null,
+            archivedStudentID: null,
+            archivedEmail: null,
+            archivedTeacherUsername: null,
+            archivedGoogleId: null,
             passwordHash: null,
             mustChangePassword: false,
             fullName: "",
@@ -332,6 +339,11 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
           const targetId = Number(whereParams[0]);
           const st = studentsTable.find((s) => s.id === targetId);
           if (!st) return [{ affectedRows: 0 }, []];
+          if (low.includes("`students`.`resettoken` = ?") && whereParams.length >= 2) {
+            if (st.resetToken !== String(whereParams[1])) {
+              return [{ affectedRows: 0 }, []];
+            }
+          }
           let pIdx = 0;
           for (const assign of setClause.split(",")) {
             const col = assign.match(/`([^`]+)`\s*=/)?.[1];
@@ -356,6 +368,25 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
         }
 
         // --- comments ---
+        if (low.startsWith("select") && low.includes("from `comments`")) {
+          const fileId = Number(params[0]);
+          const rows = commentsTable
+            .filter((c) => c.fileId === fileId)
+            .map((c) => {
+              const st = studentsTable.find((s) => s.id === c.studentId);
+              return mapColumns(
+                sql,
+                {
+                  ...c,
+                  fullName: st?.fullName ?? null,
+                  studentName: st?.fullName ?? null,
+                },
+                rowsAsArray
+              );
+            });
+          return [rows, []];
+        }
+
         if (low.startsWith("insert into `comments`")) {
           const cols = parseInsertCols(sql);
           const tokens = parseMultiRowValues(sql)[0] || [];
@@ -990,5 +1021,383 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
       { Authorization: `Bearer ${freshJwt}` }
     );
     expect(allowedAfterChange.status).toBe(200);
+  });
+
+  // Test 11: Brevo HTTP API (HTTPS 443) for forgotPassword + generic non-enumerating response on API failure
+  it("11) يرسل بريد الاستعادة عبر Brevo HTTP API (HTTPS 443) دون كشف وجود الحساب عند الفشل", async () => {
+    const originalFetch = globalThis.fetch;
+    const recordedRequests: Array<{ url: string; method: string; headers: Record<string, string>; body: any }> = [];
+
+    try {
+      // 11a. Intercept outgoing Brevo HTTPS call while letting local test HTTP calls pass through
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("https://api.brevo.com/")) {
+          const headers = (init?.headers || {}) as Record<string, string>;
+          const body = init?.body ? JSON.parse(String(init.body)) : null;
+          recordedRequests.push({ url, method: init?.method || "GET", headers, body });
+          return new Response(JSON.stringify({ messageId: "<brevo-mock-msg-001@smtp-relay.mailin.fr>" }), {
+            status: 201,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return originalFetch(input, init);
+      }) as typeof fetch;
+
+      const existingRes = await trpcPost("auth.forgotPassword", {
+        email: "leading.zero@gu.edu.ly",
+      });
+      expect(existingRes.status).toBe(200);
+      expect(existingRes.body?.result?.data?.json?.success).toBe(true);
+      const genericMsg = existingRes.body?.result?.data?.json?.message;
+
+      // Verify exact outgoing Brevo v3 HTTPS request
+      expect(recordedRequests.length).toBe(1);
+      expect(recordedRequests[0].url).toBe("https://api.brevo.com/v3/smtp/email");
+      expect(recordedRequests[0].method).toBe("POST");
+      expect(recordedRequests[0].headers["api-key"]).toBe("test-brevo-api-key-mock-only");
+      expect(recordedRequests[0].headers["content-type"]).toBe("application/json");
+      expect(recordedRequests[0].body.sender.email).toBe("noreply@gharyan-archive.edu.ly");
+      expect(recordedRequests[0].body.sender.name).toBe("GITA Platform");
+      expect(recordedRequests[0].body.to).toEqual([{ email: "leading.zero@gu.edu.ly" }]);
+      expect(recordedRequests[0].body.htmlContent).toContain("/reset-password?token=");
+      expect(recordedRequests[0].body.textContent).toContain("/reset-password?token=");
+
+      // Non-existing email returns the EXACT same generic message & sends 0 Brevo requests
+      const missingRes = await trpcPost("auth.forgotPassword", {
+        email: "nonexistent@gu.edu.ly",
+      });
+      expect(missingRes.status).toBe(200);
+      expect(missingRes.body?.result?.data?.json?.message).toBe(genericMsg);
+      expect(recordedRequests.length).toBe(1);
+
+      // 11b. Brevo API failure (HTTP 500) MUST still return the exact same generic 200 response
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("https://api.brevo.com/")) {
+          return new Response(JSON.stringify({ code: "unauthorized", message: "Key not found" }), {
+            status: 500,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return originalFetch(input, init);
+      }) as typeof fetch;
+
+      const failedApiRes = await trpcPost("auth.forgotPassword", {
+        email: "leading.zero@gu.edu.ly",
+      });
+      expect(failedApiRes.status).toBe(200);
+      expect(failedApiRes.body?.result?.data?.json?.success).toBe(true);
+      expect(failedApiRes.body?.result?.data?.json?.message).toBe(genericMsg);
+
+      // Network failure (fetch throws) MUST ALSO return the exact same generic 200 response
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("https://api.brevo.com/")) {
+          throw new Error("ECONNRESET");
+        }
+        return originalFetch(input, init);
+      }) as typeof fetch;
+
+      const netErrRes = await trpcPost("auth.forgotPassword", {
+        email: "leading.zero@gu.edu.ly",
+      });
+      expect(netErrRes.status).toBe(200);
+      expect(netErrRes.body?.result?.data?.json?.message).toBe(genericMsg);
+
+      // Also verify the reset link token extracted from Brevo payload works on resetPassword
+      // (and rejects common password & studentID before accepting a valid simple passphrase)
+      const resetTokenMatch = recordedRequests[0].body.textContent.match(/token=([^\s]+)/);
+      expect(resetTokenMatch?.[1]).toBeTruthy();
+      const freshResetTokenRes = await (async () => {
+        // Re-issue a fresh token since subsequent forgotPassword calls overwrote resetToken
+        const captured: string[] = [];
+        globalThis.fetch = (async (input: any, init?: any) => {
+          const url = typeof input === "string" ? input : input.toString();
+          if (url.startsWith("https://api.brevo.com/")) {
+            const body = JSON.parse(String(init?.body));
+            captured.push(body.textContent);
+            return new Response(JSON.stringify({ messageId: "<mock-2>" }), { status: 201 });
+          }
+          return originalFetch(input, init);
+        }) as typeof fetch;
+        await trpcPost("auth.forgotPassword", { email: "leading.zero@gu.edu.ly" });
+        return captured[0].match(/token=([^\s]+)/)?.[1]!;
+      })();
+
+      // Reset with common password "12345678" -> rejected (400)
+      const resetCommon = await trpcPost("auth.resetPassword", {
+        token: freshResetTokenRes,
+        newPassword: "12345678",
+      });
+      expect(resetCommon.status).toBe(400);
+      expect(resetCommon.body?.error?.json?.message).toContain("شائعة");
+
+      // Reset with password equal to studentID "01234567" -> rejected (400)
+      const resetSameId = await trpcPost("auth.resetPassword", {
+        token: freshResetTokenRes,
+        newPassword: "01234567",
+      });
+      expect(resetSameId.status).toBe(400);
+      expect(resetSameId.body?.error?.json?.message).toContain("رقم القيد");
+
+      // Reset with simple non-common passphrase (NO uppercase/digits/symbols!) -> succeeds (200)
+      const resetValid = await trpcPost("auth.resetPassword", {
+        token: freshResetTokenRes,
+        newPassword: "gharyan-library-notes",
+      });
+      expect(resetValid.status).toBe(200);
+
+      // Restore original password for subsequent tests
+      const loginAfterReset = await trpcPost("auth.loginStudent", {
+        studentID: "01234567",
+        password: "gharyan-library-notes",
+      });
+      expect(loginAfterReset.status).toBe(200);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  // Test 12: Password denylist (1000+ common passwords + equals studentID/teacherUsername, no complexity rules)
+  it("12) يرفض كلمات المرور الشائعة (أكثر من 1000) أو المطابقة لرقم القيد/المعرّف دون فرض شروط تعقيد", async () => {
+    const { COMMON_PASSWORDS, COMMON_PASSWORDS_COUNT } = await import("../../shared/commonPasswords");
+    expect(COMMON_PASSWORDS_COUNT).toBeGreaterThanOrEqual(1000);
+    expect(COMMON_PASSWORDS.has("12345678")).toBe(true);
+    expect(COMMON_PASSWORDS.has("11111111")).toBe(true);
+    expect(COMMON_PASSWORDS.has("00000000")).toBe(true);
+    expect(COMMON_PASSWORDS.has("password")).toBe(true);
+
+    // Reject common passwords on student registration
+    for (const weak of ["12345678", "11111111", "00000000", "password", "PASSWORD"]) {
+      const r = await trpcPost("auth.registerStudent", {
+        studentID: "20268811",
+        fullName: "طالب اختبار كلمة مرور",
+        password: weak,
+      });
+      expect(r.status).toBe(400);
+      expect(r.body?.error?.json?.message).toContain("شائعة");
+    }
+
+    // Reject password equal to studentID (ASCII and Arabic numerals)
+    const sameAsId = await trpcPost("auth.registerStudent", {
+      studentID: "20268812",
+      fullName: "طالب نفس الرقم",
+      password: "20268812",
+    });
+    expect(sameAsId.status).toBe(400);
+    expect(sameAsId.body?.error?.json?.message).toContain("رقم القيد");
+
+    const sameAsIdArabic = await trpcPost("auth.registerStudent", {
+      studentID: "20268812",
+      fullName: "طالب أرقام عربية",
+      password: "٢٠٢٦٨٨١٢",
+    });
+    expect(sameAsIdArabic.status).toBe(400);
+
+    // Reject password equal to teacherUsername on professor registration
+    const sameAsTeacher = await trpcPost("auth.registerProfessor", {
+      inviteCode: "PROF-AAAAA-BBBBB-CCCCC-DDDDD",
+      teacherUsername: "dr.khalid_cs",
+      fullName: "د. خالد",
+      password: "DR.KHALID_CS",
+    });
+    expect(sameAsTeacher.status).toBe(400);
+    expect(sameAsTeacher.body?.error?.json?.message).toContain("اسم المستخدم");
+
+    // Accept simple Arabic/lowercase passphrase WITHOUT uppercase, digits, or special chars
+    const simpleValid = await trpcPost("auth.registerStudent", {
+      studentID: "20268819",
+      fullName: "طالب عبارة بسيطة",
+      email: "simple.pass@gu.edu.ly",
+      password: "كتاب-الشبكات-غريان",
+    });
+    expect(simpleValid.status).toBe(200);
+  });
+
+  // Test 13: Rejecting/soft-deleting pending student frees studentID & email + Admin temp password for students
+  it("13) رفض أو حذف طالب معلّق يحرّر رقم القيد والبريد، والأدمن يصدر كلمة مرور مؤقتة للطلبة مع سجل تدقيق", async () => {
+    // 13a. Register a pending student
+    const reg1 = await trpcPost("auth.registerStudent", {
+      studentID: "20267711",
+      fullName: "طالب مرفوض",
+      email: "reusable.student@gu.edu.ly",
+      password: "gharyan-student-phrase",
+    });
+    expect(reg1.status).toBe(200);
+    const rejectedRow = studentsTable.find((s) => s.studentID === "20267711")!;
+    expect(rejectedRow.registrationStatus).toBe("pending");
+
+    // 13b. Admin rejects the pending student -> archives & frees studentID + email
+    const rejRes = await trpcPost(
+      "admin.rejectStudent",
+      { userId: rejectedRow.id, reason: "البيانات غير مطابقة لسجل الكلية" },
+      { Authorization: `Bearer ${adminToken}` }
+    );
+    expect(rejRes.status).toBe(200);
+    expect(rejectedRow.registrationStatus).toBe("rejected");
+    expect(rejectedRow.verificationStatus).toBe("REJECTED");
+    expect(rejectedRow.studentID).toBeNull();
+    expect(rejectedRow.email).toBeNull();
+    expect(rejectedRow.archivedStudentID).toBe("20267711");
+    expect(rejectedRow.archivedEmail).toBe("reusable.student@gu.edu.ly");
+
+    // 13c. Another student registers with the EXACT SAME studentID & email -> succeeds!
+    const reg2 = await trpcPost("auth.registerStudent", {
+      studentID: "20267711",
+      fullName: "طالب جديد بنفس الرقم",
+      email: "reusable.student@gu.edu.ly",
+      password: "another-safe-phrase",
+    });
+    expect(reg2.status).toBe(200);
+    const activeStudent = studentsTable.find((s) => s.studentID === "20267711")!;
+    expect(activeStudent.id).not.toBe(rejectedRow.id);
+
+    // 13d. Admin approves the new student -> VERIFIED + approved
+    const appRes = await trpcPost(
+      "admin.approveStudent",
+      { userId: activeStudent.id },
+      { Authorization: `Bearer ${adminToken}` }
+    );
+    expect(appRes.status).toBe(200);
+    expect(activeStudent.verificationStatus).toBe("VERIFIED");
+    expect(activeStudent.registrationStatus).toBe("approved");
+
+    // 13e. Admin issues audited temporary password for the student
+    const auditBefore = adminNotificationsTable.length;
+    const tempRes = await trpcPost(
+      "admin.issueStudentTemporaryPassword",
+      { studentDbId: activeStudent.id },
+      { Authorization: `Bearer ${adminToken}` }
+    );
+    expect(tempRes.status).toBe(200);
+    const tempPass: string = tempRes.body?.result?.data?.json?.temporaryPassword;
+    expect(tempPass).toBeTruthy();
+    expect(tempRes.body?.result?.data?.json?.mustChangePassword).toBe(true);
+    expect(adminNotificationsTable.length).toBeGreaterThan(auditBefore);
+    // Audit entry MUST NOT expose plaintext temp password
+    expect(JSON.stringify(adminNotificationsTable).includes(tempPass)).toBe(false);
+
+    // 13f. Student logs in with temp password -> blocked until changing password
+    const tempLogin = await trpcPost("auth.loginStudent", {
+      studentID: "20267711",
+      password: tempPass,
+    });
+    expect(tempLogin.status).toBe(200);
+    expect(tempLogin.body?.result?.data?.json?.mustChangePassword).toBe(true);
+    const tempJwt = tempLogin.body?.result?.data?.json?.token;
+
+    const blockedComment = await trpcPost(
+      "comments.create",
+      { fileId: 1, content: "محاولة قبل التغيير" },
+      { Authorization: `Bearer ${tempJwt}` }
+    );
+    expect(blockedComment.status).toBe(403);
+
+    // Changing to common password OR studentID -> rejected (400)
+    const weakChange = await trpcPost(
+      "auth.changePassword",
+      { currentPassword: tempPass, newPassword: "00000000" },
+      { Authorization: `Bearer ${tempJwt}` }
+    );
+    expect(weakChange.status).toBe(400);
+
+    const sameIdChange = await trpcPost(
+      "auth.changePassword",
+      { currentPassword: tempPass, newPassword: "20267711" },
+      { Authorization: `Bearer ${tempJwt}` }
+    );
+    expect(sameIdChange.status).toBe(400);
+
+    // Valid password change succeeds -> student can now comment!
+    const okChange = await trpcPost(
+      "auth.changePassword",
+      { currentPassword: tempPass, newPassword: "my-personal-gharyan-pass" },
+      { Authorization: `Bearer ${tempJwt}` }
+    );
+    expect(okChange.status).toBe(200);
+    expect(activeStudent.mustChangePassword).toBe(false);
+  });
+
+  // Test 14: Comments plain-text storage + React JSX escaping (no double-encoding, no XSS)
+  it("14) يخزّن التعليقات كنص عادي بدون ترميز مزدوج ويعتمد على React escape في العرض", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+
+    const loginRes = await trpcPost("auth.loginStudent", {
+      studentID: "20267711",
+      password: "my-personal-gharyan-pass",
+    });
+    expect(loginRes.status).toBe(200);
+    const jwt = loginRes.body?.result?.data?.json?.token;
+
+    const payloads = [
+      "a & b",
+      "x < y",
+      "<b>hi</b><script>alert(1)</script>",
+    ];
+
+    for (const content of payloads) {
+      const cRes = await trpcPost(
+        "comments.create",
+        { fileId: 1, content },
+        { Authorization: `Bearer ${jwt}` }
+      );
+      expect(cRes.status).toBe(200);
+    }
+
+    const listRes = await trpcGet(
+      "comments.list",
+      { fileId: 1 },
+      { Authorization: `Bearer ${jwt}` }
+    );
+    expect(listRes.status).toBe(200);
+    const listed: Array<{ content: string }> = listRes.body?.result?.data?.json || [];
+    const contents = listed.map((c) => c.content);
+
+    // Stored and returned verbatim (plain text, zero HTML entity encoding in DB/API)
+    expect(contents).toContain("a & b");
+    expect(contents).toContain("x < y");
+    expect(contents).toContain("<b>hi</b><script>alert(1)</script>");
+
+    // Verify actual React JSX rendering output (exact same `{comment.content}` used in CommentSection & CommentsSection)
+    const renderedAmp = renderToStaticMarkup(React.createElement("p", null, "a & b"));
+    const renderedLt = renderToStaticMarkup(React.createElement("p", null, "x < y"));
+    const renderedXss = renderToStaticMarkup(
+      React.createElement("p", null, "<b>hi</b><script>alert(1)</script>")
+    );
+
+    expect(renderedAmp).toBe("<p>a &amp; b</p>"); // No &amp;amp; double-encoding!
+    expect(renderedLt).toBe("<p>x &lt; y</p>");
+    expect(renderedXss).toBe("<p>&lt;b&gt;hi&lt;/b&gt;&lt;script&gt;alert(1)&lt;/script&gt;</p>");
+    expect(renderedXss).not.toContain("<script>");
+    expect(renderedXss).not.toContain("<b>");
+  });
+
+  // Test 15: Legacy auth.login cannot bypass studentID policy & SCHEMA_SQL disabled in production
+  it("15) يمنع auth.login القديم الدخول بالإيميل ويعطّل SCHEMA_SQL في NODE_ENV=production", async () => {
+    const emailBypass = await trpcPost("auth.login", {
+      email: "leading.zero@gu.edu.ly",
+      password: "gharyan-library-notes",
+    });
+    expect(emailBypass.status).toBe(400);
+
+    const extraEmailField = await trpcPost("auth.login", {
+      studentID: "01234567",
+      email: "leading.zero@gu.edu.ly",
+      password: "gharyan-library-notes",
+    });
+    expect(extraEmailField.status).toBe(400);
+
+    const { shouldRunLegacySchemaSql } = await import("../db");
+    const prevEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = "production";
+      expect(shouldRunLegacySchemaSql()).toBe(false);
+      process.env.NODE_ENV = "development";
+      expect(shouldRunLegacySchemaSql()).toBe(true);
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+    }
   });
 });

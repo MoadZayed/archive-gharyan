@@ -42,10 +42,13 @@ const SEPARATE_AUTH_IP_PROCEDURES = new Set([
   "auth.forgotPassword",
   "auth.resetPassword",
   "auth.requestProfessorRecovery",
+  "auth.inspectGoogleTicket",
   "auth.linkGoogleAccount",
+  "auth.linkGoogleForCurrentUser",
   "auth.registerStudentWithGoogle",
   "auth.exchangeGoogleCode",
   "auth.changePassword",
+  "auth.updateEmail",
 ]);
 
 type Bucket = { count: number; resetAt: number };

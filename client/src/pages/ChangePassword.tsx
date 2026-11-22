@@ -7,7 +7,7 @@ import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { toast } from "sonner";
 import { ShieldAlert, Loader2, Lock } from "lucide-react";
-import { passwordMinSchema } from "@shared/authValidation";
+import { validatePasswordAgainstPolicy } from "@shared/authValidation";
 
 export default function ChangePassword() {
   const [, navigate] = useLocation();
@@ -33,9 +33,12 @@ export default function ChangePassword() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const parsed = passwordMinSchema.safeParse(newPassword);
-    if (!parsed.success) {
-      toast.error(parsed.error.issues[0]?.message || "كلمة المرور يجب أن تكون 8 أحرف على الأقل");
+    const passCheck = validatePasswordAgainstPolicy(newPassword, {
+      studentID: user?.studentID,
+      teacherUsername: (user as any)?.teacherUsername,
+    });
+    if (!passCheck.valid) {
+      toast.error(passCheck.message);
       return;
     }
     if (newPassword !== confirmPassword) {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { COMMON_PASSWORDS } from "./commonPasswords";
 
 const ARABIC_INDIC_MAP: Record<string, string> = {
   "٠": "0",
@@ -58,9 +59,78 @@ export const teacherUsernameSchema = z
     message: TEACHER_USERNAME_ERROR_MSG,
   });
 
-export const passwordMinSchema = z
-  .string()
-  .min(8, "كلمة المرور يجب أن تكون 8 أحرف على الأقل");
+export const PASSWORD_TOO_SHORT_MSG = "كلمة المرور يجب أن تكون 8 أحرف على الأقل";
+export const PASSWORD_MATCHES_IDENTIFIER_MSG =
+  "لا يمكن أن تكون كلمة المرور مطابقة لرقم القيد أو اسم المستخدم";
+export const PASSWORD_TOO_COMMON_MSG =
+  "كلمة المرور هذه شائعة جداً وسهلة التخمين، يرجى اختيار كلمة مرور أخرى أكثر أماناً";
+
+export const passwordMinSchema = z.string().min(8, PASSWORD_TOO_SHORT_MSG);
+
+export type PasswordPolicyResult =
+  | { valid: true }
+  | {
+      valid: false;
+      reason: "too_short" | "matches_identifier" | "too_common";
+      message: string;
+    };
+
+/**
+ * Validates a new password WITHOUT arbitrary complexity rules:
+ * 1. Minimum length: 8 characters.
+ * 2. Must NOT equal `studentID` (including Arabic-Indic numeral forms) or `teacherUsername`.
+ * 3. Must NOT appear in the top 1,000+ common passwords denylist.
+ */
+export function validatePasswordAgainstPolicy(
+  password: string,
+  context?: {
+    studentID?: string | null;
+    teacherUsername?: string | null;
+  }
+): PasswordPolicyResult {
+  if (typeof password !== "string" || password.length < 8) {
+    return { valid: false, reason: "too_short", message: PASSWORD_TOO_SHORT_MSG };
+  }
+
+  const trimmed = password.trim();
+  const normalizedLower = trimmed.toLowerCase();
+  const normalizedDigits = normalizeStudentIdInput(trimmed).toLowerCase();
+
+  if (context?.studentID) {
+    const normStudentId = normalizeStudentIdInput(context.studentID).toLowerCase();
+    if (
+      normStudentId.length > 0 &&
+      (normalizedLower === normStudentId || normalizedDigits === normStudentId)
+    ) {
+      return {
+        valid: false,
+        reason: "matches_identifier",
+        message: PASSWORD_MATCHES_IDENTIFIER_MSG,
+      };
+    }
+  }
+
+  if (context?.teacherUsername) {
+    const normTeacher = normalizeTeacherUsername(context.teacherUsername);
+    if (normTeacher.length > 0 && normalizedLower === normTeacher) {
+      return {
+        valid: false,
+        reason: "matches_identifier",
+        message: PASSWORD_MATCHES_IDENTIFIER_MSG,
+      };
+    }
+  }
+
+  if (COMMON_PASSWORDS.has(normalizedLower) || COMMON_PASSWORDS.has(normalizedDigits)) {
+    return {
+      valid: false,
+      reason: "too_common",
+      message: PASSWORD_TOO_COMMON_MSG,
+    };
+  }
+
+  return { valid: true };
+}
 
 export const optionalEmailSchema = z
   .string()

@@ -177,6 +177,20 @@ const SCHEMA_SQL = [
   `CREATE INDEX idx_ai_jobs_status ON aiJobs(status)`,
 ];
 
+export function shouldRunLegacySchemaSql(): boolean {
+  return process.env.NODE_ENV !== "production";
+}
+
+function isLocalDatabaseUrl(urlStr: string): boolean {
+  try {
+    const parsed = new URL(urlStr);
+    const host = parsed.hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1";
+  } catch {
+    return false;
+  }
+}
+
 export async function getDb() {
   if (!_db) {
     if (!process.env.DATABASE_URL) {
@@ -184,6 +198,9 @@ export async function getDb() {
     }
     try {
       const cleanUri = process.env.DATABASE_URL.replace(/[?&]ssl-mode=[^&]+/g, "").replace(/[?&]ssl=[^&]+/g, "");
+      const isProd = process.env.NODE_ENV === "production";
+      const useLocalNoSsl = !isProd && isLocalDatabaseUrl(cleanUri);
+
       _pool = mysql.createPool({
         uri: cleanUri,
         connectionLimit: 50,
@@ -192,11 +209,15 @@ export async function getDb() {
         connectTimeout: 15000,
         enableKeepAlive: true,
         keepAliveInitialDelay: 10000,
-        ssl: {
-          minVersion: "TLSv1.2",
-          rejectUnauthorized: true,
-        },
-        multipleStatements: true
+        ...(useLocalNoSsl
+          ? {}
+          : {
+              ssl: {
+                minVersion: "TLSv1.2",
+                rejectUnauthorized: true,
+              },
+            }),
+        multipleStatements: false,
       });
 
       (_pool as any).on('error', (err: any) => {
@@ -212,23 +233,27 @@ export async function getDb() {
       _db = drizzle(_pool as any, { schema, mode: "default" });
 
       if (!_initialized && _pool) {
-        console.log("🛠️ [DB] Checking Schema Integrity...");
-        for (const sql_stmt of SCHEMA_SQL) {
-          try {
-            await _pool.query(sql_stmt);
-          } catch (err: any) {
-            const code = err?.code || err?.cause?.code || "";
-            if (["ENOTFOUND", "ECONNREFUSED", "ETIMEDOUT", "EAI_AGAIN"].includes(code)) {
-              console.warn(`⚠️ [DB] Database host unreachable (${code}); skipping startup schema loop.`);
-              break;
-            }
-            if (!err.message?.includes("already exists") && !err.message?.includes("Duplicate column name") && !err.message?.includes("Duplicate key name")) {
-              console.error(`⚠️ [DB Schema Warning] Statement failed: ${sql_stmt.substring(0, 50)}...`, err.message);
+        if (!shouldRunLegacySchemaSql()) {
+          console.log("ℹ️ [DB] Production mode: skipping legacy SCHEMA_SQL (schema is managed strictly via drizzle/schema.ts + drizzle-kit push).");
+        } else {
+          console.log("🛠️ [DB] Development mode: checking legacy SCHEMA_SQL compatibility...");
+          for (const sql_stmt of SCHEMA_SQL) {
+            try {
+              await _pool.query(sql_stmt);
+            } catch (err: any) {
+              const code = err?.code || err?.cause?.code || "";
+              if (["ENOTFOUND", "ECONNREFUSED", "ETIMEDOUT", "EAI_AGAIN"].includes(code)) {
+                console.warn(`⚠️ [DB] Database host unreachable (${code}); skipping startup schema loop.`);
+                break;
+              }
+              if (!err.message?.includes("already exists") && !err.message?.includes("Duplicate column name") && !err.message?.includes("Duplicate key name")) {
+                console.error(`⚠️ [DB Schema Warning] Statement failed: ${sql_stmt.substring(0, 50)}...`, err.message);
+              }
             }
           }
+          console.log("✅ [DB] Schema Checked.");
         }
         _initialized = true;
-        console.log("✅ [DB] Schema Checked.");
       }
     } catch (error) {
       console.error("🚨 [DB Connection Error]:", error);
@@ -833,10 +858,44 @@ export async function getExistingLectureNumbers(subject: string, doctorName: str
   return [...new Set(lectureNumbers)].sort((a, b) => a - b);
 }
 
-export async function deleteStudentFromDb(id: number) {
+/**
+ * Archives unique identifiers (`studentID`, `email`, `teacherUsername`, `googleId`) into
+ * non-unique `archived*` audit columns and clears the UNIQUE columns to `NULL` so another
+ * legitimate registration can reuse the freed `studentID` or `email` without violating UNIQUE constraints.
+ */
+export async function archiveAndReleaseStudentIdentifiers(
+  id: number,
+  extraSet: Partial<InsertStudent> = {}
+) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  return db.update(students).set({ deletedAt: new Date() }).where(eq(students.id, id));
+
+  const [existing] = await db.select().from(students).where(eq(students.id, id)).limit(1);
+  if (!existing) return null;
+
+  return db
+    .update(students)
+    .set({
+      archivedStudentID: existing.archivedStudentID ?? existing.studentID ?? null,
+      archivedEmail: existing.archivedEmail ?? existing.email ?? null,
+      archivedTeacherUsername:
+        existing.archivedTeacherUsername ?? existing.teacherUsername ?? null,
+      archivedGoogleId: existing.archivedGoogleId ?? existing.googleId ?? null,
+      studentID: null,
+      email: null,
+      teacherUsername: null,
+      googleId: null,
+      resetToken: null,
+      resetTokenExpiry: null,
+      ...extraSet,
+    })
+    .where(eq(students.id, id));
+}
+
+export async function deleteStudentFromDb(id: number) {
+  return archiveAndReleaseStudentIdentifiers(id, {
+    deletedAt: new Date(),
+  });
 }
 
 // -------------------- Notifications --------------------

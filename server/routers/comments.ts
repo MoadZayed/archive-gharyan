@@ -5,10 +5,15 @@ import { getDb, getStudentComments } from "../db.ts";
 import { comments, students, academicFiles } from "../../drizzle/schema.ts";
 import { eq, and, desc, asc, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import DOMPurify from "isomorphic-dompurify";
 
-function sanitizeCommentContent(raw: string): string {
-  return DOMPurify.sanitize(raw, { ALLOWED_TAGS: [], ALLOWED_ATTR: [] })
+/**
+ * Normalizes plain-text comment input WITHOUT HTML-encoding or tag-stripping.
+ * Comments are stored verbatim as plain text (stripping only unsafe ASCII control characters),
+ * and output escaping is handled exclusively by React JSX text rendering — preventing XSS
+ * without double-encoding characters such as `&`, `<`, or `>`.
+ */
+export function normalizePlainTextComment(raw: string): string {
+  return raw
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
     .trim();
 }
@@ -71,7 +76,7 @@ export const commentsRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
-      const cleanContent = sanitizeCommentContent(input.content);
+      const cleanContent = normalizePlainTextComment(input.content);
       if (!cleanContent) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "محتوى التعليق غير صالح" });
       }
@@ -108,7 +113,7 @@ export const commentsRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
-      const cleanContent = sanitizeCommentContent(input.content);
+      const cleanContent = normalizePlainTextComment(input.content);
       if (!cleanContent) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "محتوى الرد غير صالح" });
       }

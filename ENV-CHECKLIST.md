@@ -25,11 +25,8 @@
 | `B2_APPLICATION_KEY_ID` | معرّف مفتاح التطبيق (Key ID) المقيّد بـ bucket الملفات الأكاديمية في Backblaze B2. |
 | `B2_APPLICATION_KEY` | المفتاح السري للتطبيق (Application Key) الخاص بـ bucket الملفات الأكاديمية في Backblaze B2. |
 | `GEMINI_API_KEY` | مفتاح واجهة Google Gemini لتحليل وتلخيص الملفات الأكاديمية في الـ Worker. |
-| `SMTP_HOST` | عنوان خادم البريد الصادر لإرسال رسائل استعادة كلمة المرور. |
-| `SMTP_PORT` | رقم منفذ خادم البريد الصادر (مثل `587` لـ STARTTLS). |
-| `SMTP_SECURE` | تحديد استخدام اتصال TLS مباشر (`true` للمنفذ `465` أو `false` للمنفذ `587`). |
-| `SMTP_USER` | عنوان البريد الإلكتروني المُرسِل في خادم SMTP. |
-| `SMTP_PASS` | كلمة مرور التطبيق (App Password) الخاصة بحساب البريد في SMTP. |
+| `BREVO_API_KEY` | مفتاح واجهة Brevo Transactional Email HTTP API (عبر HTTPS المنفذ `443`) لإرسال رسائل استعادة كلمة المرور. |
+| `MAIL_FROM` | عنوان المرسِل الموثّق في Brevo لرسائل استعادة كلمة المرور (مثل `noreply@domain.com` أو `"GITA Platform" <noreply@domain.com>`). |
 | `GOOGLE_CLIENT_ID` | معرّف عميل Google OAuth لتسجيل الدخول عبر حساب Google (للطلبة فقط). |
 | `GOOGLE_CLIENT_SECRET` | السر الخاص بعميل Google OAuth في الخادم الخلفي لتبادل `code` والتحقق من `id_token`. |
 | `GOOGLE_REDIRECT_URI` | رابط إعادة التوجيه المسجّل في Google Cloud Console (مثال: `https://<backend-domain>/api/auth/google/callback`). |

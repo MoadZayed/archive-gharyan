@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { useTheme } from "@/contexts/ThemeContext";
 import { ShieldCheck, Loader2, Sun, Moon, Eye, EyeOff } from "lucide-react";
 import { motion } from "framer-motion";
+import { validatePasswordAgainstPolicy } from "@shared/authValidation";
 
 export default function ResetPassword() {
   const [, navigate] = useLocation();
@@ -31,8 +32,9 @@ export default function ResetPassword() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (password.length < 8) {
-      toast.error("كلمة المرور يجب أن تكون 8 أحرف على الأقل");
+    const passCheck = validatePasswordAgainstPolicy(password);
+    if (!passCheck.valid) {
+      toast.error(passCheck.message);
       return;
     }
     if (password !== confirmPassword) {

@@ -25,7 +25,7 @@ import {
   normalizeStudentIdInput,
   studentIdSchema,
   teacherUsernameSchema,
-  passwordMinSchema,
+  validatePasswordAgainstPolicy,
 } from "@shared/authValidation";
 
 const API_BASE = ((import.meta as any).env?.VITE_API_URL || "").replace(/\/+$/, "");
@@ -218,9 +218,9 @@ export default function Login() {
         });
       } catch {}
     } else {
-      const parsedPass = passwordMinSchema.safeParse(googlePassword);
-      if (!parsedPass.success) {
-        toast.error(parsedPass.error.issues[0]?.message || "كلمة المرور يجب أن تكون 8 أحرف على الأقل");
+      const passCheck = validatePasswordAgainstPolicy(googlePassword, { studentID: parsedId.data });
+      if (!passCheck.valid) {
+        toast.error(passCheck.message);
         return;
       }
       try {

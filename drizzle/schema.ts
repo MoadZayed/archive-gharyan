@@ -27,9 +27,13 @@ export type InsertUser = typeof users.$inferInsert;
  */
 export const students = mysqlTable('students', {
   id: int('id').primaryKey().autoincrement(),
-  studentID: varchar('studentID', { length: 50 }).unique(), // 8-digit string for students; NULL for professors
-  teacherUsername: varchar('teacherUsername', { length: 64 }).unique(), // Unique handle for professors; NULL for students
+  studentID: varchar('studentID', { length: 50 }).unique(), // 8-digit string for students; NULL for professors or archived/rejected accounts
+  teacherUsername: varchar('teacherUsername', { length: 64 }).unique(), // Unique handle for professors; NULL for students or archived accounts
   googleId: varchar('googleId', { length: 255 }).unique(), // Immutable Google OIDC `sub` (students only)
+  archivedStudentID: varchar('archivedStudentID', { length: 50 }), // Preserves original studentID after rejection/soft-delete so unique studentID is freed
+  archivedEmail: varchar('archivedEmail', { length: 320 }), // Preserves original email after rejection/soft-delete so unique email is freed
+  archivedTeacherUsername: varchar('archivedTeacherUsername', { length: 64 }), // Preserves original teacherUsername after soft-delete/rejection
+  archivedGoogleId: varchar('archivedGoogleId', { length: 255 }), // Preserves original googleId after soft-delete/rejection
   passwordHash: varchar('passwordHash', { length: 255 }),
   mustChangePassword: boolean("mustChangePassword").default(false).notNull(),
   fullName: varchar('fullName', { length: 255 }).notNull(),
