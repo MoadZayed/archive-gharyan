@@ -27,6 +27,7 @@
 | `GEMINI_API_KEY` | مفتاح واجهة Google Gemini لتحليل وتلخيص الملفات الأكاديمية في الـ Worker. |
 | `BREVO_API_KEY` | مفتاح واجهة Brevo Transactional Email HTTP API (عبر HTTPS المنفذ `443`) لإرسال رسائل استعادة كلمة المرور. |
 | `MAIL_FROM` | عنوان المرسِل الموثّق في Brevo لرسائل استعادة كلمة المرور (مثل `noreply@domain.com` أو `"GITA Platform" <noreply@domain.com>`). |
+| `MAIL_DAILY_LIMIT` | اختياري: السقف اليومي العام لعدد رسائل البريد الصادرة في اليوم (الافتراضي `200`). |
 | `GOOGLE_CLIENT_ID` | معرّف عميل Google OAuth لتسجيل الدخول عبر حساب Google (للطلبة فقط). |
 | `GOOGLE_CLIENT_SECRET` | السر الخاص بعميل Google OAuth في الخادم الخلفي لتبادل `code` والتحقق من `id_token`. |
 | `GOOGLE_REDIRECT_URI` | رابط إعادة التوجيه المسجّل في Google Cloud Console (مثال: `https://<backend-domain>/api/auth/google/callback`). |

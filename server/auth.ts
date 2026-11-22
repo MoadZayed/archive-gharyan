@@ -64,7 +64,8 @@ export function generateToken(
   role: string = "student",
   expiresIn: string = "180d",
   moderatorPermissions?: string | null,
-  isModerator: boolean = false
+  isModerator: boolean = false,
+  issuedAtMs: number = Date.now()
 ): string {
   const payload: any = {
     studentID,
@@ -73,6 +74,7 @@ export function generateToken(
     isModerator,
     purpose: "session",
     aud: "student",
+    iatMs: issuedAtMs,
   };
   if (moderatorPermissions) {
     payload.moderatorPermissions = moderatorPermissions;
@@ -86,7 +88,15 @@ export function generateToken(
  */
 export function verifyToken(
   token: string
-): { studentID: string; studentDbId: number; role: string; moderatorPermissions?: string; isModerator: boolean } | null {
+): {
+  studentID: string;
+  studentDbId: number;
+  role: string;
+  moderatorPermissions?: string;
+  isModerator: boolean;
+  iat?: number;
+  iatMs?: number;
+} | null {
   try {
     const result = jwt.verify(token, JWT_SECRET_SAFE) as any;
     if (
@@ -105,6 +115,8 @@ export function verifyToken(
       role: result.role || "student",
       moderatorPermissions: result.moderatorPermissions || null,
       isModerator: result.isModerator || false,
+      iat: typeof result.iat === "number" ? result.iat : undefined,
+      iatMs: typeof result.iatMs === "number" ? result.iatMs : undefined,
     };
   } catch {
     return null;

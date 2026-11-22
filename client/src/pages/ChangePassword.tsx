@@ -11,13 +11,16 @@ import { validatePasswordAgainstPolicy } from "@shared/authValidation";
 
 export default function ChangePassword() {
   const [, navigate] = useLocation();
-  const { user, refresh } = useAuth({ redirectOnUnauthenticated: true });
+  const { user, login, refresh } = useAuth({ redirectOnUnauthenticated: true });
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
   const changeMutation = trpc.auth.changePassword.useMutation({
-    onSuccess: async () => {
+    onSuccess: async (data) => {
+      if (data?.token) {
+        await login(data.token);
+      }
       toast.success("تم تعيين كلمة المرور الجديدة بنجاح");
       await refresh();
       if (user?.role === "professor") {

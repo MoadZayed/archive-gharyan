@@ -280,6 +280,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
             archivedTeacherUsername: null,
             archivedGoogleId: null,
             passwordHash: null,
+            passwordChangedAt: null,
             mustChangePassword: false,
             fullName: "",
             role: "student",
@@ -1105,8 +1106,8 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
       expect(netErrRes.status).toBe(200);
       expect(netErrRes.body?.result?.data?.json?.message).toBe(genericMsg);
 
-      // Also verify the reset link token extracted from Brevo payload works on resetPassword
-      // (and rejects common password & studentID before accepting a valid simple passphrase)
+      // Extract fresh reset token for resetPassword verification (reset rate buckets so hourly 3/email cap doesn't mask this sub-check)
+      resetAuthRateLimitBuckets();
       const resetTokenMatch = recordedRequests[0].body.textContent.match(/token=([^\s]+)/);
       expect(resetTokenMatch?.[1]).toBeTruthy();
       const freshResetTokenRes = await (async () => {
@@ -1398,6 +1399,344 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
       expect(shouldRunLegacySchemaSql()).toBe(true);
     } finally {
       process.env.NODE_ENV = prevEnv;
+    }
+  });
+
+  // Test 16: Updated rate limits (register=60/15m IP, Google=120/15m IP, forgotPassword=10/IP + 3/email/hour + configurable global daily cap)
+  it("16) يطبّق حدود register=60 وGoogle=120 وforgotPassword (10/IP و3/إيميل/ساعة وسقف يومي قابل للضبط) برد عام لا يكشف شيئاً", async () => {
+    const {
+      REGISTER_IP_MAX,
+      DEFAULT_MAIL_DAILY_LIMIT,
+      getMailDailyLimit,
+    } = await import("../_core/authRateLimit");
+
+    expect(REGISTER_IP_MAX).toBe(60);
+    expect(DEFAULT_MAIL_DAILY_LIMIT).toBe(200);
+    const prevDailyEnv = process.env.MAIL_DAILY_LIMIT;
+    delete process.env.MAIL_DAILY_LIMIT;
+    expect(getMailDailyLimit()).toBe(200);
+
+    // Check Google OAuth route exposes 120/15m rate limit header
+    const gStartRes = await fetch(`${baseUrl}/api/auth/google/start`, { redirect: "manual" });
+    expect(gStartRes.headers.get("ratelimit-limit")).toBe("120");
+
+    // Seed 12 students with distinct emails in mock DB for forgotPassword rate-limit testing
+    const seededEmails: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      const email = `fp.rate.${i}@gu.edu.ly`;
+      seededEmails.push(email);
+      studentsTable.push({
+        id: nextStudentId++,
+        studentID: `202691${String(i).padStart(2, "0")}`,
+        teacherUsername: null,
+        googleId: null,
+        archivedStudentID: null,
+        archivedEmail: null,
+        archivedTeacherUsername: null,
+        archivedGoogleId: null,
+        passwordHash: "dummy",
+        passwordChangedAt: null,
+        mustChangePassword: false,
+        fullName: `طالب ${i}`,
+        role: "student",
+        isModerator: false,
+        moderatorPermissions: null,
+        email,
+        verificationStatus: "VERIFIED",
+        registrationStatus: "approved",
+        isApproved: true,
+        isAccountLocked: false,
+        deletedAt: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+    }
+
+    const originalFetch = globalThis.fetch;
+    let brevoSendCount = 0;
+    try {
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("https://api.brevo.com/")) {
+          brevoSendCount++;
+          return new Response(JSON.stringify({ messageId: `<fp-${brevoSendCount}>` }), { status: 201 });
+        }
+        return originalFetch(input, init);
+      }) as typeof fetch;
+
+      const EXPECTED_GENERIC = "إذا كان البريد مسجلاً لدينا، ستصلك رسالة الاستعادة قريباً.";
+
+      // 16a. Per-email hourly cap (3 / hour): 4 requests from 4 DIFFERENT IPs for SAME existing email -> 3 sent, 4th suppressed with identical generic 200
+      resetAuthRateLimitBuckets();
+      brevoSendCount = 0;
+      for (let i = 1; i <= 4; i++) {
+        const r = await trpcPost(
+          "auth.forgotPassword",
+          { email: seededEmails[0] },
+          { "X-Forwarded-For": `198.51.100.${i}` }
+        );
+        expect(r.status).toBe(200);
+        expect(r.body?.result?.data?.json?.message).toBe(EXPECTED_GENERIC);
+      }
+      expect(brevoSendCount).toBe(3);
+
+      // Same 4 requests for a NON-EXISTING email return the exact same generic 200 and 0 Brevo calls
+      for (let i = 1; i <= 4; i++) {
+        const r = await trpcPost(
+          "auth.forgotPassword",
+          { email: "does-not-exist@gu.edu.ly" },
+          { "X-Forwarded-For": `198.51.100.${20 + i}` }
+        );
+        expect(r.status).toBe(200);
+        expect(r.body?.result?.data?.json?.message).toBe(EXPECTED_GENERIC);
+      }
+      expect(brevoSendCount).toBe(3);
+
+      // 16b. Per-IP cap (10 / 15m): 11 requests from ONE IP for 11 distinct existing emails -> strictly 10 sent, 11th suppressed with generic 200
+      resetAuthRateLimitBuckets();
+      brevoSendCount = 0;
+      for (let i = 0; i < 11; i++) {
+        const r = await trpcPost(
+          "auth.forgotPassword",
+          { email: seededEmails[i] },
+          { "X-Forwarded-For": "203.0.113.55" }
+        );
+        expect(r.status).toBe(200);
+        expect(r.body?.result?.data?.json?.message).toBe(EXPECTED_GENERIC);
+      }
+      expect(brevoSendCount).toBe(10);
+
+      // 16c. Global daily cap via MAIL_DAILY_LIMIT=2: 3 distinct IPs + 3 distinct emails -> strictly 2 sent, 3rd suppressed with generic 200
+      resetAuthRateLimitBuckets();
+      brevoSendCount = 0;
+      process.env.MAIL_DAILY_LIMIT = "2";
+      expect(getMailDailyLimit()).toBe(2);
+      for (let i = 0; i < 3; i++) {
+        const r = await trpcPost(
+          "auth.forgotPassword",
+          { email: seededEmails[i] },
+          { "X-Forwarded-For": `192.0.2.${10 + i}` }
+        );
+        expect(r.status).toBe(200);
+        expect(r.body?.result?.data?.json?.message).toBe(EXPECTED_GENERIC);
+      }
+      expect(brevoSendCount).toBe(2);
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (prevDailyEnv === undefined) delete process.env.MAIL_DAILY_LIMIT;
+      else process.env.MAIL_DAILY_LIMIT = prevDailyEnv;
+    }
+  });
+
+  // Test 17: Alternating auth.login & auth.loginStudent share the exact same IP+studentID rate-limit bucket (6 fails -> 7th is 429)
+  it("17) 6 محاولات فاشلة مبدّلة بين auth.login وauth.loginStudent لنفس IP+studentID، والسابعة تُحظر بـ 429", async () => {
+    const ipHeader = { "X-Forwarded-For": "198.51.100.77" };
+    const routes = [
+      "auth.login",
+      "auth.loginStudent",
+      "auth.login",
+      "auth.loginStudent",
+      "auth.login",
+      "auth.loginStudent",
+    ] as const;
+
+    for (let i = 0; i < routes.length; i++) {
+      const r = await trpcPost(
+        routes[i],
+        { studentID: i % 2 === 0 ? "01234567" : "٠١٢٣٤٥٦٧", password: "wrong-pass-attempt" },
+        ipHeader
+      );
+      expect(r.status).toBe(401);
+    }
+
+    // 7th attempt — even with the CORRECT password — MUST be blocked with HTTP 429!
+    const seventh = await trpcPost(
+      "auth.loginStudent",
+      { studentID: "01234567", password: "gharyan-library-notes" },
+      ipHeader
+    );
+    expect(seventh.status).toBe(429);
+  });
+
+  // Test 18: auth.updateEmail & auth.changePassword require currentPassword; passwordChangedAt revokes pre-change JWT with 401
+  it("18) updateEmail وchangePassword يشترطان كلمة المرور الحالية، وأي توكن أُصدر قبل passwordChangedAt يُرفض بـ 401", async () => {
+    const loginBefore = await trpcPost("auth.loginStudent", {
+      studentID: "20267711",
+      password: "my-personal-gharyan-pass",
+    });
+    expect(loginBefore.status).toBe(200);
+    const oldToken: string = loginBefore.body?.result?.data?.json?.token;
+
+    // 18a. updateEmail WITHOUT currentPassword -> 400
+    const noPassEmail = await trpcPost(
+      "auth.updateEmail",
+      { email: "new.email@gu.edu.ly" },
+      { Authorization: `Bearer ${oldToken}` }
+    );
+    expect(noPassEmail.status).toBe(400);
+
+    // 18b. updateEmail with WRONG currentPassword -> 401
+    const wrongPassEmail = await trpcPost(
+      "auth.updateEmail",
+      { email: "new.email@gu.edu.ly", currentPassword: "wrong-password-here" },
+      { Authorization: `Bearer ${oldToken}` }
+    );
+    expect(wrongPassEmail.status).toBe(401);
+
+    // 18c. updateEmail with CORRECT currentPassword -> 200
+    const okEmail = await trpcPost(
+      "auth.updateEmail",
+      { email: "verified.new@gu.edu.ly", currentPassword: "my-personal-gharyan-pass" },
+      { Authorization: `Bearer ${oldToken}` }
+    );
+    expect(okEmail.status).toBe(200);
+
+    // 18d. changePassword with WRONG currentPassword -> 401
+    const wrongChange = await trpcPost(
+      "auth.changePassword",
+      { currentPassword: "wrong-password-here", newPassword: "second-personal-phrase" },
+      { Authorization: `Bearer ${oldToken}` }
+    );
+    expect(wrongChange.status).toBe(401);
+
+    // Ensure at least 5ms elapse before changing password so oldToken.iatMs < passwordChangedAt
+    await new Promise((r) => setTimeout(r, 10));
+
+    // 18e. changePassword with CORRECT currentPassword -> 200 + updates passwordChangedAt + returns newToken
+    const okChange = await trpcPost(
+      "auth.changePassword",
+      { currentPassword: "my-personal-gharyan-pass", newPassword: "second-personal-phrase" },
+      { Authorization: `Bearer ${oldToken}` }
+    );
+    expect(okChange.status).toBe(200);
+    const newToken: string = okChange.body?.result?.data?.json?.token;
+    expect(newToken).toBeTruthy();
+
+    // 18f. OLD token issued BEFORE passwordChangedAt MUST be rejected with HTTP 401!
+    const oldTokenOnProtected = await trpcPost(
+      "comments.create",
+      { fileId: 1, content: "محاولة بتوكن قديم" },
+      { Authorization: `Bearer ${oldToken}` }
+    );
+    expect(oldTokenOnProtected.status).toBe(401);
+
+    const oldTokenOnUpdateEmail = await trpcPost(
+      "auth.updateEmail",
+      { email: "another@gu.edu.ly", currentPassword: "second-personal-phrase" },
+      { Authorization: `Bearer ${oldToken}` }
+    );
+    expect(oldTokenOnUpdateEmail.status).toBe(401);
+
+    // auth.me with oldToken treats session as revoked (returns null)
+    const oldTokenMe = await trpcGet("auth.me", undefined, { Authorization: `Bearer ${oldToken}` });
+    expect(oldTokenMe.status).toBe(200);
+    expect(oldTokenMe.body?.result?.data?.json).toBeNull();
+
+    // 18g. NEW token issued AFTER passwordChangedAt works normally (200)
+    const newTokenOnProtected = await trpcPost(
+      "comments.create",
+      { fileId: 1, content: "تعليق بالتوكن الجديد بعد التغيير" },
+      { Authorization: `Bearer ${newToken}` }
+    );
+    expect(newTokenOnProtected.status).toBe(200);
+  });
+
+  // Test 19: Google Sheets valueInputOption=RAW + Formula Injection Neutralization in Sheets & XLSX
+  it("19) يرسل صف Google Sheets بخيار valueInputOption=RAW ويحيّد حقن الصيغ (= + - @ tab CR) في Sheets وXLSX", async () => {
+    const zlib = await import("node:zlib");
+    const {
+      appendStudentToGoogleSheet,
+      buildStudentsXlsxBuffer,
+      neutralizeSpreadsheetCell,
+    } = await import("../studentExport");
+
+    expect(neutralizeSpreadsheetCell('=HYPERLINK("http://x","y")')).toBe('\'=HYPERLINK("http://x","y")');
+    expect(neutralizeSpreadsheetCell("=1+1")).toBe("'=1+1");
+    expect(neutralizeSpreadsheetCell("+SUM(1,2)")).toBe("'+SUM(1,2)");
+    expect(neutralizeSpreadsheetCell("-2+3")).toBe("'-2+3");
+    expect(neutralizeSpreadsheetCell("@SUM(A1)")).toBe("'@SUM(A1)");
+    expect(neutralizeSpreadsheetCell("\t=1+1")).toBe("'\t=1+1");
+    expect(neutralizeSpreadsheetCell("\r=1+1")).toBe("'\r=1+1");
+    expect(neutralizeSpreadsheetCell("طالب عادي")).toBe("طالب عادي");
+
+    const prevSheetId = process.env.GOOGLE_SHEET_ID;
+    process.env.GOOGLE_SHEET_ID = "test-sheet-id-123";
+    const capturedCalls: Array<{ url: string; body: any }> = [];
+    try {
+      const mockFetch = (async (url: any, init?: any) => {
+        capturedCalls.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+        return new Response(JSON.stringify({ updates: { updatedRows: 1 } }), { status: 200 });
+      }) as typeof fetch;
+
+      const row1 = {
+        id: 101,
+        fullName: '=HYPERLINK("http://x","y")',
+        studentID: "20261234",
+        email: "formula1@gu.edu.ly",
+        major: "تقنية المعلومات",
+        createdAt: "2026-11-22T00:00:00.000Z",
+      };
+      const row2 = {
+        id: 102,
+        fullName: "=1+1",
+        studentID: "20261235",
+        email: "formula2@gu.edu.ly",
+        major: "تقنية المعلومات",
+        createdAt: "2026-11-22T00:00:00.000Z",
+      };
+
+      expect(await appendStudentToGoogleSheet(row1, { accessTokenOverride: "tok", fetchImpl: mockFetch })).toBe(true);
+      expect(await appendStudentToGoogleSheet(row2, { accessTokenOverride: "tok", fetchImpl: mockFetch })).toBe(true);
+
+      expect(capturedCalls.length).toBe(2);
+      // MUST use valueInputOption=RAW (never USER_ENTERED)
+      expect(capturedCalls[0].url).toContain(":append?valueInputOption=RAW");
+      expect(capturedCalls[0].url).not.toContain("USER_ENTERED");
+      expect(capturedCalls[0].body.values[0][1]).toBe('\'=HYPERLINK("http://x","y")');
+      expect(capturedCalls[1].body.values[0][1]).toBe("'=1+1");
+
+      // Verify XLSX buffer stores explicit inlineStr cells AND neutralizes all dangerous prefixes
+      const xlsxBuf = buildStudentsXlsxBuffer([
+        row1,
+        row2,
+        {
+          id: 103,
+          fullName: "+1+2",
+          studentID: "20261236",
+          email: "-test@gu.edu.ly",
+          major: "@SUM(A1)",
+          createdAt: "\t2026-11-22",
+        },
+      ]);
+
+      // Extract xl/worksheets/sheet1.xml from the generated ZIP buffer
+      let offset = 0;
+      let sheetXml = "";
+      while (offset + 30 <= xlsxBuf.length && xlsxBuf.readUInt32LE(offset) === 0x04034b50) {
+        const compSize = xlsxBuf.readUInt32LE(offset + 18);
+        const nameLen = xlsxBuf.readUInt16LE(offset + 26);
+        const extraLen = xlsxBuf.readUInt16LE(offset + 28);
+        const name = xlsxBuf.subarray(offset + 30, offset + 30 + nameLen).toString("utf8");
+        const dataStart = offset + 30 + nameLen + extraLen;
+        const compressed = xlsxBuf.subarray(dataStart, dataStart + compSize);
+        if (name === "xl/worksheets/sheet1.xml") {
+          sheetXml = zlib.inflateRawSync(compressed).toString("utf8");
+          break;
+        }
+        offset = dataStart + compSize;
+      }
+
+      expect(sheetXml).toContain('t="inlineStr"');
+      expect(sheetXml).not.toContain("<f>");
+      expect(sheetXml).toContain("&apos;=HYPERLINK(&quot;http://x&quot;,&quot;y&quot;)");
+      expect(sheetXml).toContain("&apos;=1+1");
+      expect(sheetXml).toContain("&apos;+1+2");
+      expect(sheetXml).toContain("&apos;-test@gu.edu.ly");
+      expect(sheetXml).toContain("&apos;@SUM(A1)");
+      expect(sheetXml).toContain("&apos;\t2026-11-22");
+    } finally {
+      if (prevSheetId === undefined) delete process.env.GOOGLE_SHEET_ID;
+      else process.env.GOOGLE_SHEET_ID = prevSheetId;
     }
   });
 });

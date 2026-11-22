@@ -41,7 +41,7 @@ function getCallerRoleFromRequest(req: Request): string | null {
 export function registerOAuthRoutes(app: Express) {
   const googleAuthLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 30,
+    max: 120,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: "محاولات كثيرة جداً، حاول مرة أخرى بعد 15 دقيقة" },

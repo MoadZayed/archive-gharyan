@@ -136,7 +136,11 @@ import {
   adminProcedure,
   moderatorProcedure,
 } from "./_core/procedures";
-import { getClientIp } from "./_core/authRateLimit";
+import {
+  getClientIp,
+  consumeForgotPasswordRequestLimits,
+  tryConsumeGlobalDailyEmailQuota,
+} from "./_core/authRateLimit";
 
 const STUDENT_INVALID_CREDENTIALS_MSG = "رقم القيد أو كلمة المرور غير صحيحة";
 const ADMIN_INVALID_CREDENTIALS_MSG = "بيانات الدخول غير صحيحة";
@@ -151,6 +155,130 @@ function assertPasswordMatchesPolicy(
   if (!result.valid) {
     throw new TRPCError({ code: "BAD_REQUEST", message: result.message });
   }
+}
+
+async function executeStudentRegistration(input: {
+  studentID: string;
+  fullName: string;
+  email?: string;
+  password: string;
+}) {
+  assertPasswordMatchesPolicy(input.password, { studentID: input.studentID });
+
+  const existing = await getStudentByID(input.studentID);
+  if (existing) throw new TRPCError({ code: "CONFLICT", message: "رقم القيد مسجل مسبقاً" });
+  const existingEmail = input.email ? await getStudentByEmail(input.email) : null;
+  if (existingEmail) throw new TRPCError({ code: "CONFLICT", message: "البريد الإلكتروني مسجل مسبقاً" });
+
+  const passwordHash = await hashPassword(input.password);
+  // Role is strictly server-enforced as "student"; starts as pending until admin approval
+  await createStudent(
+    input.studentID,
+    passwordHash,
+    sanitize(input.fullName),
+    null,
+    null,
+    "student",
+    input.email ? sanitize(input.email) : null,
+    {
+      teacherUsername: null,
+      mustChangePassword: false,
+      registrationStatus: "pending",
+      verificationStatus: "PENDING",
+      isApproved: false,
+    }
+  );
+  const student = await getStudentByID(input.studentID);
+  if (!student) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: GENERIC_SERVER_ERROR_MSG });
+
+  const db_inst = await getDb();
+  if (db_inst) {
+    await db_inst.insert(adminNotifications).values({
+      type: "NEW_STUDENT",
+      title: "طالب جديد ينتظر المراجعة",
+      message: `انضم الطالب ${sanitize(input.fullName)} (${input.studentID}) للمنصة وهو بانتظار الاعتماد.`,
+      referenceId: student.id.toString(),
+    });
+  }
+
+  try {
+    const safeRow = toSafeStudentExportRow(student);
+    void appendStudentToGoogleSheet(safeRow).catch((sheetErr) => {
+      console.error("⚠️ [GoogleSheet] Unhandled background error:", sheetErr);
+    });
+  } catch (syncErr) {
+    console.error("⚠️ [GoogleSheet] Failed to schedule background sync:", syncErr);
+  }
+
+  return {
+    success: true,
+    message: "تم إرسال طلب التسجيل بنجاح، يرجى انتظار موافقة الإدارة لاعتماد كافة الصلاحيات.",
+  };
+}
+
+async function executeStudentLogin(input: { studentID: string; password: string }) {
+  const student = await getStudentByID(input.studentID);
+  if (!student || student.role === "professor" || student.role === "admin") {
+    await verifyPassword(input.password, DUMMY_BCRYPT_HASH);
+    throw new TRPCError({ code: "UNAUTHORIZED", message: STUDENT_INVALID_CREDENTIALS_MSG });
+  }
+
+  const valid = student.passwordHash
+    ? await verifyPassword(input.password, student.passwordHash)
+    : (await verifyPassword(input.password, DUMMY_BCRYPT_HASH)) && false;
+
+  if (!valid) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: STUDENT_INVALID_CREDENTIALS_MSG });
+  }
+
+  if (student.registrationStatus === "rejected") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `تم رفض طلب تسجيلك: ${student.rejectionReason || "بدون سبب مسجل"}`,
+    });
+  }
+  if (student.registrationStatus === "suspended") {
+    throw new TRPCError({ code: "FORBIDDEN", message: "تم تعليق حسابك، يرجى التواصل مع الإدارة" });
+  }
+
+  await updateStudent(student.id, {
+    lastInteractionAt: new Date(),
+    lastLoginAt: new Date(),
+  });
+
+  const emailVal = (student.email || "").trim().toLowerCase();
+  const requiresEmailUpdate =
+    !emailVal ||
+    emailVal.endsWith("@placeholder.local") ||
+    emailVal.endsWith("@temp.local") ||
+    emailVal.endsWith("@example.com");
+
+  return {
+    success: true,
+    token: generateToken(
+      student.studentID!,
+      student.id,
+      student.role,
+      "180d",
+      student.moderatorPermissions,
+      student.isModerator
+    ),
+    requiresEmailUpdate,
+    mustChangePassword: Boolean(student.mustChangePassword),
+    student: {
+      id: student.id,
+      studentID: student.studentID,
+      fullName: student.fullName,
+      role: student.role,
+      registrationStatus: student.registrationStatus,
+      verificationStatus: student.verificationStatus,
+      isAdmin: false,
+      moderatorPermissions: student.moderatorPermissions || null,
+      isModerator: student.isModerator,
+      requiresEmailUpdate,
+      mustChangePassword: Boolean(student.mustChangePassword),
+    },
+  };
 }
 
 function rethrowOrWrapServerError(tag: string, err: unknown): never {
@@ -187,6 +315,7 @@ export const authRouter = router({
       return { success: true };
     }),
 
+  // Legacy alias: delegates strictly to `executeStudentRegistration` and shares the exact same rate-limit bucket as `auth.registerStudent`
   register: publicProcedure
     .input(
       z
@@ -208,58 +337,7 @@ export const authRouter = router({
             message: "لا يُسمح باختيار هذا الدور من مسار تسجيل الطلبة",
           });
         }
-
-        assertPasswordMatchesPolicy(input.password, { studentID: input.studentID });
-
-        const existing = await getStudentByID(input.studentID);
-        if (existing) throw new TRPCError({ code: "CONFLICT", message: "رقم القيد مسجل مسبقاً" });
-        const existingEmail = input.email ? await getStudentByEmail(input.email) : null;
-        if (existingEmail) throw new TRPCError({ code: "CONFLICT", message: "البريد الإلكتروني مسجل مسبقاً" });
-
-        const passwordHash = await hashPassword(input.password);
-        // Role is strictly server-enforced as "student"; starts as pending until admin approval
-        await createStudent(
-          input.studentID,
-          passwordHash,
-          sanitize(input.fullName),
-          null,
-          null,
-          "student",
-          input.email ? sanitize(input.email) : null,
-          {
-            teacherUsername: null,
-            mustChangePassword: false,
-            registrationStatus: "pending",
-            verificationStatus: "PENDING",
-            isApproved: false,
-          }
-        );
-        const student = await getStudentByID(input.studentID);
-        if (!student) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: GENERIC_SERVER_ERROR_MSG });
-
-        const db_inst = await getDb();
-        if (db_inst) {
-          await db_inst.insert(adminNotifications).values({
-            type: "NEW_STUDENT",
-            title: "طالب جديد ينتظر المراجعة",
-            message: `انضم الطالب ${sanitize(input.fullName)} (${input.studentID}) للمنصة وهو بانتظار الاعتماد.`,
-            referenceId: student.id.toString(),
-          });
-        }
-
-        try {
-          const safeRow = toSafeStudentExportRow(student);
-          void appendStudentToGoogleSheet(safeRow).catch((sheetErr) => {
-            console.error("⚠️ [GoogleSheet] Unhandled background error:", sheetErr);
-          });
-        } catch (syncErr) {
-          console.error("⚠️ [GoogleSheet] Failed to schedule background sync:", syncErr);
-        }
-
-        return {
-          success: true,
-          message: "تم إرسال طلب التسجيل بنجاح، يرجى انتظار موافقة الإدارة لاعتماد كافة الصلاحيات.",
-        };
+        return await executeStudentRegistration(input);
       } catch (err) {
         rethrowOrWrapServerError("auth.register", err);
       }
@@ -278,56 +356,7 @@ export const authRouter = router({
     )
     .mutation(async ({ input }) => {
       try {
-        assertPasswordMatchesPolicy(input.password, { studentID: input.studentID });
-
-        const existing = await getStudentByID(input.studentID);
-        if (existing) throw new TRPCError({ code: "CONFLICT", message: "رقم القيد مسجل مسبقاً" });
-        const existingEmail = input.email ? await getStudentByEmail(input.email) : null;
-        if (existingEmail) throw new TRPCError({ code: "CONFLICT", message: "البريد الإلكتروني مسجل مسبقاً" });
-
-        const passwordHash = await hashPassword(input.password);
-        await createStudent(
-          input.studentID,
-          passwordHash,
-          sanitize(input.fullName),
-          null,
-          null,
-          "student",
-          input.email ? sanitize(input.email) : null,
-          {
-            teacherUsername: null,
-            mustChangePassword: false,
-            registrationStatus: "pending",
-            verificationStatus: "PENDING",
-            isApproved: false,
-          }
-        );
-        const student = await getStudentByID(input.studentID);
-        if (!student) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: GENERIC_SERVER_ERROR_MSG });
-
-        const db_inst = await getDb();
-        if (db_inst) {
-          await db_inst.insert(adminNotifications).values({
-            type: "NEW_STUDENT",
-            title: "طالب جديد ينتظر المراجعة",
-            message: `انضم الطالب ${sanitize(input.fullName)} (${input.studentID}) للمنصة وهو بانتظار الاعتماد.`,
-            referenceId: student.id.toString(),
-          });
-        }
-
-        try {
-          const safeRow = toSafeStudentExportRow(student);
-          void appendStudentToGoogleSheet(safeRow).catch((sheetErr) => {
-            console.error("⚠️ [GoogleSheet] Unhandled background error:", sheetErr);
-          });
-        } catch (syncErr) {
-          console.error("⚠️ [GoogleSheet] Failed to schedule background sync:", syncErr);
-        }
-
-        return {
-          success: true,
-          message: "تم إرسال طلب التسجيل بنجاح، يرجى انتظار موافقة الإدارة لاعتماد كافة الصلاحيات.",
-        };
+        return await executeStudentRegistration(input);
       } catch (err) {
         rethrowOrWrapServerError("auth.registerStudent", err);
       }
@@ -444,9 +473,18 @@ export const authRouter = router({
 
   forgotPassword: publicProcedure
     .input(z.object({ email: z.string().trim().email("يجب إدخال بريد إلكتروني صحيح") }).strict())
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       try {
         const normalizedEmail = input.email.trim().toLowerCase();
+
+        // Non-enumerating rate limits (10 / 15m per IP + 3 / hour per email):
+        // evaluated BEFORE DB lookup and ALWAYS return the exact same generic response.
+        const rateLimitRes = consumeForgotPasswordRequestLimits(ctx.req, normalizedEmail);
+        if (!rateLimitRes.allowed) {
+          console.warn(`⚠️ [auth.forgotPassword] Suppressed email dispatch (${rateLimitRes.reason}); returning generic response.`);
+          return { success: true, message: FORGOT_PASSWORD_GENERIC_MSG };
+        }
+
         const student = await getStudentByEmail(normalizedEmail);
         if (
           !student ||
@@ -461,6 +499,15 @@ export const authRouter = router({
         const frontendUrl = process.env.FRONTEND_URL?.trim();
         if (!frontendUrl) {
           console.error("⚠️ [auth.forgotPassword] FRONTEND_URL is not configured; returning generic response.");
+          return { success: true, message: FORGOT_PASSWORD_GENERIC_MSG };
+        }
+
+        // Global daily transactional email cap (configurable via MAIL_DAILY_LIMIT, default 200/day)
+        const dailyQuota = tryConsumeGlobalDailyEmailQuota();
+        if (!dailyQuota.allowed) {
+          console.warn(
+            `⚠️ [auth.forgotPassword] Global daily email cap reached (${dailyQuota.count}/${dailyQuota.limit}); returning generic response.`
+          );
           return { success: true, message: FORGOT_PASSWORD_GENERIC_MSG };
         }
 
@@ -521,11 +568,13 @@ export const authRouter = router({
         });
 
         const passwordHash = await hashPassword(input.newPassword);
-        // Single-use enforcement: atomically match resetToken hash and clear it
+        const changedAt = new Date();
+        // Single-use enforcement: atomically match resetToken hash, clear it, and record passwordChangedAt
         const updateRes = await db
           .update(students)
           .set({
             passwordHash,
+            passwordChangedAt: changedAt,
             mustChangePassword: false,
             resetToken: null,
             resetTokenExpiry: null,
@@ -542,63 +591,12 @@ export const authRouter = router({
       }
     }),
 
+  // Legacy alias: delegates strictly to `executeStudentLogin` and shares the exact same rate-limit keys as `auth.loginStudent`
   login: publicProcedure
     .input(z.object({ studentID: studentIdSchema, password: z.string().min(1) }).strict())
     .mutation(async ({ input }) => {
       try {
-        const student = await getStudentByID(input.studentID);
-        if (!student || student.role === "professor" || student.role === "admin") {
-          await verifyPassword(input.password, DUMMY_BCRYPT_HASH);
-          throw new TRPCError({ code: "UNAUTHORIZED", message: STUDENT_INVALID_CREDENTIALS_MSG });
-        }
-
-        const valid = student.passwordHash
-          ? await verifyPassword(input.password, student.passwordHash)
-          : (await verifyPassword(input.password, DUMMY_BCRYPT_HASH)) && false;
-
-        if (!valid) {
-          throw new TRPCError({ code: "UNAUTHORIZED", message: STUDENT_INVALID_CREDENTIALS_MSG });
-        }
-
-        const regStatus = (student as any).registrationStatus;
-        if (regStatus === "rejected") {
-          throw new TRPCError({ code: "FORBIDDEN", message: `تم رفض طلب تسجيلك: ${(student as any).rejectionReason || "بدون سبب مسجل"}` });
-        }
-        if (regStatus === "suspended") {
-          throw new TRPCError({ code: "FORBIDDEN", message: "تم تعليق حسابك، يرجى التواصل مع الإدارة" });
-        }
-
-        await updateStudent(student.id, {
-          lastInteractionAt: new Date(),
-          lastLoginAt: new Date(),
-        });
-
-        const emailVal = (student.email || "").trim().toLowerCase();
-        const requiresEmailUpdate =
-          !emailVal ||
-          emailVal.endsWith("@placeholder.local") ||
-          emailVal.endsWith("@temp.local") ||
-          emailVal.endsWith("@example.com");
-
-        return {
-          success: true,
-          token: generateToken(student.studentID!, student.id, student.role, "180d", student.moderatorPermissions, student.isModerator),
-          requiresEmailUpdate,
-          mustChangePassword: Boolean(student.mustChangePassword),
-          student: {
-            id: student.id,
-            studentID: student.studentID,
-            fullName: student.fullName,
-            role: student.role,
-            registrationStatus: student.registrationStatus,
-            verificationStatus: student.verificationStatus,
-            isAdmin: false,
-            moderatorPermissions: student.moderatorPermissions || null,
-            isModerator: student.isModerator,
-            requiresEmailUpdate,
-            mustChangePassword: Boolean(student.mustChangePassword),
-          },
-        };
+        return await executeStudentLogin(input);
       } catch (err) {
         rethrowOrWrapServerError("auth.login", err);
       }
@@ -608,58 +606,7 @@ export const authRouter = router({
     .input(z.object({ studentID: studentIdSchema, password: z.string().min(1) }).strict())
     .mutation(async ({ input }) => {
       try {
-        const student = await getStudentByID(input.studentID);
-        if (!student || student.role === "professor" || student.role === "admin") {
-          await verifyPassword(input.password, DUMMY_BCRYPT_HASH);
-          throw new TRPCError({ code: "UNAUTHORIZED", message: STUDENT_INVALID_CREDENTIALS_MSG });
-        }
-
-        const valid = student.passwordHash
-          ? await verifyPassword(input.password, student.passwordHash)
-          : (await verifyPassword(input.password, DUMMY_BCRYPT_HASH)) && false;
-
-        if (!valid) {
-          throw new TRPCError({ code: "UNAUTHORIZED", message: STUDENT_INVALID_CREDENTIALS_MSG });
-        }
-
-        if (student.registrationStatus === "rejected") {
-          throw new TRPCError({ code: "FORBIDDEN", message: `تم رفض طلب تسجيلك: ${student.rejectionReason || "بدون سبب مسجل"}` });
-        }
-        if (student.registrationStatus === "suspended") {
-          throw new TRPCError({ code: "FORBIDDEN", message: "تم تعليق حسابك، يرجى التواصل مع الإدارة" });
-        }
-
-        await updateStudent(student.id, {
-          lastInteractionAt: new Date(),
-          lastLoginAt: new Date(),
-        });
-
-        const emailVal = (student.email || "").trim().toLowerCase();
-        const requiresEmailUpdate =
-          !emailVal ||
-          emailVal.endsWith("@placeholder.local") ||
-          emailVal.endsWith("@temp.local") ||
-          emailVal.endsWith("@example.com");
-
-        return {
-          success: true,
-          token: generateToken(student.studentID!, student.id, student.role, "180d", student.moderatorPermissions, student.isModerator),
-          requiresEmailUpdate,
-          mustChangePassword: Boolean(student.mustChangePassword),
-          student: {
-            id: student.id,
-            studentID: student.studentID,
-            fullName: student.fullName,
-            role: student.role,
-            registrationStatus: student.registrationStatus,
-            verificationStatus: student.verificationStatus,
-            isAdmin: false,
-            moderatorPermissions: student.moderatorPermissions || null,
-            isModerator: student.isModerator,
-            requiresEmailUpdate,
-            mustChangePassword: Boolean(student.mustChangePassword),
-          },
-        };
+        return await executeStudentLogin(input);
       } catch (err) {
         rethrowOrWrapServerError("auth.loginStudent", err);
       }
@@ -759,14 +706,27 @@ export const authRouter = router({
         });
 
         const newHash = await hashPassword(input.newPassword);
+        const changedAt = new Date();
         await updateStudent(account.id, {
           passwordHash: newHash,
+          passwordChangedAt: changedAt,
           mustChangePassword: false,
           resetToken: null,
           resetTokenExpiry: null,
         });
 
-        return { success: true, message: "تم تحديث كلمة المرور بنجاح" };
+        const freshIdentifier = account.studentID || account.teacherUsername || String(account.id);
+        const freshToken = generateToken(
+          freshIdentifier,
+          account.id,
+          account.role,
+          "180d",
+          account.moderatorPermissions,
+          account.isModerator,
+          changedAt.getTime() + 1
+        );
+
+        return { success: true, token: freshToken, message: "تم تحديث كلمة المرور بنجاح" };
       } catch (err) {
         rethrowOrWrapServerError("auth.changePassword", err);
       }
@@ -1104,13 +1064,33 @@ export const authRouter = router({
     }),
 
   updateEmail: studentProcedure
-    .input(z.object({ email: z.string().email("يجب إدخال بريد إلكتروني صحيح") }))
+    .input(
+      z
+        .object({
+          email: z.string().trim().email("يجب إدخال بريد إلكتروني صحيح"),
+          currentPassword: z.string().min(1, "يرجى إدخال كلمة المرور الحالية للتأكيد"),
+        })
+        .strict()
+    )
     .mutation(async ({ input, ctx }) => {
       try {
         const id = ctx.student.studentDbId;
         if (typeof id !== "number" || id <= 0) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "معرف غير صالح" });
         }
+
+        const account = await getStudentByDbId(id);
+        if (!account) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "بيانات الحساب غير صالحة" });
+        }
+
+        const validPassword = account.passwordHash
+          ? await verifyPassword(input.currentPassword, account.passwordHash)
+          : (await verifyPassword(input.currentPassword, DUMMY_BCRYPT_HASH)) && false;
+        if (!validPassword) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "كلمة المرور الحالية غير صحيحة" });
+        }
+
         const normalized = sanitize(input.email.trim().toLowerCase());
         const existing = await getStudentByEmail(normalized);
         if (existing && existing.id !== id) {
@@ -1429,6 +1409,7 @@ export const appRouter = router({
 
         await updateStudent(target.id, {
           passwordHash,
+          passwordChangedAt: new Date(),
           mustChangePassword: true,
           resetToken: null,
           resetTokenExpiry: null,
@@ -1488,6 +1469,7 @@ export const appRouter = router({
 
         await updateStudent(target.id, {
           passwordHash,
+          passwordChangedAt: new Date(),
           mustChangePassword: true,
           resetToken: null,
           resetTokenExpiry: null,

@@ -52,43 +52,76 @@ export function toSafeStudentExportRow(student: {
   };
 }
 
+const FORMULA_DANGEROUS_START_RE = /^[=+\-@\t\r]/;
+
+/**
+ * Neutralizes spreadsheet formula injection (CSV/XLSX/Google Sheets DDE & formula execution).
+ * Any cell beginning with `=`, `+`, `-`, `@`, TAB (`\t`), or CR (`\r`) is prefixed with a single quote (`'`).
+ */
+export function neutralizeSpreadsheetCell(value: unknown): string {
+  const str = String(value ?? "");
+  if (str.length === 0) return "";
+  if (FORMULA_DANGEROUS_START_RE.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
 /**
  * Appends a single newly-registered student row to a private Google Sheet
  * via Google Sheets API v4 (spreadsheets.values.append) using a Service Account.
+ * Uses `valueInputOption=RAW` AND neutralizes dangerous formula prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`).
  * Runs in the background inside try/catch; failures never interrupt registration.
  */
-export async function appendStudentToGoogleSheet(row: SafeStudentExportRow): Promise<boolean> {
+export async function appendStudentToGoogleSheet(
+  row: SafeStudentExportRow,
+  options?: {
+    accessTokenOverride?: string;
+    fetchImpl?: typeof fetch;
+  }
+): Promise<boolean> {
   try {
     const clientEmail = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL?.trim();
     const rawPrivateKey = process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY;
     const spreadsheetId = process.env.GOOGLE_SHEET_ID?.trim();
     const range = process.env.GOOGLE_SHEET_RANGE?.trim() || "Sheet1!A:F";
 
-    if (!clientEmail || !rawPrivateKey || !spreadsheetId) {
+    if (!spreadsheetId || (!options?.accessTokenOverride && (!clientEmail || !rawPrivateKey))) {
       console.warn("⚠️ [GoogleSheet] Service account env vars not configured; skipping sheet sync.");
       return false;
     }
 
-    const privateKey = rawPrivateKey.replace(/\\n/g, "\n");
-    const auth = new JWT({
-      email: clientEmail,
-      key: privateKey,
-      scopes: ["https://www.googleapis.com/auth/spreadsheets"],
-    });
-
-    const tokenRes = await auth.getAccessToken();
-    const accessToken = typeof tokenRes === "string" ? tokenRes : tokenRes?.token;
+    let accessToken = options?.accessTokenOverride;
     if (!accessToken) {
-      throw new Error("Could not obtain Google Service Account access token");
+      const privateKey = rawPrivateKey!.replace(/\\n/g, "\n");
+      const auth = new JWT({
+        email: clientEmail,
+        key: privateKey,
+        scopes: ["https://www.googleapis.com/auth/spreadsheets"],
+      });
+
+      const tokenRes = await auth.getAccessToken();
+      accessToken = typeof tokenRes === "string" ? tokenRes : tokenRes?.token ?? undefined;
+      if (!accessToken) {
+        throw new Error("Could not obtain Google Service Account access token");
+      }
     }
 
     const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
       spreadsheetId
-    )}/values/${encodeURIComponent(range)}:append?valueInputOption=USER_ENTERED`;
+    )}/values/${encodeURIComponent(range)}:append?valueInputOption=RAW`;
 
-    const values = [[row.id, row.fullName, row.studentID, row.email, row.major, row.createdAt]];
+    const values = [[
+      row.id,
+      neutralizeSpreadsheetCell(row.fullName),
+      neutralizeSpreadsheetCell(row.studentID),
+      neutralizeSpreadsheetCell(row.email),
+      neutralizeSpreadsheetCell(row.major),
+      neutralizeSpreadsheetCell(row.createdAt),
+    ]];
 
-    const resp = await fetch(url, {
+    const fetchFn = options?.fetchImpl ?? globalThis.fetch;
+    const resp = await fetchFn(url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -210,16 +243,16 @@ export function buildStudentsXlsxBuffer(rows: SafeStudentExportRow[]): Buffer {
     .join("");
   xmlRows.push(`<row r="1">${headerCells}</row>`);
 
-  // Data rows
+  // Data rows (every text cell uses explicit inlineStr type + formula-prefix neutralization)
   rows.forEach((r, rowIdx) => {
     const rNum = rowIdx + 2;
     const cells = [
       `<c r="A${rNum}" t="n"><v>${Number(r.id) || 0}</v></c>`,
-      `<c r="B${rNum}" t="inlineStr"><is><t>${escapeXml(r.fullName)}</t></is></c>`,
-      `<c r="C${rNum}" t="inlineStr"><is><t>${escapeXml(r.studentID)}</t></is></c>`,
-      `<c r="D${rNum}" t="inlineStr"><is><t>${escapeXml(r.email)}</t></is></c>`,
-      `<c r="E${rNum}" t="inlineStr"><is><t>${escapeXml(r.major)}</t></is></c>`,
-      `<c r="F${rNum}" t="inlineStr"><is><t>${escapeXml(r.createdAt)}</t></is></c>`,
+      `<c r="B${rNum}" t="inlineStr"><is><t>${escapeXml(neutralizeSpreadsheetCell(r.fullName))}</t></is></c>`,
+      `<c r="C${rNum}" t="inlineStr"><is><t>${escapeXml(neutralizeSpreadsheetCell(r.studentID))}</t></is></c>`,
+      `<c r="D${rNum}" t="inlineStr"><is><t>${escapeXml(neutralizeSpreadsheetCell(r.email))}</t></is></c>`,
+      `<c r="E${rNum}" t="inlineStr"><is><t>${escapeXml(neutralizeSpreadsheetCell(r.major))}</t></is></c>`,
+      `<c r="F${rNum}" t="inlineStr"><is><t>${escapeXml(neutralizeSpreadsheetCell(r.createdAt))}</t></is></c>`,
     ].join("");
     xmlRows.push(`<row r="${rNum}">${cells}</row>`);
   });

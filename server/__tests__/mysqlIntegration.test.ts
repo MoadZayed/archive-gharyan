@@ -31,6 +31,47 @@ function findMysqldBinary(): string | null {
   return null;
 }
 
+function isLocalHost(host: string): boolean {
+  const h = host.toLowerCase();
+  return h === "localhost" || h === "127.0.0.1" || h === "::1";
+}
+
+/**
+ * Strict safety guard for `TEST_DATABASE_URL` (e.g. a temporary TiDB Cloud or MySQL test DB):
+ * - Database name in URL pathname MUST be non-empty and MUST contain the word `test` (case-insensitive).
+ * - Immediately refuses execution if pointing at any database whose name does not contain `test`.
+ */
+export function assertSafeTestDatabaseUrl(rawUrl: string): {
+  cleanUrl: string;
+  dbName: string;
+  isLocal: boolean;
+} {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw new Error("Refusing to run integration tests: TEST_DATABASE_URL is not a valid URL");
+  }
+
+  const dbName = parsed.pathname.replace(/^\/+/, "").split("/")[0]?.trim() || "";
+  if (!dbName || !/test/i.test(dbName)) {
+    throw new Error(
+      `Refusing to run integration tests against non-test database "${dbName || "(empty)"}": database name MUST contain "test"`
+    );
+  }
+
+  const cleanUrl = rawUrl
+    .trim()
+    .replace(/[?&]ssl-mode=[^&]+/g, "")
+    .replace(/[?&]ssl=[^&]+/g, "");
+
+  return {
+    cleanUrl,
+    dbName,
+    isLocal: isLocalHost(parsed.hostname),
+  };
+}
+
 async function getFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -65,34 +106,59 @@ async function waitForMysqlReady(port: number, timeoutMs = 25_000): Promise<void
   throw new Error(`Ephemeral mysqld did not become ready in time: ${String(lastErr)}`);
 }
 
-const mysqldPath = findMysqldBinary();
-const externalTestUrl = process.env.MYSQL_TEST_URL?.trim();
-const canRunRealMysql = Boolean(externalTestUrl || mysqldPath);
+// Always validate TEST_DATABASE_URL safety guard (runs in every environment, including CI)
+describe("TEST_DATABASE_URL safety guard", () => {
+  it("يرفض أي قاعدة بيانات لا يحوي اسمها كلمة test ويقبل فقط قواعد الاختبار المؤقتة", () => {
+    expect(() =>
+      assertSafeTestDatabaseUrl("mysql://user:pass@gateway01.eu-central-1.prod.aws.tidbcloud.com:4000/gita_prod")
+    ).toThrow(/MUST contain "test"/i);
 
-describe.skipIf(!canRunRealMysql)("Real Local MySQL 8 Integration Tests (drizzle-kit push, concurrency & unique constraints)", () => {
+    expect(() =>
+      assertSafeTestDatabaseUrl("mysql://user:pass@gateway01.eu-central-1.prod.aws.tidbcloud.com:4000/archive")
+    ).toThrow(/MUST contain "test"/i);
+
+    expect(() =>
+      assertSafeTestDatabaseUrl("mysql://user:pass@127.0.0.1:3306/")
+    ).toThrow(/MUST contain "test"/i);
+
+    const okTidb = assertSafeTestDatabaseUrl(
+      "mysql://user:pass@gateway01.eu-central-1.prod.aws.tidbcloud.com:4000/gita_tidb_test_tmp"
+    );
+    expect(okTidb.dbName).toBe("gita_tidb_test_tmp");
+    expect(okTidb.isLocal).toBe(false);
+
+    const okLocal = assertSafeTestDatabaseUrl("mysql://root@127.0.0.1:3306/my_test_db");
+    expect(okLocal.dbName).toBe("my_test_db");
+    expect(okLocal.isLocal).toBe(true);
+  });
+});
+
+const rawExternalTestUrl = process.env.TEST_DATABASE_URL?.trim();
+// Enforce safety guard immediately at module load if TEST_DATABASE_URL was provided!
+const validatedExternalTestDb = rawExternalTestUrl
+  ? assertSafeTestDatabaseUrl(rawExternalTestUrl)
+  : null;
+
+const mysqldPath = findMysqldBinary();
+const canRunRealMysql = Boolean(validatedExternalTestDb || mysqldPath);
+
+describe.skipIf(!canRunRealMysql)("Real MySQL / TiDB Integration Tests (drizzle-kit push, concurrency & unique constraints)", () => {
   let mysqldProc: ChildProcess | null = null;
   let tempDataDir: string | null = null;
   let pool: mysql.Pool;
   let db: ReturnType<typeof drizzle<typeof schema>>;
   let testDbUrl = "";
+  let isRemoteSsl = false;
   let pushedTables: string[] = [];
+  const runTag = crypto.randomBytes(4).toString("hex");
 
   beforeAll(async () => {
-    const dbName = `gita_it_${crypto.randomBytes(4).toString("hex")}`;
-
-    if (externalTestUrl) {
-      const parsed = new URL(externalTestUrl);
-      const adminConn = await mysql.createConnection({
-        host: parsed.hostname,
-        port: Number(parsed.port || 3306),
-        user: decodeURIComponent(parsed.username),
-        password: decodeURIComponent(parsed.password),
-      });
-      await adminConn.query(`CREATE DATABASE \`${dbName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
-      await adminConn.end();
-      parsed.pathname = `/${dbName}`;
-      testDbUrl = parsed.toString();
+    if (validatedExternalTestDb) {
+      // Safe temporary TiDB Cloud or external MySQL test database (name guaranteed to contain "test")
+      testDbUrl = validatedExternalTestDb.cleanUrl;
+      isRemoteSsl = !validatedExternalTestDb.isLocal;
     } else if (mysqldPath) {
+      const dbName = `gita_test_${runTag}`;
       const port = await getFreePort();
       tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "gita-mysql-it-"));
       const dataSubdir = path.join(tempDataDir, "data");
@@ -133,9 +199,10 @@ describe.skipIf(!canRunRealMysql)("Real Local MySQL 8 Integration Tests (drizzle
       await adminConn.end();
 
       testDbUrl = `mysql://root@127.0.0.1:${port}/${dbName}`;
+      isRemoteSsl = false;
     }
 
-    // Push Drizzle schema from `drizzle/schema.ts` onto the completely empty real MySQL database
+    // Push Drizzle schema from `drizzle/schema.ts` onto the temporary test database ONLY
     const drizzleBin = path.resolve(
       process.cwd(),
       "node_modules",
@@ -154,6 +221,9 @@ describe.skipIf(!canRunRealMysql)("Real Local MySQL 8 Integration Tests (drizzle
       uri: testDbUrl,
       connectionLimit: 20,
       waitForConnections: true,
+      ...(isRemoteSsl
+        ? { ssl: { minVersion: "TLSv1.2", rejectUnauthorized: true } }
+        : {}),
     });
     db = drizzle(pool as any, { schema, mode: "default" });
 
@@ -177,7 +247,7 @@ describe.skipIf(!canRunRealMysql)("Real Local MySQL 8 Integration Tests (drizzle
     }
   }, 30_000);
 
-  it("1) يطبّق drizzle-kit push بنجاح على قاعدة MySQL محلية فاضية وينشئ كامل جداول schema.ts", () => {
+  it("1) يطبّق drizzle-kit push بنجاح على قاعدة MySQL فاضية وينشئ كامل جداول schema.ts الـ 22", () => {
     const lowerTables = pushedTables.map((t) => t.toLowerCase());
     expect(lowerTables.length).toBe(22);
     for (const expected of [
@@ -222,7 +292,6 @@ describe.skipIf(!canRunRealMysql)("Real Local MySQL 8 Integration Tests (drizzle
       createdByAdmin: "mysql-it-admin",
     });
 
-    // Fire 10 simultaneous atomic consumption queries across pooled InnoDB connections
     const results = await Promise.all(
       Array.from({ length: 10 }, () => consumeProfessorInviteCodeAtomically(db, rawCode))
     );
@@ -242,10 +311,15 @@ describe.skipIf(!canRunRealMysql)("Real Local MySQL 8 Integration Tests (drizzle
   });
 
   it("3) يفرض قيود التفرد الحقيقية في MySQL ويسمح بتعدد NULL للأساتذة بلا بريد أو رقم قيد", async () => {
-    // Two professors with studentID=NULL and email=NULL must BOTH succeed
+    const u1 = `dr.mysql_1_${runTag}`;
+    const u2 = `dr.mysql_2_${runTag}`;
+    const sid1 = `20${Math.floor(100000 + Math.random() * 899999)}`;
+    const sid2 = `21${Math.floor(100000 + Math.random() * 899999)}`;
+    const email1 = `dup.${runTag}@gu.edu.ly`;
+
     await db.insert(schema.students).values({
       studentID: null,
-      teacherUsername: "dr.mysql_one",
+      teacherUsername: u1,
       email: null,
       fullName: "د. أول",
       role: "professor",
@@ -256,7 +330,7 @@ describe.skipIf(!canRunRealMysql)("Real Local MySQL 8 Integration Tests (drizzle
     });
     await db.insert(schema.students).values({
       studentID: null,
-      teacherUsername: "dr.mysql_two",
+      teacherUsername: u2,
       email: null,
       fullName: "د. ثاني",
       role: "professor",
@@ -266,11 +340,10 @@ describe.skipIf(!canRunRealMysql)("Real Local MySQL 8 Integration Tests (drizzle
       isApproved: true,
     });
 
-    // Duplicate teacherUsername must fail with MySQL ER_DUP_ENTRY
     await expect(
       db.insert(schema.students).values({
         studentID: null,
-        teacherUsername: "dr.mysql_one",
+        teacherUsername: u1,
         email: null,
         fullName: "د. مكرر",
         role: "professor",
@@ -278,11 +351,10 @@ describe.skipIf(!canRunRealMysql)("Real Local MySQL 8 Integration Tests (drizzle
       })
     ).rejects.toThrow();
 
-    // Duplicate studentID must fail with MySQL ER_DUP_ENTRY
     await db.insert(schema.students).values({
-      studentID: "20261111",
+      studentID: sid1,
       teacherUsername: null,
-      email: "dup.check@gu.edu.ly",
+      email: email1,
       fullName: "طالب أول",
       role: "student",
       passwordHash: "hash4",
@@ -290,21 +362,20 @@ describe.skipIf(!canRunRealMysql)("Real Local MySQL 8 Integration Tests (drizzle
 
     await expect(
       db.insert(schema.students).values({
-        studentID: "20261111",
+        studentID: sid1,
         teacherUsername: null,
-        email: "other@gu.edu.ly",
+        email: `other.${runTag}@gu.edu.ly`,
         fullName: "طالب مكرر",
         role: "student",
         passwordHash: "hash5",
       })
     ).rejects.toThrow();
 
-    // Duplicate email must fail with MySQL ER_DUP_ENTRY
     await expect(
       db.insert(schema.students).values({
-        studentID: "20261112",
+        studentID: sid2,
         teacherUsername: null,
-        email: "dup.check@gu.edu.ly",
+        email: email1,
         fullName: "طالب ببريد مكرر",
         role: "student",
         passwordHash: "hash6",
@@ -312,11 +383,13 @@ describe.skipIf(!canRunRealMysql)("Real Local MySQL 8 Integration Tests (drizzle
     ).rejects.toThrow();
   });
 
-  it("4) يحرّر رقم القيد والبريد في MySQL الحقيقي عند رفض أو حذف طالب ليتمكن طالب آخر من التسجيل بنفس الرقم", async () => {
-    // 4a. Insert pending student
+  it("4) يحرّر رقم القيد والبريد في MySQL الحقيقي عند رفض أو حذف طالب، ويخزّن التعليقات الخام وpasswordChangedAt بدقة", async () => {
+    const reusableId = `22${Math.floor(100000 + Math.random() * 899999)}`;
+    const reusableEmail = `freed.${runTag}@gu.edu.ly`;
+
     const [ins1] = await db.insert(schema.students).values({
-      studentID: "20265544",
-      email: "freed.id@gu.edu.ly",
+      studentID: reusableId,
+      email: reusableEmail,
       fullName: "طالب معلّق سيُرفض",
       role: "student",
       passwordHash: "hashA",
@@ -326,12 +399,11 @@ describe.skipIf(!canRunRealMysql)("Real Local MySQL 8 Integration Tests (drizzle
     });
     const firstId = Number((ins1 as any).insertId);
 
-    // 4b. Reject student -> archive studentID/email and set UNIQUE columns to NULL
     await db
       .update(schema.students)
       .set({
-        archivedStudentID: "20265544",
-        archivedEmail: "freed.id@gu.edu.ly",
+        archivedStudentID: reusableId,
+        archivedEmail: reusableEmail,
         studentID: null,
         email: null,
         registrationStatus: "rejected",
@@ -341,10 +413,9 @@ describe.skipIf(!canRunRealMysql)("Real Local MySQL 8 Integration Tests (drizzle
       })
       .where(eq(schema.students.id, firstId));
 
-    // 4c. Second student registers with the EXACT SAME studentID & email -> succeeds on real MySQL!
     const [ins2] = await db.insert(schema.students).values({
-      studentID: "20265544",
-      email: "freed.id@gu.edu.ly",
+      studentID: reusableId,
+      email: reusableEmail,
       fullName: "طالب ثانٍ بنفس الرقم",
       role: "student",
       passwordHash: "hashB",
@@ -355,21 +426,29 @@ describe.skipIf(!canRunRealMysql)("Real Local MySQL 8 Integration Tests (drizzle
     const secondId = Number((ins2 as any).insertId);
     expect(secondId).toBeGreaterThan(firstId);
 
-    // 4d. Soft-delete second student -> archive & null unique columns -> third registration succeeds!
+    const changedAt = new Date();
     await db
       .update(schema.students)
       .set({
-        archivedStudentID: "20265544",
-        archivedEmail: "freed.id@gu.edu.ly",
+        archivedStudentID: reusableId,
+        archivedEmail: reusableEmail,
         studentID: null,
         email: null,
         deletedAt: new Date(),
+        passwordChangedAt: changedAt,
       })
       .where(eq(schema.students.id, secondId));
 
+    const [storedSecond] = await db
+      .select({ passwordChangedAt: schema.students.passwordChangedAt })
+      .from(schema.students)
+      .where(eq(schema.students.id, secondId))
+      .limit(1);
+    expect(storedSecond.passwordChangedAt).toBeInstanceOf(Date);
+
     const [ins3] = await db.insert(schema.students).values({
-      studentID: "20265544",
-      email: "freed.id@gu.edu.ly",
+      studentID: reusableId,
+      email: reusableEmail,
       fullName: "طالب ثالث بعد الحذف الناعم",
       role: "student",
       passwordHash: "hashC",
@@ -380,16 +459,15 @@ describe.skipIf(!canRunRealMysql)("Real Local MySQL 8 Integration Tests (drizzle
     const thirdId = Number((ins3 as any).insertId);
     expect(thirdId).toBeGreaterThan(secondId);
 
-    // 4e. Also verify plain-text comments round-trip verbatim in real MySQL
     const [fileIns] = await db.insert(schema.academicFiles).values({
       fileName: "test.pdf",
       fileType: "summary",
       subject: "CS101",
       year: 2026,
       uploadedByStudentID: thirdId,
-      fileKey: "uploads/test.pdf",
+      fileKey: `uploads/test-${runTag}.pdf`,
       fileUrl: "https://example.test/test.pdf",
-      fileHash: crypto.createHash("sha256").update("mysql-it-file").digest("hex"),
+      fileHash: crypto.createHash("sha256").update(`mysql-it-file-${runTag}`).digest("hex"),
       fileSize: 1024,
       mimeType: "application/pdf",
       isApproved: true,

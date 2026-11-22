@@ -35,6 +35,7 @@ export const students = mysqlTable('students', {
   archivedTeacherUsername: varchar('archivedTeacherUsername', { length: 64 }), // Preserves original teacherUsername after soft-delete/rejection
   archivedGoogleId: varchar('archivedGoogleId', { length: 255 }), // Preserves original googleId after soft-delete/rejection
   passwordHash: varchar('passwordHash', { length: 255 }),
+  passwordChangedAt: timestamp("passwordChangedAt", { fsp: 3 }),
   mustChangePassword: boolean("mustChangePassword").default(false).notNull(),
   fullName: varchar('fullName', { length: 255 }).notNull(),
   role: mysqlEnum('role', ['student', 'professor', 'moderator', 'admin']).default('student').notNull(),

@@ -1,51 +1,70 @@
+import crypto from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import type { Request } from "express";
 import { verifyToken } from "../auth";
+import { normalizeStudentIdInput } from "../../shared/authValidation";
 
 /**
  * Granular Rate Limiting for tRPC procedures:
  *
- * 1. auth.login (Students):
+ * 1. Student/Professor Login (`auth.login` & `auth.loginStudent` share the EXACT same bucket keys; `auth.loginProfessor` uses the same failed-only limiter):
  *    - Counts FAILED attempts only (successful logins are NOT counted).
  *    - Two independent keys per 15-minute window:
  *      a) IP key (`login:ip:<ip>`): max 60 failed attempts / 15 min
- *      b) IP + studentID key (`login:ip_student:<ip>:<studentID>`): max 6 failed attempts / 15 min.
+ *      b) IP + normalized identifier key (`login:ip_student:<ip>:<id>`): max 6 failed attempts / 15 min.
  *
- * 2. auth.adminLogin (Admin — completely isolated from student counters):
- *    - Counts FAILED attempts (any failure: wrong password OR wrong TOTP).
- *    - Key (`adminLogin:ip:<ip>`): max 5 failed attempts / 15 min per IP (6th attempt returns 429).
- *    - Applies progressive delay on each failed attempt.
+ * 2. Admin Login (`auth.adminLogin` — completely isolated from student counters):
+ *    - Counts FAILED attempts (wrong password OR wrong TOTP).
+ *    - Key (`adminLogin:ip:<ip>`): max 5 failed attempts / 15 min per IP + progressive delay.
  *
- * 3. auth.register, auth.forgotPassword, auth.resetPassword:
- *    - Separate bucket per procedure per IP (`<procedure>:ip:<ip>`): max 10 attempts / 15 min each.
+ * 3. Registration (`auth.register` & `auth.registerStudent` share one canonical bucket; `auth.registerProfessor`, `auth.registerStudentWithGoogle`):
+ *    - Max 60 attempts / 15 min per IP (accommodates shared university Wi-Fi / campus NAT).
  *
- * 4. files.createUploadIntent:
+ * 4. `auth.forgotPassword` (NON-ENUMERATING — exceeding any limit silently suppresses email dispatch and STILL returns the exact same generic response):
+ *    - Per-IP limit: max 10 requests / 15 min per IP
+ *    - Per-email limit: max 3 requests / 1 hour per normalized email (SHA-256 keyed)
+ *    - Global daily email cap: configurable via `MAIL_DAILY_LIMIT` env var (default: 200 emails / UTC day)
+ *
+ * 5. Other auth actions (`auth.resetPassword`, `auth.changePassword`, `auth.updateEmail`, etc.):
+ *    - Separate bucket per procedure per IP: max 10 attempts / 15 min each.
+ *
+ * 6. `files.createUploadIntent`:
  *    - Per authenticated user (`uploadIntent:user:<userId>`), NOT per IP: max 30 attempts / 15 min.
  *
  * TODO: move this in-memory Map to Redis when scaling horizontally across multiple instances.
  */
 
 export const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+export const FORGOT_EMAIL_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+export const DAILY_EMAIL_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const RATE_LIMIT_SWEEP_INTERVAL_MS = 60 * 1000; // 60 seconds cleanup timer
-export const MAX_RATE_LIMIT_BUCKETS = 10_000; // Hard cap on in-memory Map entries to prevent memory exhaustion
+export const MAX_RATE_LIMIT_BUCKETS = 10_000;
 
 export const LOGIN_IP_MAX_FAILED = 60;
 export const LOGIN_IP_STUDENT_MAX_FAILED = 6;
 export const ADMIN_LOGIN_IP_MAX_FAILED = 5;
+export const REGISTER_IP_MAX = 60;
+export const FORGOT_PASSWORD_IP_MAX = 10;
+export const FORGOT_PASSWORD_EMAIL_HOURLY_MAX = 3;
+export const DEFAULT_MAIL_DAILY_LIMIT = 200;
 export const AUTH_ACTION_IP_MAX = 10;
 export const UPLOAD_INTENT_USER_MAX = 30;
 
+// Registration procedures (60 / 15 min per IP); legacy `auth.register` shares the exact same key as `auth.registerStudent`
+const REGISTER_IP_PROCEDURES = new Map<string, string>([
+  ["auth.register", "auth.registerStudent"],
+  ["auth.registerStudent", "auth.registerStudent"],
+  ["auth.registerProfessor", "auth.registerProfessor"],
+  ["auth.registerStudentWithGoogle", "auth.registerStudentWithGoogle"],
+]);
+
+// Other auth actions (10 / 15 min per IP); `auth.forgotPassword` is handled with silent non-enumerating checks
 const SEPARATE_AUTH_IP_PROCEDURES = new Set([
-  "auth.register",
-  "auth.registerStudent",
-  "auth.registerProfessor",
-  "auth.forgotPassword",
   "auth.resetPassword",
   "auth.requestProfessorRecovery",
   "auth.inspectGoogleTicket",
   "auth.linkGoogleAccount",
   "auth.linkGoogleForCurrentUser",
-  "auth.registerStudentWithGoogle",
   "auth.exchangeGoogleCode",
   "auth.changePassword",
   "auth.updateEmail",
@@ -113,11 +132,16 @@ function getActiveBucket(store: Map<string, Bucket>, key: string, now: number): 
   return bucket;
 }
 
-function incrementBucket(store: Map<string, Bucket>, key: string, now: number): Bucket {
+function incrementBucket(
+  store: Map<string, Bucket>,
+  key: string,
+  now: number,
+  windowMs: number = RATE_LIMIT_WINDOW_MS
+): Bucket {
   let bucket = getActiveBucket(store, key, now);
   if (!bucket) {
     enforceMaxMapCapacity(store, now);
-    bucket = { count: 0, resetAt: now + RATE_LIMIT_WINDOW_MS };
+    bucket = { count: 0, resetAt: now + windowMs };
     store.set(key, bucket);
   }
   bucket.count += 1;
@@ -136,7 +160,10 @@ function extractStudentIdFromRawInput(rawInput: unknown): string {
   if (!rawInput || typeof rawInput !== "object") return "unknown";
   const obj = rawInput as Record<string, unknown>;
   const target = (obj.json && typeof obj.json === "object" ? (obj.json as Record<string, unknown>) : obj);
-  for (const field of ["studentID", "teacherUsername", "username"]) {
+  if (typeof target.studentID === "string" && target.studentID.trim()) {
+    return normalizeStudentIdInput(target.studentID).toLowerCase();
+  }
+  for (const field of ["teacherUsername", "username"]) {
     if (typeof target[field] === "string" && (target[field] as string).trim()) {
       return (target[field] as string).trim().toLowerCase();
     }
@@ -212,12 +239,87 @@ export async function recordFailedAdminLoginAttempt(adminKey: string): Promise<v
   await new Promise((resolve) => setTimeout(resolve, delayMs));
 }
 
+export function getMailDailyLimit(): number {
+  const raw = process.env.MAIL_DAILY_LIMIT?.trim();
+  if (!raw) return DEFAULT_MAIL_DAILY_LIMIT;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < 0) return DEFAULT_MAIL_DAILY_LIMIT;
+  return parsed;
+}
+
+/**
+ * Non-enumerating forgotPassword per-IP (10 / 15m) and per-email (3 / hour) checks.
+ * Always evaluated BEFORE looking up the account so hitting either limit NEVER leaks
+ * whether an email exists. Caller returns the exact same generic success response.
+ */
+export function consumeForgotPasswordRequestLimits(
+  req: Request,
+  normalizedEmail: string
+): { allowed: true } | { allowed: false; reason: "ip_limit" | "email_limit" } {
+  const now = Date.now();
+  const ip = getClientIp(req);
+  const ipBucket = incrementBucket(buckets, `forgotPassword:ip:${ip}`, now, RATE_LIMIT_WINDOW_MS);
+  if (ipBucket.count > FORGOT_PASSWORD_IP_MAX) {
+    return { allowed: false, reason: "ip_limit" };
+  }
+
+  const emailHash = crypto.createHash("sha256").update(normalizedEmail).digest("hex");
+  const emailBucket = incrementBucket(
+    buckets,
+    `forgotPassword:email:${emailHash}`,
+    now,
+    FORGOT_EMAIL_WINDOW_MS
+  );
+  if (emailBucket.count > FORGOT_PASSWORD_EMAIL_HOURLY_MAX) {
+    return { allowed: false, reason: "email_limit" };
+  }
+
+  return { allowed: true };
+}
+
+/**
+ * Consumes 1 slot from the global daily transactional email cap (`MAIL_DAILY_LIMIT`, default 200/day).
+ * Returns `false` if the global daily cap has been reached (caller suppresses sending and returns generic response).
+ */
+export function tryConsumeGlobalDailyEmailQuota(): { allowed: boolean; count: number; limit: number } {
+  const limit = getMailDailyLimit();
+  const now = Date.now();
+  const utcDay = new Date(now).toISOString().slice(0, 10);
+  const key = `email:daily:${utcDay}`;
+
+  const existing = getActiveBucket(buckets, key, now);
+  const current = existing?.count ?? 0;
+  if (current >= limit) {
+    return { allowed: false, count: current, limit };
+  }
+
+  const nextUtcMidnight = Date.UTC(
+    new Date(now).getUTCFullYear(),
+    new Date(now).getUTCMonth(),
+    new Date(now).getUTCDate() + 1
+  );
+  const ttlMs = Math.max(60_000, nextUtcMidnight - now);
+  const updated = incrementBucket(buckets, key, now, ttlMs);
+  return { allowed: true, count: updated.count, limit };
+}
+
 export function enforceProcedureRateLimit(
   req: Request,
   path: string,
   fallbackUserId?: number | string | null
 ): void {
   const now = Date.now();
+
+  const canonicalRegisterKey = REGISTER_IP_PROCEDURES.get(path);
+  if (canonicalRegisterKey) {
+    const ip = getClientIp(req);
+    const key = `${canonicalRegisterKey}:ip:${ip}`;
+    const bucket = incrementBucket(buckets, key, now);
+    if (bucket.count > REGISTER_IP_MAX) {
+      throwRateLimitError(bucket.resetAt, now);
+    }
+    return;
+  }
 
   if (SEPARATE_AUTH_IP_PROCEDURES.has(path)) {
     const ip = getClientIp(req);

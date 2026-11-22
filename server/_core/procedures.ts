@@ -12,6 +12,31 @@ function extractBearerOrCookieToken(req: any): string | undefined {
 }
 
 /**
+ * Returns true if the token was issued BEFORE the account's `passwordChangedAt` timestamp.
+ * Any session JWT issued prior to a password change/reset is immediately revoked (`401`).
+ */
+export function isTokenRevokedByPasswordChange(
+  decoded: { iat?: number; iatMs?: number },
+  passwordChangedAt: Date | string | null | undefined
+): boolean {
+  if (!passwordChangedAt) return false;
+  const changedMs =
+    passwordChangedAt instanceof Date
+      ? passwordChangedAt.getTime()
+      : new Date(passwordChangedAt).getTime();
+  if (!Number.isFinite(changedMs)) return false;
+
+  const issuedMs =
+    typeof decoded.iatMs === "number"
+      ? decoded.iatMs
+      : typeof decoded.iat === "number"
+        ? decoded.iat * 1000
+        : 0;
+
+  return issuedMs < changedMs;
+}
+
+/**
  * Student/Professor/Moderator procedure:
  * Strictly accepts student session tokens (`aud="student"`).
  * Admin tokens (`aud="admin"`) are rejected here to enforce strict token isolation.
@@ -30,6 +55,13 @@ export const studentProcedure = publicProcedure.use(async ({ ctx, path, next }) 
 
   if (!studentData) {
     throw new TRPCError({ code: "UNAUTHORIZED", message: "الحساب غير موجود أو تم حذفه" });
+  }
+
+  if (isTokenRevokedByPasswordChange(decoded, (studentData as any).passwordChangedAt)) {
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: "تم تغيير كلمة المرور، يرجى تسجيل الدخول مجدداً",
+    });
   }
 
   if (studentData.registrationStatus === "rejected" || studentData.registrationStatus === "suspended") {
@@ -120,6 +152,9 @@ export const optionalStudentProcedure = publicProcedure.use(async ({ ctx, next }
   const studentData =
     typeof decoded.studentDbId === "number" ? await getStudentByDbId(decoded.studentDbId) : null;
   if (!studentData) return next({ ctx: { ...ctx, student: null as StudentSessionContext | null } });
+  if (isTokenRevokedByPasswordChange(decoded, (studentData as any).passwordChangedAt)) {
+    return next({ ctx: { ...ctx, student: null as StudentSessionContext | null } });
+  }
 
   const freshIsModerator = studentData.isModerator ?? false;
   const freshModeratorPermissions = freshIsModerator ? (studentData.moderatorPermissions ?? null) : null;
@@ -227,6 +262,9 @@ export const moderatorProcedure = publicProcedure.use(async ({ ctx, next }) => {
 
   const studentData =
     typeof decoded.studentDbId === "number" ? await getStudentByDbId(decoded.studentDbId) : null;
+  if (studentData && isTokenRevokedByPasswordChange(decoded, (studentData as any).passwordChangedAt)) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "تم تغيير كلمة المرور، يرجى تسجيل الدخول مجدداً" });
+  }
   if (!studentData || studentData.isAccountLocked || !studentData.isModerator) {
     throw new TRPCError({ code: "FORBIDDEN", message: "هذه الصلاحية مخصصة للمشرفين والإدارة فقط" });
   }
