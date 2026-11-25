@@ -384,7 +384,7 @@ export default function Admin() {
                 <Button variant="outline" size="icon" className="relative bg-card/50 border-border rounded-xl">
                   <Bell className="h-5 w-5 dark:text-white" />
                   {notificationsQuery.data && notificationsQuery.data.length > 0 && (
-                    <span className="absolute -top-2 -right-2 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-[10px] font-black text-white animate-bounce shadow-[0_0_10px_rgba(239,68,68,0.5)]">
+                    <span className="absolute -top-2 -right-2 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-[10px] font-black text-white shadow-[0_0_10px_rgba(239,68,68,0.5)]">
                       {notificationsQuery.data.length}
                     </span>
                   )}

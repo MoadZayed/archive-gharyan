@@ -80,18 +80,14 @@ export default defineConfig({
       output: {
         manualChunks: {
           'react-vendor': ['react', 'react-dom'],
-          'framer': ['framer-motion'],
           'radix': [
             '@radix-ui/react-dialog',
-            '@radix-ui/react-select', 
+            '@radix-ui/react-select',
             '@radix-ui/react-popover',
             '@radix-ui/react-dropdown-menu',
             '@radix-ui/react-tooltip',
           ],
           'trpc': ['@trpc/client', '@trpc/react-query'],
-          // NOTE: lucide-react is intentionally NOT listed here.
-          // Listing it would bundle ALL icons and defeat tree-shaking.
-          // Vite statically analyzes named imports and only includes what is used.
         }
       }
     }
@@ -107,7 +103,7 @@ export default defineConfig({
   resolve: {
     alias: [
       { find: "@", replacement: path.resolve(__dirname, "client/src") },
-      { find: "@shared", replacement: path.resolve(__dirname, "shared") }
+      { find: "@shared", replacement: path.resolve(__dirname, "shared") },
     ],
   },
   server: {

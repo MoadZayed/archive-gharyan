@@ -49,7 +49,7 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { COURSES, PROFESSORS } from "@/lib/academicData";
-import { motion, AnimatePresence } from "framer-motion";
+import { m, scaleVariants } from "@/lib/motion";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import StarNotification from "@/components/StarNotification";
 
@@ -301,13 +301,13 @@ export default function Upload() {
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4 md:p-6 relative overflow-hidden transition-colors duration-1000" style={{ backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }} dir="rtl">
-      {/* Enhanced Theme Lighting with Wave Effect */}
+      {/* Static Theme Lighting (no infinite background animation) */}
       <div 
-        className="fixed top-[-15%] left-[-15%] w-[70%] h-[70%] rounded-full blur-[160px] pointer-events-none opacity-20 animate-wave"
+        className="fixed top-[-15%] left-[-15%] w-[70%] h-[70%] rounded-full blur-[160px] pointer-events-none opacity-20"
         style={{ backgroundColor: 'var(--accent-primary)' }} 
       />
       <div 
-        className="fixed bottom-[-15%] right-[-15%] w-[70%] h-[70%] rounded-full blur-[160px] pointer-events-none opacity-20 animate-wave animation-delay-2000"
+        className="fixed bottom-[-15%] right-[-15%] w-[70%] h-[70%] rounded-full blur-[160px] pointer-events-none opacity-20"
         style={{ backgroundColor: 'var(--accent-secondary)' }}
       />
       
@@ -317,22 +317,24 @@ export default function Upload() {
         style={{ backgroundColor: 'var(--accent-tertiary)' }}
       />
 
-      <div className="absolute left-4 md:left-8 z-50 flex gap-2" style={{ top: 'calc(1.5rem + var(--sat))' }}>
+      <div className="absolute top-4 md:top-6 left-4 md:left-8 z-50 flex gap-2">
         <ThemeToggle />
         <Button 
           variant="outline" 
           size="icon"
+          aria-label="العودة للأرشيف"
           onClick={() => navigate("/files")} 
-          className="backdrop-blur-xl rounded-2xl w-12 h-12 flex items-center justify-center transition-all hover:scale-110 active:scale-95 border-none shadow-[0_10px_30px_rgba(233,30,99,0.2)]"
+          className="backdrop-blur-xl rounded-2xl size-12 min-h-12 min-w-12 flex items-center justify-center border-none shadow-[0_10px_30px_rgba(233,30,99,0.2)]"
           style={{ background: 'var(--button-gradient)', color: 'white' }}
         >
           <ArrowRight size={20} />
         </Button>
       </div>
 
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95 }}
-        animate={{ opacity: 1, scale: 1 }}
+      <m.div
+        variants={scaleVariants}
+        initial="hidden"
+        animate="visible"
         className="w-full max-w-2xl lg:max-w-3xl relative z-10"
       >
         <Card className="bg-[var(--bg-cards)] border border-[var(--border-pink)] rounded-2xl shadow-2xl p-6 md:p-8 text-center relative overflow-hidden">
@@ -347,20 +349,19 @@ export default function Upload() {
             onClose={() => setStarData(prev => ({ ...prev, visible: false }))} 
           />
           {isAnalyzing ? (
-            <div className="py-20 flex flex-col items-center">
-              <motion.div
-                animate={{ rotate: 360 }}
-                transition={{ duration: 4, repeat: Infinity, ease: "linear" }}
-                className="w-24 h-24 rounded-[2.5rem] flex items-center justify-center mb-10 shadow-[0_10px_30px_rgba(233,30,99,0.3)]"
+            <div className="py-20 flex flex-col items-center" role="status" aria-live="polite">
+              <div
+                className="relative w-24 h-24 rounded-[2.5rem] flex items-center justify-center mb-10 shadow-[0_10px_30px_rgba(233,30,99,0.3)]"
                 style={{ background: 'var(--button-gradient)', color: 'white' }}
               >
-                <BrainCircuit size={48} />
-              </motion.div>
-              <h2 className="text-2xl font-black mb-4" style={{ color: 'var(--text-primary)' }}>
-                جاري التحليل  ...
+                <BrainCircuit size={44} />
+                <Loader2 className="absolute -bottom-2 -right-2 size-7 animate-spin motion-reduce:animate-none text-primary bg-background rounded-full p-1" />
+              </div>
+              <h2 className="text-2xl font-black mb-3" style={{ color: 'var(--text-primary)' }}>
+                جاري تحليل الملف واستخراج البيانات...
               </h2>
-              <p className="text-xs font-bold uppercase tracking-widest" style={{ color: 'var(--accent-primary)' }}>
-            extracting academic data
+              <p className="text-base font-bold" style={{ color: 'var(--accent-primary)' }}>
+                يرجى الانتظار لحظات
               </p>
               <Button 
                 variant="ghost" 
@@ -368,7 +369,7 @@ export default function Upload() {
                   setIsAnalyzing(false);
                   setShowReviewModal(true);
                 }}
-                className="mt-8 font-bold hover:bg-[rgba(233,30,99,0.1)] rounded-2xl min-h-[44px]"
+                className="mt-8 font-bold hover:bg-[rgba(233,30,99,0.1)] rounded-2xl min-h-12 text-base"
                 style={{ color: 'var(--text-muted)' }}
               >
                 تجاوز التحليل والتعبئة يدوياً
@@ -469,7 +470,7 @@ export default function Upload() {
             </>
           )}
         </Card>
-      </motion.div>
+      </m.div>
 
       {/* Glassy Review Modal */}
       <Dialog open={showReviewModal} onOpenChange={setShowReviewModal}>

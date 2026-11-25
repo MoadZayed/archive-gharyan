@@ -21,30 +21,28 @@
 }
 
 :root {
-  /* Mobile Safe Areas for PWA/Notch Support */
-  /* Use max() to ensure at least 24px on Android where env() might be 0px */
-  --sat: max(24px, env(safe-area-inset-top));
-  --sab: max(16px, env(safe-area-inset-bottom));
-  --sal: env(safe-area-inset-left, 0px);
-  --sar: env(safe-area-inset-right, 0px);
+  /* Single-source iOS/PWA Safe Areas (prevent double spacing) */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --sat: var(--safe-top);
+  --sab: var(--safe-bottom);
+  --sal: var(--safe-left);
+  --sar: var(--safe-right);
+  --mobile-nav-height: calc(64px + var(--safe-bottom));
 }
 
-/* Mobile Utilities */
-.safe-pt { padding-top: var(--sat); }
-.safe-pb { padding-bottom: var(--sab); }
-.safe-pl { padding-left: var(--sal); }
-.safe-pr { padding-right: var(--sar); }
-.safe-mt { margin-top: var(--sat); }
-.safe-mb { margin-bottom: var(--sab); }
+/* Mobile & Touch Utilities */
+.safe-pt { padding-top: var(--safe-top); }
+.safe-pb { padding-bottom: var(--safe-bottom); }
+.safe-pl { padding-left: var(--safe-left); }
+.safe-pr { padding-right: var(--safe-right); }
+.safe-mt { margin-top: var(--safe-top); }
+.safe-mb { margin-bottom: var(--safe-bottom); }
 .min-touch-target {
   min-height: 48px;
   min-width: 48px;
-}
-@media (min-width: 768px) {
-  .min-touch-target {
-    min-height: 0;
-    min-width: 0;
-  }
 }
 
 
@@ -265,7 +263,8 @@ body {
   }
   body {
     /* stylelint-disable-next-line */
-    @apply bg-background text-foreground antialiased;
+    @apply bg-background text-foreground text-base antialiased;
+    font-size: 16px;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
   button:not(:disabled),
@@ -318,7 +317,7 @@ body {
     min-height: 48px !important;
   }
 
-  /* 2. Massive Inputs for Readability & Touch */
+  /* 2. Comfortable h-12 (48px) Inputs & text-base (16px prevents iOS zoom) */
   input[type="text"], 
   input[type="email"], 
   input[type="password"], 
@@ -326,10 +325,8 @@ body {
   input[type="search"], 
   select, 
   textarea {
-    min-height: 56px !important;
-    font-size: 16px !important; /* text-base minimum to prevent zoom & improve readability */
-    padding-top: 0.75rem !important;
-    padding-bottom: 0.75rem !important;
+    min-height: 48px !important;
+    font-size: 16px !important;
   }
 
   /* 3. Global Icon Sizing (Minimum 24px on Mobile) */
@@ -450,48 +447,28 @@ h1, h2, h3, h4, h5, h6 {
   @apply flex flex-col sm:flex-row items-center justify-center gap-4 w-full sm:w-auto;
 }
 
-@keyframes rgb-glow {
-  0% { box-shadow: 0 0 15px rgba(255, 0, 0, 0.5); border-color: #ff0000; }
-  20% { box-shadow: 0 0 15px rgba(255, 165, 0, 0.5); border-color: #ffa500; }
-  40% { box-shadow: 0 0 15px rgba(255, 255, 0, 0.5); border-color: #ffff00; }
-  60% { box-shadow: 0 0 15px rgba(0, 128, 0, 0.5); border-color: #008000; }
-  80% { box-shadow: 0 0 15px rgba(0, 0, 255, 0.5); border-color: #0000ff; }
-  100% { box-shadow: 0 0 15px rgba(255, 0, 0, 0.5); border-color: #ff0000; }
-}
-
 .btn-rgb {
-  animation: rgb-glow 3s linear infinite !important;
-  background-color: white !important;
-  color: black !important;
-  border: 2px solid transparent !important;
-  box-shadow: 0 10px 20px -5px rgba(0, 0, 0, 0.1) !important;
+  background: var(--button-gradient) !important;
+  color: white !important;
+  border: 1px solid var(--border-pink) !important;
+  box-shadow: 0 8px 20px -5px rgba(233, 30, 99, 0.25) !important;
 }
 
 .dark .btn-rgb {
-  background-color: #0f172a !important;
+  background: var(--button-gradient) !important;
   color: white !important;
 }
 
-@keyframes pulse-slow {
-  0%, 100% { opacity: 0.3; transform: scale(1); }
-  50% { opacity: 0.5; transform: scale(1.1); }
-}
-
 .animate-pulse-slow {
-  animation: pulse-slow 8s ease-in-out infinite;
+  opacity: 0.35;
 }
 
 .perspective-1000 {
   perspective: 1000px;
 }
 
-@keyframes wave {
-  0%, 100% { background-size: 400% 400%; background-position: 0% 50%; }
-  50% { background-size: 400% 400%; background-position: 100% 50%; }
-}
-
 .animate-wave {
-  animation: wave 15s ease infinite;
+  background-size: 100% 100%;
 }
 
 /* Neon Glow Utilities */
@@ -683,13 +660,11 @@ html[data-gender="female"][data-mode="light"] {
   border: 1px solid var(--border-pink);
   border-radius: 16px;
   box-shadow: 0 4px 24px rgba(0,0,0,0.3), 0 1px 4px rgba(233,30,99,0.1);
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  will-change: transform;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .gita-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 20px 40px rgba(0,0,0,0.4), 0 4px 16px rgba(233,30,99,0.2);
+  transform: translateY(-2px);
 }
 
 .gita-nav {
@@ -704,30 +679,40 @@ html[data-gender="female"][data-mode="light"] {
   background: var(--button-gradient);
   color: var(--text-primary);
   border-radius: 10px;
-  min-height: 44px;
-  transition: transform 0.2s ease;
+  min-height: 48px;
+  min-width: 48px;
+  transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .gita-btn-primary:active {
-  transform: scale(0.97);
+  transform: scale(0.98);
 }
 
 .gita-glow-active {
   box-shadow: 0 0 15px rgba(233,30,99,0.4);
 }
 
+/* Static subtle background gradient — NO continuous/infinite background animation */
 .three-background-fallback {
   position: fixed;
   inset: 0;
   background: radial-gradient(ellipse at 20% 50%, 
-    rgba(233, 30, 99, 0.15) 0%, transparent 60%),
+    rgba(233, 30, 99, 0.14) 0%, transparent 60%),
     radial-gradient(ellipse at 80% 20%, 
-    rgba(233, 30, 99, 0.1) 0%, transparent 50%),
+    rgba(233, 30, 99, 0.09) 0%, transparent 50%),
     var(--bg-primary);
   z-index: -1;
-  animation: bgPulse 8s ease-in-out infinite;
 }
 
-@keyframes bgPulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.8; }
+/* Honor prefers-reduced-motion: disable all decorative motion & transforms */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .gita-card:hover,
+  .gita-btn-primary:active {
+    transform: none !important;
+  }
 }

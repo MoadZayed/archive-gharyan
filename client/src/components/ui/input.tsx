@@ -54,7 +54,7 @@ function Input({
       type={type}
       data-slot="input"
       className={cn(
-        "flex h-14 w-full rounded-md border px-4 py-3 text-base file:border-0 file:bg-transparent file:text-base file:font-medium focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
+        "flex h-12 min-h-12 w-full rounded-md border px-4 py-2.5 text-base file:border-0 file:bg-transparent file:text-base file:font-medium focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
         "bg-transparent border-[var(--border-color,theme(colors.zinc.200))] text-[var(--text-primary,theme(colors.zinc.950))] placeholder:text-[var(--text-muted,theme(colors.zinc.500))]",
         "focus-visible:ring-2 focus-visible:ring-[var(--accent-primary,theme(colors.zinc.950))] focus-visible:ring-offset-0",
         className
