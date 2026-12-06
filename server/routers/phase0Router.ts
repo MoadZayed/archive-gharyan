@@ -14,6 +14,7 @@ import {
   createTakedownRequestRecord,
   listTakedownRequestsRecords,
   updateTakedownRequestStatusRecord,
+  recordAuditLog,
 } from "../db";
 
 /**
@@ -72,6 +73,7 @@ export const settingsRouter = router({
         currentAcademicYear: settings.currentAcademicYear,
         currentTerm: settings.currentTerm,
         allowCurrentTermExams: settings.allowCurrentTermExams,
+        trustedUploaderThreshold: settings.trustedUploaderThreshold,
         updatedAt: settings.updatedAt ? settings.updatedAt.toISOString() : null,
       };
     }),
@@ -86,6 +88,7 @@ export const settingsRouter = router({
         currentAcademicYear: academicYearInputSchema,
         currentTerm: academicTermInputSchema,
         allowCurrentTermExams: z.boolean(),
+        trustedUploaderThreshold: z.number().int().min(1).max(50).optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -98,7 +101,24 @@ export const settingsRouter = router({
         currentAcademicYear: input.currentAcademicYear,
         currentTerm: input.currentTerm,
         allowCurrentTermExams: input.allowCurrentTermExams,
+        trustedUploaderThreshold: input.trustedUploaderThreshold,
         updatedBy: ctx.student.studentID || "admin",
+      });
+
+      await recordAuditLog({
+        collegeId: targetCollegeId,
+        actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+        actorRole: "admin",
+        actorLabel: ctx.student.studentID || "المدير العام",
+        action: "settings.update",
+        entityType: "settings",
+        entityId: targetCollegeId,
+        meta: {
+          currentAcademicYear: updated.currentAcademicYear,
+          currentTerm: updated.currentTerm,
+          allowCurrentTermExams: updated.allowCurrentTermExams,
+          trustedUploaderThreshold: updated.trustedUploaderThreshold,
+        },
       });
 
       return {
@@ -108,6 +128,7 @@ export const settingsRouter = router({
           currentAcademicYear: updated.currentAcademicYear,
           currentTerm: updated.currentTerm,
           allowCurrentTermExams: updated.allowCurrentTermExams,
+          trustedUploaderThreshold: updated.trustedUploaderThreshold,
           updatedAt: updated.updatedAt ? updated.updatedAt.toISOString() : null,
         },
       };

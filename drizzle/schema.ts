@@ -94,6 +94,8 @@ export const students = mysqlTable('students', {
   professorName: varchar("professorName", { length: 255 }),
   professorSubjects: text("professorSubjects"),
   professorOnboardingCompleted: boolean("professorOnboardingCompleted").default(false).notNull(),
+  consecutiveApprovedUploads: int("consecutiveApprovedUploads").default(0).notNull(),
+  isTrustedUploader: boolean("isTrustedUploader").default(false).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, (table) => ({
@@ -193,6 +195,8 @@ export const fileReports = mysqlTable("fileReports", {
   id: int("id").autoincrement().primaryKey(),
   fileId: int("fileId").notNull().references(() => academicFiles.id, { onDelete: "cascade" }),
   studentId: int("studentId").notNull().references(() => students.id, { onDelete: "cascade" }),
+  reasonCategory: mysqlEnum("reasonCategory", ["wrong_subject", "wrong_year", "unreadable", "duplicate", "inappropriate", "other"]).default("other").notNull(),
+  details: varchar("details", { length: 500 }),
   reason: varchar("reason", { length: 500 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 }, (table) => ({
@@ -507,6 +511,7 @@ export const appSettings = mysqlTable("app_settings", {
   currentAcademicYear: varchar("currentAcademicYear", { length: 20 }).default("2025-2026").notNull(),
   currentTerm: varchar("currentTerm", { length: 50 }).default("Spring").notNull(),
   allowCurrentTermExams: boolean("allowCurrentTermExams").default(false).notNull(),
+  trustedUploaderThreshold: int("trustedUploaderThreshold").default(5).notNull(),
   updatedBy: varchar("updatedBy", { length: 64 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
@@ -542,3 +547,23 @@ export const takedownRequests = mysqlTable("takedown_requests", {
 
 export type TakedownRequest = typeof takedownRequests.$inferSelect;
 export type InsertTakedownRequest = typeof takedownRequests.$inferInsert;
+
+/**
+ * Phase 1: Administrative & Moderation Audit Log (`audit_log`).
+ */
+export const auditLog = mysqlTable("audit_log", {
+  id: int("id").autoincrement().primaryKey(),
+  collegeId: int("collegeId").default(DEFAULT_COLLEGE_ID).notNull().references(() => colleges.id, { onDelete: "restrict" }),
+  actorId: int("actorId").references(() => students.id, { onDelete: "set null" }),
+  action: varchar("action", { length: 80 }).notNull(),
+  entityType: varchar("entityType", { length: 50 }).notNull(),
+  entityId: varchar("entityId", { length: 64 }).notNull(),
+  meta: text("meta"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (table) => ({
+  collegeCreatedIdx: index("audit_college_created_idx").on(table.collegeId, table.createdAt),
+  actionEntityIdx: index("audit_action_entity_idx").on(table.action, table.entityType),
+}));
+
+export type AuditLogEntry = typeof auditLog.$inferSelect;
+export type InsertAuditLogEntry = typeof auditLog.$inferInsert;

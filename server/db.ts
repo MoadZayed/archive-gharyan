@@ -8,8 +8,14 @@ import {
   comments, InsertComment, fileVotes, fileReports,
   Student, InsertStudent,
   favorites, notifications, InsertNotification,
-  adminAuthState, appSettings, takedownRequests
+  adminAuthState, appSettings, takedownRequests, auditLog
 } from "../drizzle/schema";
+import {
+  computeTrustedUploaderTransition,
+  DEFAULT_TRUSTED_UPLOADER_THRESHOLD,
+  formatReportReasonSummary,
+  type ReportReasonCategory,
+} from "../shared/moderationPolicy";
 import { ENV } from './_core/env';
 import mysql from "mysql2/promise";
 import { serverCache } from "./cache";
@@ -245,6 +251,23 @@ const SCHEMA_SQL = [
     KEY takedown_college_status_created_idx (collegeId, status, createdAt),
     KEY takedown_file_id_idx (fileId)
   )`,
+  `CREATE TABLE IF NOT EXISTS audit_log (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    collegeId INT NOT NULL DEFAULT 1,
+    actorId INT NULL,
+    action VARCHAR(80) NOT NULL,
+    entityType VARCHAR(50) NOT NULL,
+    entityId VARCHAR(64) NOT NULL,
+    meta TEXT NULL,
+    createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    KEY audit_college_created_idx (collegeId, createdAt),
+    KEY audit_action_entity_idx (action, entityType)
+  )`,
+  `ALTER TABLE students ADD COLUMN consecutiveApprovedUploads INT NOT NULL DEFAULT 0`,
+  `ALTER TABLE students ADD COLUMN isTrustedUploader BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE app_settings ADD COLUMN trustedUploaderThreshold INT NOT NULL DEFAULT 5`,
+  `ALTER TABLE fileReports ADD COLUMN reasonCategory ENUM('wrong_subject', 'wrong_year', 'unreadable', 'duplicate', 'inappropriate', 'other') NOT NULL DEFAULT 'other'`,
+  `ALTER TABLE fileReports ADD COLUMN details VARCHAR(500) NULL`,
 ];
 
 export function shouldRunLegacySchemaSql(): boolean {
@@ -769,14 +792,16 @@ export async function reportAcademicFile(id: number) {
 export async function reportAcademicFileByStudent(
   fileId: number,
   studentId: number,
-  reason?: string | null
+  reason?: string | null,
+  reasonCategory: ReportReasonCategory = "other"
 ): Promise<{ reported: boolean; alreadyReported: boolean }> {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
-  const safeReason = reason ? reason.trim().slice(0, 500) : null;
+  const safeDetails = reason ? reason.replace(/[\u0000-\u001F\u007F]/g, " ").trim().slice(0, 500) : null;
+  const safeSummary = formatReportReasonSummary(reasonCategory, safeDetails);
   const insertRes = await db.execute(
-    sql`INSERT IGNORE INTO \`fileReports\` (\`fileId\`, \`studentId\`, \`reason\`) VALUES (${fileId}, ${studentId}, ${safeReason})`
+    sql`INSERT IGNORE INTO \`fileReports\` (\`fileId\`, \`studentId\`, \`reasonCategory\`, \`details\`, \`reason\`) VALUES (${fileId}, ${studentId}, ${reasonCategory}, ${safeDetails}, ${safeSummary})`
   );
   const affected = Number((insertRes as any)?.[0]?.affectedRows ?? (insertRes as any)?.affectedRows ?? 0);
   if (affected === 0) {
@@ -1319,6 +1344,7 @@ export async function getAppSettingsForCollege(collegeId: number = DEFAULT_COLLE
     currentAcademicYear: "2025-2026",
     currentTerm: "Spring",
     allowCurrentTermExams: false,
+    trustedUploaderThreshold: DEFAULT_TRUSTED_UPLOADER_THRESHOLD,
     updatedBy: null as string | null,
     updatedAt: null as Date | null,
   };
@@ -1337,6 +1363,10 @@ export async function getAppSettingsForCollege(collegeId: number = DEFAULT_COLLE
       currentAcademicYear: rows[0].currentAcademicYear,
       currentTerm: rows[0].currentTerm,
       allowCurrentTermExams: Boolean(rows[0].allowCurrentTermExams),
+      trustedUploaderThreshold:
+        typeof rows[0].trustedUploaderThreshold === "number" && rows[0].trustedUploaderThreshold > 0
+          ? rows[0].trustedUploaderThreshold
+          : DEFAULT_TRUSTED_UPLOADER_THRESHOLD,
       updatedBy: rows[0].updatedBy ?? null,
       updatedAt: rows[0].updatedAt ?? null,
     };
@@ -1351,6 +1381,7 @@ export async function upsertAppSettingsForCollege(
     currentAcademicYear: string;
     currentTerm: string;
     allowCurrentTermExams: boolean;
+    trustedUploaderThreshold?: number;
     updatedBy?: string | null;
   }
 ) {
@@ -1358,6 +1389,11 @@ export async function upsertAppSettingsForCollege(
   if (!db) throw new Error("Database not available");
 
   const safeCollegeId = Number.isInteger(collegeId) && collegeId > 0 ? collegeId : DEFAULT_COLLEGE_ID;
+  const current = await getAppSettingsForCollege(safeCollegeId);
+  const nextThreshold =
+    typeof updates.trustedUploaderThreshold === "number" && updates.trustedUploaderThreshold >= 1
+      ? Math.min(50, Math.floor(updates.trustedUploaderThreshold))
+      : current.trustedUploaderThreshold;
 
   await db
     .insert(appSettings)
@@ -1366,6 +1402,7 @@ export async function upsertAppSettingsForCollege(
       currentAcademicYear: updates.currentAcademicYear,
       currentTerm: updates.currentTerm,
       allowCurrentTermExams: updates.allowCurrentTermExams,
+      trustedUploaderThreshold: nextThreshold,
       updatedBy: updates.updatedBy ?? null,
     })
     .onDuplicateKeyUpdate({
@@ -1373,6 +1410,7 @@ export async function upsertAppSettingsForCollege(
         currentAcademicYear: updates.currentAcademicYear,
         currentTerm: updates.currentTerm,
         allowCurrentTermExams: updates.allowCurrentTermExams,
+        trustedUploaderThreshold: nextThreshold,
         updatedBy: updates.updatedBy ?? null,
         updatedAt: new Date(),
       },
@@ -1540,4 +1578,257 @@ export async function updateTakedownRequestStatusRecord(params: {
     .limit(1);
 
   return updated ?? null;
+}
+
+// -------------------- Phase 1: Audit Log, Trusted Uploader & Report Moderation --------------------
+
+export interface AuditLogWriteInput {
+  collegeId?: number | null;
+  actorId?: number | null;
+  actorRole?: string | null;
+  actorLabel?: string | null;
+  action: string;
+  entityType: string;
+  entityId: string | number;
+  meta?: Record<string, unknown> | null;
+}
+
+export async function recordAuditLog(input: AuditLogWriteInput): Promise<void> {
+  try {
+    const db = await getDb();
+    if (!db) return;
+
+    const safeCollegeId =
+      typeof input.collegeId === "number" && input.collegeId > 0
+        ? input.collegeId
+        : DEFAULT_COLLEGE_ID;
+    const safeActorId =
+      typeof input.actorId === "number" && input.actorId > 0 ? input.actorId : null;
+
+    const payloadMeta: Record<string, unknown> = {
+      ...(input.meta ?? {}),
+    };
+    if (input.actorRole) payloadMeta.actorRole = input.actorRole;
+    if (input.actorLabel) payloadMeta.actorLabel = input.actorLabel;
+
+    await db.insert(auditLog).values({
+      collegeId: safeCollegeId,
+      actorId: safeActorId,
+      action: input.action.slice(0, 80),
+      entityType: input.entityType.slice(0, 50),
+      entityId: String(input.entityId).slice(0, 64),
+      meta: Object.keys(payloadMeta).length > 0 ? JSON.stringify(payloadMeta) : null,
+    });
+  } catch (err: any) {
+    console.warn("⚠️ [AuditLog] Failed to write audit entry:", err?.code || err?.message);
+  }
+}
+
+export async function listAuditLogsRecords(params: {
+  collegeId?: number;
+  action?: string;
+  entityType?: string;
+  limit: number;
+  offset: number;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const conditions = [];
+  if (typeof params.collegeId === "number" && params.collegeId > 0) {
+    conditions.push(eq(auditLog.collegeId, params.collegeId));
+  }
+  if (params.action) {
+    conditions.push(eq(auditLog.action, params.action));
+  }
+  if (params.entityType) {
+    conditions.push(eq(auditLog.entityType, params.entityType));
+  }
+
+  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+  const [countRow] = whereClause
+    ? await db.select({ count: sql<number>`count(*)` }).from(auditLog).where(whereClause)
+    : await db.select({ count: sql<number>`count(*)` }).from(auditLog);
+
+  const baseQuery = db
+    .select({
+      id: auditLog.id,
+      collegeId: auditLog.collegeId,
+      actorId: auditLog.actorId,
+      actorName: students.fullName,
+      action: auditLog.action,
+      entityType: auditLog.entityType,
+      entityId: auditLog.entityId,
+      meta: auditLog.meta,
+      createdAt: auditLog.createdAt,
+    })
+    .from(auditLog)
+    .leftJoin(students, eq(auditLog.actorId, students.id));
+
+  const items = whereClause
+    ? await baseQuery
+        .where(whereClause)
+        .orderBy(desc(auditLog.createdAt), desc(auditLog.id))
+        .limit(params.limit)
+        .offset(params.offset)
+    : await baseQuery
+        .orderBy(desc(auditLog.createdAt), desc(auditLog.id))
+        .limit(params.limit)
+        .offset(params.offset);
+
+  return {
+    items,
+    total: Number(countRow?.count ?? 0),
+  };
+}
+
+export async function applyTrustedUploaderEventInDb(params: {
+  uploaderStudentId: number;
+  event: "file_approved" | "file_rejected" | "report_confirmed";
+  actorId?: number | null;
+  actorRole?: string | null;
+  actorLabel?: string | null;
+  triggerFileId?: number | null;
+}) {
+  if (!Number.isInteger(params.uploaderStudentId) || params.uploaderStudentId <= 0) {
+    return null;
+  }
+
+  const db = await getDb();
+  if (!db) return null;
+
+  const [uploader] = await db
+    .select({
+      id: students.id,
+      collegeId: students.collegeId,
+      fullName: students.fullName,
+      role: students.role,
+      consecutiveApprovedUploads: students.consecutiveApprovedUploads,
+      isTrustedUploader: students.isTrustedUploader,
+    })
+    .from(students)
+    .where(eq(students.id, params.uploaderStudentId))
+    .limit(1);
+
+  if (!uploader || uploader.role !== "student") {
+    return null;
+  }
+
+  const settings = await getAppSettingsForCollege(uploader.collegeId);
+  const result = computeTrustedUploaderTransition(
+    {
+      consecutiveApprovedUploads: uploader.consecutiveApprovedUploads ?? 0,
+      isTrustedUploader: Boolean(uploader.isTrustedUploader),
+    },
+    params.event,
+    settings.trustedUploaderThreshold
+  );
+
+  await db
+    .update(students)
+    .set({
+      consecutiveApprovedUploads: result.consecutiveApprovedUploads,
+      isTrustedUploader: result.isTrustedUploader,
+    })
+    .where(eq(students.id, uploader.id));
+
+  if (result.transition !== "none") {
+    await recordAuditLog({
+      collegeId: uploader.collegeId,
+      actorId: params.actorId ?? null,
+      actorRole: params.actorRole ?? "system",
+      actorLabel: params.actorLabel ?? null,
+      action:
+        result.transition === "granted"
+          ? "trusted_uploader.grant"
+          : "trusted_uploader.revoke",
+      entityType: "student",
+      entityId: uploader.id,
+      meta: {
+        studentName: uploader.fullName,
+        triggerEvent: params.event,
+        triggerFileId: params.triggerFileId ?? null,
+        consecutiveApprovedUploads: result.consecutiveApprovedUploads,
+        threshold: settings.trustedUploaderThreshold,
+      },
+    });
+  }
+
+  return result;
+}
+
+export async function listReportedFilesRecords(params: {
+  collegeId?: number;
+  limit: number;
+  offset: number;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const conditions = [
+    sql`${academicFiles.reportsCount} > 0`,
+    isNull(academicFiles.deletedAt),
+    sql`${academicFiles.visibility} != 'private'`,
+  ];
+  if (typeof params.collegeId === "number" && params.collegeId > 0) {
+    conditions.push(eq(academicFiles.collegeId, params.collegeId));
+  }
+
+  const whereClause = and(...conditions);
+
+  const [countRow] = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(academicFiles)
+    .where(whereClause);
+
+  const files = await db
+    .select({
+      id: academicFiles.id,
+      collegeId: academicFiles.collegeId,
+      fileName: academicFiles.fileName,
+      fileType: academicFiles.fileType,
+      subject: academicFiles.subject,
+      year: academicFiles.year,
+      academicYear: academicFiles.academicYear,
+      uploadedByStudentID: academicFiles.uploadedByStudentID,
+      uploaderName: students.fullName,
+      reportsCount: academicFiles.reportsCount,
+      mimeType: academicFiles.mimeType,
+      fileUrl: academicFiles.fileUrl,
+      createdAt: academicFiles.createdAt,
+    })
+    .from(academicFiles)
+    .leftJoin(students, eq(academicFiles.uploadedByStudentID, students.id))
+    .where(whereClause)
+    .orderBy(desc(academicFiles.reportsCount), desc(academicFiles.createdAt))
+    .limit(params.limit)
+    .offset(params.offset);
+
+  const items = await Promise.all(
+    files.map(async (f) => {
+      const reports = await db
+        .select({
+          id: fileReports.id,
+          reasonCategory: fileReports.reasonCategory,
+          details: fileReports.details,
+          reason: fileReports.reason,
+          createdAt: fileReports.createdAt,
+        })
+        .from(fileReports)
+        .where(eq(fileReports.fileId, f.id))
+        .orderBy(desc(fileReports.createdAt))
+        .limit(20);
+
+      return {
+        ...f,
+        reports,
+      };
+    })
+  );
+
+  return {
+    items,
+    total: Number(countRow?.count ?? 0),
+  };
 }

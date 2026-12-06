@@ -1,6 +1,6 @@
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useLocation } from "wouter";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, lazy, Suspense } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { trpc } from "@/lib/trpc";
 import { buildApiUrl } from "@/lib/apiBase";
@@ -15,23 +15,23 @@ import {
   LogOut,
   ShieldCheck,
   LayoutDashboard,
-  Trash2,
   Download,
   EyeOff,
   RotateCcw,
+  Flag,
+  Loader2,
 } from "lucide-react";
 import PendingStudentsTab from "@/components/admin/PendingStudentsTab";
 import PendingFilesTab from "@/components/admin/PendingFilesTab";
 import AnnouncementsManager from "@/components/admin/AnnouncementsManager";
-import PermanentDeleteDialog from "@/components/admin/PermanentDeleteDialog";
+
+const ReportedFilesTab = lazy(() => import("@/components/admin/ReportedFilesTab"));
 
 export default function ModeratorPanel() {
   const { user, logout } = useAuth();
   const [, navigate] = useLocation();
   const [activeTab, setActiveTab] = useState<string>("dashboard");
   const [fileViewFilter, setFileViewFilter] = useState<"active" | "hidden">("active");
-  const [hardDeleteTarget, setHardDeleteTarget] = useState<{ id: number; fileName: string } | null>(null);
-  const [hardDeleteError, setHardDeleteError] = useState<string | null>(null);
 
   const perms = useMemo(() => {
     try {
@@ -69,18 +69,6 @@ export default function ModeratorPanel() {
     onError: (err) => toast.error(err.message || "تعذّرت استعادة الملف"),
   });
 
-  const hardDeleteFileMutation = trpc.admin.moderatorHardDeleteFile.useMutation({
-    onSuccess: () => {
-      setHardDeleteError(null);
-      setHardDeleteTarget(null);
-      toast.success("تم حذف الملف ونسخته المخزّنة نهائياً");
-      refetchCollegeFiles();
-    },
-    onError: (err) => {
-      setHardDeleteError(err.message || "تعذّر حذف الملف نهائياً من التخزين، يمكنك المحاولة مرة أخرى.");
-    },
-  });
-
   useEffect(() => {
     if (!user) {
       navigate("/login");
@@ -111,7 +99,8 @@ export default function ModeratorPanel() {
     !perms.can_approve_files &&
     !perms.can_view_files &&
     !perms.can_send_announcements &&
-    !perms.can_delete_files;
+    !perms.can_delete_files &&
+    !perms.manageExamSchedule;
 
   if (hasNoPerms) {
     return (
@@ -194,6 +183,16 @@ export default function ModeratorPanel() {
                     {pendingFilesCount.length}
                   </span>
                 ) : null}
+              </Button>
+            )}
+
+            {(perms.can_approve_files || perms.can_delete_files) && (
+              <Button
+                variant={activeTab === "reports" ? "default" : "ghost"}
+                className={`h-12 justify-start gap-3 rounded-xl font-semibold ${activeTab === "reports" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                onClick={() => setActiveTab("reports")}
+              >
+                <Flag size={18} aria-hidden="true" /> معالجة البلاغات
               </Button>
             )}
 
@@ -280,6 +279,12 @@ export default function ModeratorPanel() {
               </div>
             )}
 
+            {activeTab === "reports" && (perms.can_approve_files || perms.can_delete_files) && (
+              <Suspense fallback={<div className="p-12 flex justify-center"><Loader2 className="animate-spin text-primary" /></div>}>
+                <ReportedFilesTab />
+              </Suspense>
+            )}
+
             {activeTab === "allFiles" && (perms.can_view_files || perms.can_delete_files) && (
               <div className="space-y-6">
                 <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
@@ -364,25 +369,10 @@ export default function ModeratorPanel() {
                               variant="outline"
                               disabled={restoreFileMutation.isPending}
                               onClick={() => restoreFileMutation.mutate({ fileId: file.id })}
-                              className="gap-1.5 rounded-xl text-emerald-700 dark:text-emerald-300"
+                              className="gap-1.5 rounded-xl text-primary"
                               aria-label={`استعادة الملف ${file.fileName}`}
                             >
                               <RotateCcw size={14} aria-hidden="true" /> استعادة
-                            </Button>
-                          )}
-
-                          {perms.can_delete_files && (
-                            <Button
-                              size="sm"
-                              variant="destructive"
-                              onClick={() => {
-                                setHardDeleteError(null);
-                                setHardDeleteTarget({ id: file.id, fileName: file.fileName });
-                              }}
-                              className="gap-1.5 rounded-xl"
-                              aria-label={`حذف نهائي للملف ${file.fileName}`}
-                            >
-                              <Trash2 size={14} aria-hidden="true" /> حذف نهائي
                             </Button>
                           )}
                         </div>
@@ -397,30 +387,6 @@ export default function ModeratorPanel() {
           </div>
         </div>
       </div>
-
-      <PermanentDeleteDialog
-        open={Boolean(hardDeleteTarget)}
-        onOpenChange={(o) => {
-          if (!o) {
-            setHardDeleteTarget(null);
-            setHardDeleteError(null);
-          }
-        }}
-        title="تأكيد الحذف النهائي للملف"
-        itemName={hardDeleteTarget?.fileName || ""}
-        impactItems={[
-          "سيُحذف سجل الملف نهائياً مع جميع التعليقات والتقييمات والتصويتات والمفضلات المرتبطة به.",
-          "ستُحذف النسخة الفعلية من التخزين (Backblaze B2 أو التخزين المحلي).",
-          "لن يُعلن نجاح الحذف إذا تعذّر حذف النسخة الفعلية من التخزين.",
-        ]}
-        isSubmitting={hardDeleteFileMutation.isPending}
-        errorMessage={hardDeleteError}
-        onConfirm={() => {
-          if (!hardDeleteTarget) return;
-          setHardDeleteError(null);
-          hardDeleteFileMutation.mutate({ fileId: hardDeleteTarget.id });
-        }}
-      />
     </DashboardLayout>
   );
 }

@@ -106,29 +106,33 @@ const FileCardComponent: React.FC<FileCardProps> = ({
                 <MoreHorizontal className="w-5 h-5" />
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent className="bg-[#0d0d0f] border-white/10 text-white min-w-[160px]" align="end">
-              <DropdownMenuItem onClick={() => void copyFileShareUrl(file)} className="hover:bg-muted cursor-pointer gap-2.5 text-gray-300 text-sm py-2.5">
+            <DropdownMenuContent
+              className="min-w-[160px] border"
+              style={{
+                backgroundColor: "var(--bg-cards)",
+                borderColor: "var(--border-pink)",
+                color: "var(--text-primary)",
+              }}
+              align="end"
+            >
+              <DropdownMenuItem onClick={() => void copyFileShareUrl(file)} className="hover:bg-muted cursor-pointer gap-2.5 text-sm py-2.5">
                 <Link className="w-4 h-4 flex-shrink-0" /> نسخ الرابط
               </DropdownMenuItem>
               {isOwner ? (
                 <>
-                  <DropdownMenuItem onClick={() => setFileToEdit(file)} className="hover:bg-muted cursor-pointer gap-2.5 text-gray-300 text-sm py-2.5">
+                  <DropdownMenuItem onClick={() => setFileToEdit(file)} className="hover:bg-muted cursor-pointer gap-2.5 text-sm py-2.5">
                     <Pencil className="w-4 h-4 flex-shrink-0" /> تعديل
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => setFileToDelete(file.id)} className="hover:bg-muted cursor-pointer gap-2.5 text-red-400 text-sm py-2.5">
+                  <DropdownMenuItem onClick={() => setFileToDelete(file.id)} className="hover:bg-muted cursor-pointer gap-2.5 text-destructive text-sm py-2.5">
                     <Trash2 className="w-4 h-4 flex-shrink-0" /> حذف
                   </DropdownMenuItem>
                 </>
               ) : (
-                <DropdownMenuItem onClick={() => {
-                  if (window.confirm("هل أنت متأكد من الإبلاغ عن هذا الملف؟")) {
-                    reportFile(file.id);
-                  }
-                }} className="hover:bg-muted cursor-pointer gap-2.5 text-yellow-400 text-sm py-2.5">
+                <DropdownMenuItem onClick={() => reportFile(file.id)} className="hover:bg-muted cursor-pointer gap-2.5 text-sm py-2.5" style={{ color: "var(--accent-primary)" }}>
                   <Flag className="w-4 h-4 flex-shrink-0" /> إبلاغ
                 </DropdownMenuItem>
               )}
-              <DropdownMenuItem onClick={() => setFileDetailsToShow(file)} className="hover:bg-muted cursor-pointer gap-2.5 text-gray-300 text-sm py-2.5">
+              <DropdownMenuItem onClick={() => setFileDetailsToShow(file)} className="hover:bg-muted cursor-pointer gap-2.5 text-sm py-2.5">
                 <CheckCircle className="w-4 h-4 flex-shrink-0" /> التحقق
               </DropdownMenuItem>
             </DropdownMenuContent>

@@ -90,10 +90,13 @@ import AnnouncementsManager from "@/components/admin/AnnouncementsManager";
 import PermanentDeleteDialog from "@/components/admin/PermanentDeleteDialog";
 import PersonHardDeleteDialog from "@/components/admin/PersonHardDeleteDialog";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
-import { FileWarning, Settings2 } from "lucide-react";
+import { FileWarning, Settings2, Flag, ScrollText, BookOpen } from "lucide-react";
 
 const ExamSettingsTab = lazy(() => import("@/components/admin/ExamSettingsTab"));
 const TakedownRequestsTab = lazy(() => import("@/components/admin/TakedownRequestsTab"));
+const ReportedFilesTab = lazy(() => import("@/components/admin/ReportedFilesTab"));
+const AuditLogTab = lazy(() => import("@/components/admin/AuditLogTab"));
+const ProfessorSubjectsDialog = lazy(() => import("@/components/admin/ProfessorSubjectsDialog"));
 import {
   Dialog,
   DialogContent,
@@ -111,7 +114,7 @@ export default function Admin() {
 
   useDocumentTitle("لوحة الإدارة");
   const [searchTerm, setSearchTerm] = useState("");
-  const [activeTab, setActiveTab] = useState<"analytics" | "files" | "students" | "seeding" | "pendingStudents" | "pendingFiles" | "moderators" | "invites" | "announcements" | "examSettings" | "takedowns">("analytics");
+  const [activeTab, setActiveTab] = useState<"analytics" | "files" | "students" | "seeding" | "pendingStudents" | "pendingFiles" | "moderators" | "invites" | "announcements" | "examSettings" | "takedowns" | "reports" | "auditLog">("analytics");
   const [fileFilter, setFileFilter] = useState<"all" | "active" | "trash" | "admin" | "professor">("active");
   const [personFilter, setPersonFilter] = useState<"all" | "active" | "disabled">("all");
   const [isResetAllOpen, setIsResetAllOpen] = useState(false);
@@ -119,6 +122,7 @@ export default function Admin() {
   const [hardDeleteFileTarget, setHardDeleteFileTarget] = useState<{ id: number; fileName: string } | null>(null);
   const [hardDeleteFileError, setHardDeleteFileError] = useState<string | null>(null);
   const [hardDeletePersonTarget, setHardDeletePersonTarget] = useState<{ id: number; fullName: string; role?: string } | null>(null);
+  const [professorSubjectsTarget, setProfessorSubjectsTarget] = useState<{ id: number; fullName: string; professorSubjects?: string | string[] | null } | null>(null);
 
   const SUBJECTS = COURSES.map(c => `${c.code} - ${c.name}`);
   const DOCTORS = PROFESSORS;
@@ -541,12 +545,14 @@ export default function Admin() {
             { id: "analytics", label: "التحليلات", icon: <Activity size={18} /> },
             { id: "pendingStudents", label: "طلبات التسجيل", icon: <UserMinus size={18} /> },
             { id: "pendingFiles", label: "مراجعة الملفات", icon: <FileText size={18} /> },
+            { id: "reports", label: "البلاغات", icon: <Flag size={18} /> },
             { id: "files", label: "إدارة الملفات", icon: <Files size={18} /> },
             { id: "students", label: "إدارة الطلاب", icon: <Users size={18} /> },
             { id: "moderators", label: "إدارة المشرفين", icon: <ShieldCheck size={18} /> },
             { id: "announcements", label: "الإعلانات", icon: <Megaphone size={18} /> },
             { id: "examSettings", label: "سياسة الامتحانات", icon: <Settings2 size={18} /> },
             { id: "takedowns", label: "طلبات الإزالة", icon: <FileWarning size={18} /> },
+            { id: "auditLog", label: "سجل التدقيق", icon: <ScrollText size={18} /> },
             { id: "invites", label: "دعوات الأساتذة", icon: <UserMinus size={18} /> },
             { id: "seeding", label: "الرفع المكثف (Seeding)", icon: <Database size={18} /> }
           ].map(tab => (
@@ -961,6 +967,18 @@ export default function Admin() {
                 <TakedownRequestsTab />
               </Suspense>
             </motion.div>
+          ) : activeTab === "reports" ? (
+            <motion.div key="reports" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
+              <Suspense fallback={<div className="p-12 flex justify-center"><Loader2 className="animate-spin text-primary" /></div>}>
+                <ReportedFilesTab />
+              </Suspense>
+            </motion.div>
+          ) : activeTab === "auditLog" ? (
+            <motion.div key="auditLog" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
+              <Suspense fallback={<div className="p-12 flex justify-center"><Loader2 className="animate-spin text-primary" /></div>}>
+                <AuditLogTab />
+              </Suspense>
+            </motion.div>
           ) : (
             <motion.div key="data-table" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }}>
               <Card className="backdrop-blur-3xl rounded-[3rem] overflow-hidden shadow-2xl" style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}>
@@ -1308,15 +1326,32 @@ export default function Admin() {
                                     تصفير المواد
                                   </Button>
                                   {student.role === "professor" && !isRejected && (
-                                    <Button
-                                      variant="outline"
-                                      size="sm"
-                                      disabled={issueProfessorTempPassMutation.isPending}
-                                      onClick={() => issueProfessorTempPassMutation.mutate({ professorId: student.id })}
-                                      className="h-8 border-blue-500/30 text-blue-500 hover:bg-blue-600 hover:text-white flex gap-2 rounded-lg text-[10px] font-black"
-                                    >
-                                      كلمة مرور مؤقتة
-                                    </Button>
+                                    <>
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() =>
+                                          setProfessorSubjectsTarget({
+                                            id: student.id,
+                                            fullName: student.fullName,
+                                            professorSubjects: (student as any).professorSubjects ?? null,
+                                          })
+                                        }
+                                        className="h-8 border-primary/40 text-primary hover:bg-primary hover:text-white flex gap-1.5 rounded-lg text-[10px] font-black"
+                                      >
+                                        <BookOpen className="h-3 w-3" />
+                                        تعيين المواد
+                                      </Button>
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        disabled={issueProfessorTempPassMutation.isPending}
+                                        onClick={() => issueProfessorTempPassMutation.mutate({ professorId: student.id })}
+                                        className="h-8 border-blue-500/30 text-blue-500 hover:bg-blue-600 hover:text-white flex gap-2 rounded-lg text-[10px] font-black"
+                                      >
+                                        كلمة مرور مؤقتة
+                                      </Button>
+                                    </>
                                   )}
                                   {(student.role === "student" || student.role === "moderator") && !isRejected && (
                                     <Button
@@ -1451,6 +1486,16 @@ export default function Admin() {
           statsQuery.refetch();
         }}
       />
+
+      {professorSubjectsTarget && (
+        <Suspense fallback={null}>
+          <ProfessorSubjectsDialog
+            professor={professorSubjectsTarget}
+            onClose={() => setProfessorSubjectsTarget(null)}
+            onSaved={() => allStudentsQuery.refetch()}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

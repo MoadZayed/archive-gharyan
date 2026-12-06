@@ -21,12 +21,16 @@ export default function ExamSettingsTab() {
   const [currentAcademicYear, setCurrentAcademicYear] = useState("2025-2026");
   const [currentTerm, setCurrentTerm] = useState("Spring");
   const [allowCurrentTermExams, setAllowCurrentTermExams] = useState(false);
+  const [trustedUploaderThreshold, setTrustedUploaderThreshold] = useState(5);
 
   useEffect(() => {
     if (policyQuery.data) {
       setCurrentAcademicYear(policyQuery.data.currentAcademicYear);
       setCurrentTerm(policyQuery.data.currentTerm);
       setAllowCurrentTermExams(policyQuery.data.allowCurrentTermExams);
+      if (typeof policyQuery.data.trustedUploaderThreshold === "number") {
+        setTrustedUploaderThreshold(policyQuery.data.trustedUploaderThreshold);
+      }
     }
   }, [policyQuery.data]);
 
@@ -47,6 +51,7 @@ export default function ExamSettingsTab() {
       currentAcademicYear: currentAcademicYear.trim(),
       currentTerm,
       allowCurrentTermExams,
+      trustedUploaderThreshold: Math.max(1, Math.min(50, Number(trustedUploaderThreshold) || 5)),
     });
   };
 
@@ -115,6 +120,31 @@ export default function ExamSettingsTab() {
               </SelectContent>
             </Select>
           </div>
+        </div>
+
+        <div
+          className="p-4 rounded-2xl border space-y-2"
+          style={{ backgroundColor: "var(--bg-secondary)", borderColor: "var(--border-pink)" }}
+        >
+          <label className="block font-black text-sm">
+            عتبة «الرافع الموثوق» (عدد الملفات المعتمدة المتتالية)
+          </label>
+          <Input
+            type="number"
+            min={1}
+            max={50}
+            value={trustedUploaderThreshold}
+            onChange={(e) => setTrustedUploaderThreshold(Number(e.target.value) || 5)}
+            className="h-11 rounded-xl font-black max-w-xs border"
+            style={{
+              backgroundColor: "var(--bg-cards)",
+              borderColor: "var(--border-pink)",
+              color: "var(--text-primary)",
+            }}
+          />
+          <p className="text-xs font-bold" style={{ color: "var(--text-muted)" }}>
+            بعد اعتماد هذا العدد من الملفات العامة على التوالي، تُنشر ملفات الطالب تلقائياً. تُسحب الصفة فوراً عند رفض أي ملف أو تأكيد بلاغ عليه.
+          </p>
         </div>
 
         <div

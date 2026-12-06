@@ -69,6 +69,7 @@ import Logo from "@/components/Logo";
 import Navbar from "@/components/Navbar";
 import EmptyState from "@/components/EmptyState";
 import FilePreviewModal from "@/components/FilePreviewModal";
+import ReportFileDialog from "@/components/ReportFileDialog";
 import {
   Tooltip,
   TooltipContent,
@@ -146,6 +147,7 @@ export default function Files() {
   const [canLoadMore, setCanLoadMore] = useState(true);
   const [previewFile, setPreviewFile] = useState<any | null>(null);
   const [fileDetailsToShow, setFileDetailsToShow] = useState<any>(null);
+  const [fileToReport, setFileToReport] = useState<{ id: number; fileName?: string; subject?: string } | null>(null);
   const sharedFileViewed = useRef<number | null>(null);
 
   const activeFilterCount = useMemo(() => {
@@ -1485,17 +1487,14 @@ export default function Files() {
                               <DropdownMenuItem
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  if (
-                                    window.confirm(
-                                      "هل أنت متأكد من الإبلاغ عن هذا الملف؟"
-                                    )
-                                  ) {
-                                    reportFileMutation.mutate({
-                                      fileId: file.id,
-                                    });
-                                  }
+                                  setFileToReport({
+                                    id: file.id,
+                                    fileName: file.fileName,
+                                    subject: file.subject,
+                                  });
                                 }}
-                                className="flex items-center gap-2 cursor-pointer text-yellow-400 hover:bg-[var(--glass-white)] min-h-12 text-base"
+                                className="flex items-center gap-2 cursor-pointer hover:bg-[var(--glass-white)] min-h-12 text-base"
+                                style={{ color: "var(--accent-primary)" }}
                               >
                                 <Flag size={16} /> إبلاغ
                               </DropdownMenuItem>
@@ -2094,6 +2093,12 @@ export default function Files() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ReportFileDialog
+        file={fileToReport}
+        onClose={() => setFileToReport(null)}
+        onReported={() => filesQuery.refetch()}
+      />
     </div>
   );
 }

@@ -48,7 +48,13 @@ import {
   getAdvancedSystemStats,
   getExistingLectureNumbers,
   getStudentByResetToken,
+  recordAuditLog,
+  applyTrustedUploaderEventInDb,
 } from "./db";
+import {
+  normalizeModeratorPermissions,
+  REPORT_REASON_CATEGORIES,
+} from "../shared/moderationPolicy";
 import { ENV } from "./_core/env";
 import {
   hashPassword,
@@ -1278,6 +1284,8 @@ export const authRouter = router({
       rejectionReason: student?.rejectionReason ?? null,
       moderatorPermissions: (student as any)?.moderatorPermissions ?? (ctx.student as any).moderatorPermissions ?? null,
       isModerator: student?.isModerator ?? false,
+      isTrustedUploader: Boolean((student as any)?.isTrustedUploader),
+      consecutiveApprovedUploads: Number((student as any)?.consecutiveApprovedUploads ?? 0),
       isAdmin: false,
       professorOnboardingCompleted: student?.professorOnboardingCompleted ?? false,
       professorName: student?.professorName ?? null,
@@ -1341,13 +1349,16 @@ import { analyticsRouter } from "./routers/analyticsRouter";
 import { notificationsRouter } from "./routers/notificationsRouter";
 import { commentsRouter } from "./routers/comments.ts";
 import { professorRouter } from "./routers/professor";
-import { settingsRouter, takedownRouter } from "./routers/phase0Router";
+import { settingsRouter, takedownRouter, normalizePlainUserText } from "./routers/phase0Router";
+import { auditRouter, moderationRouter } from "./routers/phase1Router";
 import { evaluateExamUploadPolicy, isExamFileType } from "../shared/examPolicy";
 export const appRouter = router({
   system: systemRouter,
   auth: authRouter,
   settings: settingsRouter,
   takedown: takedownRouter,
+  audit: auditRouter,
+  moderation: moderationRouter,
 
   admin: router({
     generateInvites: adminProcedure
@@ -1623,6 +1634,16 @@ export const appRouter = router({
           if (!result?.[0] || result[0].affectedRows === 0) {
             throw new TRPCError({ code: "CONFLICT", message: "تم تحديث الطلب مسبقاً" });
           }
+          await recordAuditLog({
+            collegeId: target.collegeId ?? DEFAULT_COLLEGE_ID,
+            actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+            actorRole: "admin",
+            actorLabel: ctx.student.studentID || "المدير العام",
+            action: "student.reject",
+            entityType: "student",
+            entityId: input.studentDbId,
+            meta: { fullName: target.fullName },
+          });
         } else if (input.status === "VERIFIED") {
           const result = await db_inst
             .update(students)
@@ -1646,6 +1667,16 @@ export const appRouter = router({
           if (!result[0] || result[0].affectedRows === 0) {
             throw new TRPCError({ code: "CONFLICT", message: "تم تحديث الطلب مسبقاً" });
           }
+          await recordAuditLog({
+            collegeId: target.collegeId ?? DEFAULT_COLLEGE_ID,
+            actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+            actorRole: "admin",
+            actorLabel: ctx.student.studentID || "المدير العام",
+            action: "student.approve",
+            entityType: "student",
+            entityId: input.studentDbId,
+            meta: { fullName: target.fullName },
+          });
         } else {
           const result = await db_inst
             .update(students)
@@ -1674,10 +1705,21 @@ export const appRouter = router({
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
         const file = await getAcademicFileById(input.fileId);
         if (!file) throw new TRPCError({ code: "NOT_FOUND", message: "الملف غير موجود" });
+        const reason = input.reason ?? "إخفاء بواسطة إدارة النظام";
         await deleteAcademicFile(input.fileId, {
           deletedBy: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
           deletedByRole: "admin",
-          deletionReason: input.reason ?? "إخفاء بواسطة إدارة النظام",
+          deletionReason: reason,
+        });
+        await recordAuditLog({
+          collegeId: file.collegeId ?? DEFAULT_COLLEGE_ID,
+          actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+          actorRole: "admin",
+          actorLabel: ctx.student.studentID || "المدير العام",
+          action: "file.hide",
+          entityType: "file",
+          entityId: file.id,
+          meta: { fileName: file.fileName, subject: file.subject, reason },
         });
         serverCache.clear();
         return { success: true };
@@ -1686,7 +1728,18 @@ export const appRouter = router({
       .input(z.object({ fileId: z.number().int().positive() }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
+        const file = await getAcademicFileById(input.fileId);
         await resetAcademicFileReports(input.fileId);
+        await recordAuditLog({
+          collegeId: file?.collegeId ?? DEFAULT_COLLEGE_ID,
+          actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+          actorRole: "admin",
+          actorLabel: ctx.student.studentID || "المدير العام",
+          action: "file.report_dismissed",
+          entityType: "file",
+          entityId: input.fileId,
+          meta: { fileName: file?.fileName ?? null },
+        });
         serverCache.clear();
         return { success: true };
       }),
@@ -1701,6 +1754,16 @@ export const appRouter = router({
           throw new TRPCError({ code: policy.code, message: policy.message });
         }
         await restoreAcademicFile(input.fileId);
+        await recordAuditLog({
+          collegeId: file.collegeId ?? DEFAULT_COLLEGE_ID,
+          actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+          actorRole: "admin",
+          actorLabel: ctx.student.studentID || "المدير العام",
+          action: "file.restore",
+          entityType: "file",
+          entityId: file.id,
+          meta: { fileName: file.fileName, subject: file.subject },
+        });
         serverCache.clear();
         return { success: true };
       }),
@@ -1711,11 +1774,27 @@ export const appRouter = router({
         const db_inst = await getDb();
         if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "لا يوجد اتصال بقاعدة البيانات" });
 
+        const targetBefore = await getAcademicFileById(input.fileId);
         const result = await permanentlyDeleteAcademicFile(db_inst, input.fileId);
         if (!result.success) {
           throw new TRPCError({
             code: "INTERNAL_SERVER_ERROR",
             message: result.error || "تعذّر حذف الملف نهائياً من التخزين، يرجى المحاولة مرة أخرى.",
+          });
+        }
+        if (!result.alreadyDeleted) {
+          await recordAuditLog({
+            collegeId: targetBefore?.collegeId ?? DEFAULT_COLLEGE_ID,
+            actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+            actorRole: "admin",
+            actorLabel: ctx.student.studentID || "المدير العام",
+            action: "file.hard_delete",
+            entityType: "file",
+            entityId: input.fileId,
+            meta: {
+              fileName: targetBefore?.fileName ?? null,
+              subject: targetBefore?.subject ?? null,
+            },
           });
         }
         return { success: true, alreadyDeleted: Boolean(result.alreadyDeleted) };
@@ -1754,7 +1833,19 @@ export const appRouter = router({
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
         const db_inst = await getDb();
         if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-        return await setPersonTemporarilyDisabled(db_inst, ctx.student, input.personId, input.disabled);
+        const target = await getStudentByDbId(input.personId);
+        const out = await setPersonTemporarilyDisabled(db_inst, ctx.student, input.personId, input.disabled);
+        await recordAuditLog({
+          collegeId: target?.collegeId ?? DEFAULT_COLLEGE_ID,
+          actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+          actorRole: "admin",
+          actorLabel: ctx.student.studentID || "المدير العام",
+          action: input.disabled ? "person.disable" : "person.enable",
+          entityType: target?.role ?? "student",
+          entityId: input.personId,
+          meta: { fullName: target?.fullName ?? null },
+        });
+        return out;
       }),
     hardDeletePerson: adminProcedure
       .input(
@@ -1767,9 +1858,24 @@ export const appRouter = router({
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
         const db_inst = await getDb();
         if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-        return await permanentlyDeletePerson(db_inst, ctx.student, input.personId, {
+        const target = await getStudentByDbId(input.personId);
+        const out = await permanentlyDeletePerson(db_inst, ctx.student, input.personId, {
           deleteOwnedFiles: input.deleteOwnedFiles,
         });
+        await recordAuditLog({
+          collegeId: target?.collegeId ?? DEFAULT_COLLEGE_ID,
+          actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+          actorRole: "admin",
+          actorLabel: ctx.student.studentID || "المدير العام",
+          action: "person.hard_delete",
+          entityType: target?.role ?? "student",
+          entityId: input.personId,
+          meta: {
+            fullName: target?.fullName ?? null,
+            deletedFilesCount: out.deletedFilesCount ?? 0,
+          },
+        });
+        return out;
       }),
     updateModeratorStatus: adminProcedure
       .input(z.object({ studentDbId: z.number(), isModerator: z.boolean() }))
@@ -1777,6 +1883,11 @@ export const appRouter = router({
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
         const db_inst = await getDb();
         if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+
+        const target = await getStudentByDbId(input.studentDbId);
+        if (!target) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "الحساب غير موجود" });
+        }
 
         if (input.isModerator) {
           const modCountResult = await db_inst
@@ -1800,6 +1911,17 @@ export const appRouter = router({
             role: input.isModerator ? "moderator" : "student" // Also update system role to match for legacy compat
           })
           .where(eq(students.id, input.studentDbId));
+
+        await recordAuditLog({
+          collegeId: target.collegeId ?? DEFAULT_COLLEGE_ID,
+          actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+          actorRole: "admin",
+          actorLabel: ctx.student.studentID || "المدير العام",
+          action: input.isModerator ? "role.moderator_grant" : "role.moderator_revoke",
+          entityType: "student",
+          entityId: input.studentDbId,
+          meta: { fullName: target.fullName },
+        });
         return { success: true };
       }),
     bulkUploadFiles: adminProcedure
@@ -1971,11 +2093,27 @@ export const appRouter = router({
         if (!updateResult[0] || updateResult[0].affectedRows === 0) {
           throw new TRPCError({ code: "CONFLICT", message: "تم تحديث الطلب مسبقاً" });
         }
+        await recordAuditLog({
+          collegeId: target.collegeId ?? DEFAULT_COLLEGE_ID,
+          actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+          actorRole: ctx.student.isAdmin ? "admin" : "moderator",
+          actorLabel: ctx.student.studentID || (ctx.student.isAdmin ? "المدير العام" : "مشرف"),
+          action: "student.approve",
+          entityType: "student",
+          entityId: input.userId,
+          meta: { fullName: target.fullName },
+        });
         return { success: true, message: "تم قبول الطالب بنجاح" };
       }),
 
     rejectStudent: moderatorProcedure
-      .input(z.object({ userId: z.number(), reason: z.string().min(1) }))
+      .input(z.object({
+        userId: z.number(),
+        reason: z
+          .string()
+          .transform((v) => normalizePlainUserText(v, false))
+          .pipe(z.string().min(3, "سبب الرفض إلزامي (3 أحرف على الأقل)").max(500)),
+      }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin && (ctx.student.role as string) !== "moderator") throw new TRPCError({ code: "FORBIDDEN" });
         if (!ctx.student.isAdmin) {
@@ -2017,6 +2155,16 @@ export const appRouter = router({
         if (!updateResult?.[0] || updateResult[0].affectedRows === 0) {
           throw new TRPCError({ code: "CONFLICT", message: "تم تحديث الطلب مسبقاً" });
         }
+        await recordAuditLog({
+          collegeId: target.collegeId ?? DEFAULT_COLLEGE_ID,
+          actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+          actorRole: ctx.student.isAdmin ? "admin" : "moderator",
+          actorLabel: ctx.student.studentID || (ctx.student.isAdmin ? "المدير العام" : "مشرف"),
+          action: "student.reject",
+          entityType: "student",
+          entityId: input.userId,
+          meta: { fullName: target.fullName, reason: input.reason },
+        });
         return { success: true, message: "تم رفض طلب التسجيل وتحرير رقم القيد والبريد الإلكتروني" };
       }),
 
@@ -2080,11 +2228,34 @@ export const appRouter = router({
 
         if (updateResult[0].affectedRows > 0) {
            serverCache.clear();
+           const actorId = ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null;
+           const actorRole = ctx.student.isAdmin ? "admin" : "moderator";
+           const actorLabel = ctx.student.studentID || (ctx.student.isAdmin ? "المدير العام" : "مشرف");
+
+           await recordAuditLog({
+             collegeId: targetFile.collegeId ?? DEFAULT_COLLEGE_ID,
+             actorId,
+             actorRole,
+             actorLabel,
+             action: "file.approve",
+             entityType: "file",
+             entityId: input.fileId,
+             meta: { fileName: targetFile.fileName, subject: targetFile.subject },
+           });
+
            const fileToApprove = await db_inst.select().from(academicFiles).where(eq(academicFiles.id, input.fileId)).limit(1);
            if (fileToApprove[0] && fileToApprove[0].uploadedByStudentID != null) {
               const studentInfo = await db_inst.select().from(students).where(eq(students.id, fileToApprove[0].uploadedByStudentID)).limit(1);
               if (studentInfo[0]) {
                 await db_inst.update(students).set({ petals: studentInfo[0].petals + 1 }).where(eq(students.id, studentInfo[0].id));
+                await applyTrustedUploaderEventInDb({
+                  uploaderStudentId: studentInfo[0].id,
+                  event: "file_approved",
+                  actorId,
+                  actorRole,
+                  actorLabel,
+                  triggerFileId: input.fileId,
+                });
                 // Add notification
                 const { notifications } = await import("../drizzle/schema");
                 await db_inst.insert(notifications).values({
@@ -2100,7 +2271,13 @@ export const appRouter = router({
       }),
 
     rejectFile: moderatorProcedure
-      .input(z.object({ fileId: z.number(), reason: z.string().min(1) }))
+      .input(z.object({
+        fileId: z.number(),
+        reason: z
+          .string()
+          .transform((v) => normalizePlainUserText(v, false))
+          .pipe(z.string().min(3, "سبب الرفض إلزامي (3 أحرف على الأقل)").max(500)),
+      }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin && (ctx.student.role as string) !== "moderator") throw new TRPCError({ code: "FORBIDDEN" });
         if (!ctx.student.isAdmin) {
@@ -2129,8 +2306,35 @@ export const appRouter = router({
         serverCache.clear();
 
         if (updateResult[0].affectedRows > 0) {
+           const actorId = ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null;
+           const actorRole = ctx.student.isAdmin ? "admin" : "moderator";
+           const actorLabel = ctx.student.studentID || (ctx.student.isAdmin ? "المدير العام" : "مشرف");
+
+           await recordAuditLog({
+             collegeId: targetFile.collegeId ?? DEFAULT_COLLEGE_ID,
+             actorId,
+             actorRole,
+             actorLabel,
+             action: "file.reject",
+             entityType: "file",
+             entityId: input.fileId,
+             meta: {
+               fileName: targetFile.fileName,
+               subject: targetFile.subject,
+               reason: input.reason,
+             },
+           });
+
            const fileToReject = await db_inst.select().from(academicFiles).where(eq(academicFiles.id, input.fileId)).limit(1);
            if (fileToReject[0] && fileToReject[0].uploadedByStudentID != null) {
+               await applyTrustedUploaderEventInDb({
+                 uploaderStudentId: fileToReject[0].uploadedByStudentID,
+                 event: "file_rejected",
+                 actorId,
+                 actorRole,
+                 actorLabel,
+                 triggerFileId: input.fileId,
+               });
                const { notifications } = await import("../drizzle/schema");
                await db_inst.insert(notifications).values({
                  studentId: fileToReject[0].uploadedByStudentID,
@@ -2217,20 +2421,31 @@ export const appRouter = router({
         }
         
         const passwordHash = await hashPassword(input.password);
-        await db_inst.insert(students).values({
+        const safePerms = normalizeModeratorPermissions(input.permissions);
+        const [insMod] = await db_inst.insert(students).values({
           collegeId: ctx.student.collegeId,
           fullName: sanitize(input.name),
           email: input.email.trim().toLowerCase(),
           passwordHash: passwordHash,
           role: 'moderator',
           isModerator: true,
-          moderatorPermissions: JSON.stringify(input.permissions),
+          moderatorPermissions: JSON.stringify(safePerms),
           verificationStatus: 'VERIFIED',
           registrationStatus: 'approved',
           isApproved: true,
           onboardingCompleted: true,
           studentID: loginId
         } as any);
+        await recordAuditLog({
+          collegeId: ctx.student.collegeId ?? DEFAULT_COLLEGE_ID,
+          actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+          actorRole: "admin",
+          actorLabel: ctx.student.studentID || "المدير العام",
+          action: "role.moderator_create",
+          entityType: "moderator",
+          entityId: Number((insMod as any)?.insertId ?? loginId),
+          meta: { fullName: sanitize(input.name), permissions: safePerms },
+        });
         return { success: true, studentID: loginId };
       }),
 
@@ -2293,10 +2508,22 @@ export const appRouter = router({
           throw new TRPCError({ code: "FORBIDDEN", message: "غير مصرح بحذف ملفات كلية أخرى" });
         }
         if (!file.deletedAt) {
+          const reasonText =
+            input.reason ?? (ctx.student.isAdmin ? "إخفاء بواسطة إدارة النظام" : "إخفاء بواسطة مشرف الكلية");
           await deleteAcademicFile(input.fileId, {
             deletedBy: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
             deletedByRole: ctx.student.isAdmin ? "admin" : "moderator",
-            deletionReason: input.reason ?? (ctx.student.isAdmin ? "إخفاء بواسطة إدارة النظام" : "إخفاء بواسطة مشرف الكلية"),
+            deletionReason: reasonText,
+          });
+          await recordAuditLog({
+            collegeId: file.collegeId ?? DEFAULT_COLLEGE_ID,
+            actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+            actorRole: ctx.student.isAdmin ? "admin" : "moderator",
+            actorLabel: ctx.student.studentID || (ctx.student.isAdmin ? "المدير العام" : "مشرف"),
+            action: "file.hide",
+            entityType: "file",
+            entityId: file.id,
+            meta: { fileName: file.fileName, subject: file.subject, reason: reasonText },
           });
           serverCache.clear();
         }
@@ -2320,6 +2547,16 @@ export const appRouter = router({
           throw new TRPCError({ code: policy.code, message: policy.message });
         }
         await restoreAcademicFile(input.fileId);
+        await recordAuditLog({
+          collegeId: file.collegeId ?? DEFAULT_COLLEGE_ID,
+          actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+          actorRole: ctx.student.isAdmin ? "admin" : "moderator",
+          actorLabel: ctx.student.studentID || (ctx.student.isAdmin ? "المدير العام" : "مشرف"),
+          action: "file.restore",
+          entityType: "file",
+          entityId: file.id,
+          meta: { fileName: file.fileName, subject: file.subject },
+        });
         serverCache.clear();
         return { success: true };
       }),
@@ -2327,22 +2564,16 @@ export const appRouter = router({
     moderatorHardDeleteFile: moderatorProcedure
       .input(z.object({ fileId: z.number() }))
       .mutation(async ({ input, ctx }) => {
+        // Phase 1 strict rule: Moderators are FORBIDDEN from hard-deleting files (admin ONLY)
         if (!ctx.student.isAdmin) {
-          let perms: any = {};
-          try { perms = JSON.parse((ctx.student as any).moderatorPermissions || "{}"); } catch {}
-          if (!perms.can_delete_files) {
-            throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية الحذف النهائي للملفات" });
-          }
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "الحذف النهائي مخصص لمدير النظام فقط؛ يمكن للمشرف إخفاء الملف مؤقتاً.",
+          });
         }
         const file = await getAcademicFileById(input.fileId);
         if (!file) {
           return { success: true, alreadyDeleted: true };
-        }
-        if (file.visibility === "private" && !ctx.student.isAdmin) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن للمشرف حذف ملفات خاصة" });
-        }
-        if (!ctx.student.isAdmin && (file.collegeId ?? DEFAULT_COLLEGE_ID) !== ctx.student.collegeId) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "غير مصرح بحذف ملفات كلية أخرى" });
         }
         const db_inst = await getDb();
         if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "لا يوجد اتصال بقاعدة البيانات" });
@@ -2351,6 +2582,18 @@ export const appRouter = router({
           throw new TRPCError({
             code: "INTERNAL_SERVER_ERROR",
             message: result.error || "تعذّر حذف الملف نهائياً من التخزين، يرجى المحاولة مرة أخرى.",
+          });
+        }
+        if (!result.alreadyDeleted) {
+          await recordAuditLog({
+            collegeId: file.collegeId ?? DEFAULT_COLLEGE_ID,
+            actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+            actorRole: "admin",
+            actorLabel: ctx.student.studentID || "المدير العام",
+            action: "file.hard_delete",
+            entityType: "file",
+            entityId: input.fileId,
+            meta: { fileName: file.fileName, subject: file.subject },
           });
         }
         return { success: true, alreadyDeleted: Boolean(result.alreadyDeleted) };
@@ -2362,10 +2605,22 @@ export const appRouter = router({
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
         const db_inst = await getDb();
         if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-        
+
+        const target = await getStudentByDbId(input.moderatorId);
+        const safePerms = normalizeModeratorPermissions(input.permissions);
         await db_inst.update(students)
-          .set({ moderatorPermissions: JSON.stringify(input.permissions) })
+          .set({ moderatorPermissions: JSON.stringify(safePerms) })
           .where(eq(students.id, input.moderatorId));
+        await recordAuditLog({
+          collegeId: target?.collegeId ?? DEFAULT_COLLEGE_ID,
+          actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+          actorRole: "admin",
+          actorLabel: ctx.student.studentID || "المدير العام",
+          action: "role.moderator_permissions",
+          entityType: "moderator",
+          entityId: input.moderatorId,
+          meta: { fullName: target?.fullName ?? null, permissions: safePerms },
+        });
         return { success: true };
       }),
 
@@ -2375,7 +2630,18 @@ export const appRouter = router({
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
         const db_inst = await getDb();
         if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const target = await getStudentByDbId(input.moderatorId);
         await setPersonTemporarilyDisabled(db_inst, ctx.student, input.moderatorId, !input.isActive);
+        await recordAuditLog({
+          collegeId: target?.collegeId ?? DEFAULT_COLLEGE_ID,
+          actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+          actorRole: "admin",
+          actorLabel: ctx.student.studentID || "المدير العام",
+          action: input.isActive ? "person.enable" : "person.disable",
+          entityType: "moderator",
+          entityId: input.moderatorId,
+          meta: { fullName: target?.fullName ?? null },
+        });
         return { success: true };
       }),
 
@@ -2390,9 +2656,21 @@ export const appRouter = router({
         if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
         const db_inst = await getDb();
         if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-        return await permanentlyDeletePerson(db_inst, ctx.student, input.moderatorId, {
+        const target = await getStudentByDbId(input.moderatorId);
+        const out = await permanentlyDeletePerson(db_inst, ctx.student, input.moderatorId, {
           deleteOwnedFiles: input.deleteOwnedFiles,
         });
+        await recordAuditLog({
+          collegeId: target?.collegeId ?? DEFAULT_COLLEGE_ID,
+          actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+          actorRole: "admin",
+          actorLabel: ctx.student.studentID || "المدير العام",
+          action: "person.hard_delete",
+          entityType: "moderator",
+          entityId: input.moderatorId,
+          meta: { fullName: target?.fullName ?? null, deletedFilesCount: out.deletedFilesCount ?? 0 },
+        });
+        return out;
       }),
 
     getNotifications: adminProcedure.query(async ({ ctx }) => {
@@ -2986,11 +3264,14 @@ export const appRouter = router({
 
         const userInDb = typeof ctx.student.studentDbId === "number" ? await getStudentByDbId(ctx.student.studentDbId) : null;
         const reallyIsAdmin = userInDb?.role === "admin";
+        const isTrustedStudent =
+          userInDb?.role === "student" && Boolean((userInDb as any)?.isTrustedUploader);
         const serverCollegeId = userInDb?.collegeId ?? ctx.student.collegeId ?? DEFAULT_COLLEGE_ID;
         
         let visibility: "public" | "private" | "unlisted" = "public";
-        let finalIsApproved = reallyIsAdmin;
-        let finalStatus: "pending" | "approved" | "rejected" | "flagged" | "uploading" | "processing" | "failed" | "ready" = reallyIsAdmin ? "approved" : "pending";
+        let finalIsApproved = reallyIsAdmin || isTrustedStudent;
+        let finalStatus: "pending" | "approved" | "rejected" | "flagged" | "uploading" | "processing" | "failed" | "ready" =
+          finalIsApproved ? "approved" : "pending";
 
         if (input.isPrivate) {
           const { getDb } = await import("./db");
@@ -3186,13 +3467,35 @@ export const appRouter = router({
 
     approve: adminProcedure
       .input(z.object({ fileId: z.number() }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
         const file = await getAcademicFileById(input.fileId);
         if (!file || file.deletedAt) throw new TRPCError({ code: "NOT_FOUND", message: "الملف غير موجود" });
         if (file.visibility === "private") {
           throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن تحويل ملف خاص إلى عام عبر الاعتماد" });
         }
         await approveAcademicFile(input.fileId);
+        const actorId = ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null;
+        const actorLabel = ctx.student.studentID || "المدير العام";
+        await recordAuditLog({
+          collegeId: file.collegeId ?? DEFAULT_COLLEGE_ID,
+          actorId,
+          actorRole: "admin",
+          actorLabel,
+          action: "file.approve",
+          entityType: "file",
+          entityId: file.id,
+          meta: { fileName: file.fileName, subject: file.subject },
+        });
+        if (file.uploadedByStudentID) {
+          await applyTrustedUploaderEventInDb({
+            uploaderStudentId: file.uploadedByStudentID,
+            event: "file_approved",
+            actorId,
+            actorRole: "admin",
+            actorLabel,
+            triggerFileId: file.id,
+          });
+        }
         serverCache.clear();
         return { success: true };
       }),
@@ -3381,7 +3684,17 @@ export const appRouter = router({
       .input(
         z.object({
           fileId: z.number().int().positive(),
-          reason: z.string().trim().max(500).optional(),
+          reasonCategory: z.enum(REPORT_REASON_CATEGORIES).default("other"),
+          details: z
+            .string()
+            .transform((v) => normalizePlainUserText(v, false))
+            .pipe(z.string().max(500))
+            .optional(),
+          reason: z
+            .string()
+            .transform((v) => normalizePlainUserText(v, false))
+            .pipe(z.string().max(500))
+            .optional(),
         })
       )
       .mutation(async ({ input, ctx }) => {
@@ -3400,10 +3713,12 @@ export const appRouter = router({
           throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكنك الإبلاغ عن ملفك الخاص" });
         }
 
+        const effectiveDetails = input.details ?? input.reason;
         const reportRes = await reportAcademicFileByStudent(
           input.fileId,
           ctx.student.studentDbId as number,
-          input.reason
+          effectiveDetails,
+          input.reasonCategory
         );
         if (reportRes.reported) {
           serverCache.clear();

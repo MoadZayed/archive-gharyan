@@ -31,7 +31,8 @@ export default function ModeratorManagementTab() {
     can_approve_files: false,
     can_view_files: false,
     can_delete_files: false,
-    can_send_announcements: false
+    can_send_announcements: false,
+    manageExamSchedule: false,
   });
 
   const addMutation = trpc.admin.createModerator.useMutation({
@@ -65,7 +66,8 @@ export default function ModeratorManagementTab() {
     setName(""); setStudentID(""); setEmail(""); setPassword(""); setConfirmPassword("");
     setPerms({
       can_approve_students: false, can_approve_files: false,
-      can_view_files: false, can_delete_files: false, can_send_announcements: false
+      can_view_files: false, can_delete_files: false, can_send_announcements: false,
+      manageExamSchedule: false,
     });
   };
 
@@ -102,7 +104,8 @@ export default function ModeratorManagementTab() {
         can_approve_files: !!parsed.can_approve_files,
         can_view_files: !!parsed.can_view_files,
         can_delete_files: !!parsed.can_delete_files,
-        can_send_announcements: !!parsed.can_send_announcements
+        can_send_announcements: !!parsed.can_send_announcements,
+        manageExamSchedule: !!parsed.manageExamSchedule,
       });
     } catch {
       resetForm();
@@ -152,8 +155,9 @@ export default function ModeratorManagementTab() {
                   {parsedPerms.can_approve_students && <span className="bg-primary/10 text-primary px-2 py-1 rounded-md text-[10px] font-bold">تسجيل</span>}
                   {parsedPerms.can_approve_files && <span className="bg-primary/10 text-primary px-2 py-1 rounded-md text-[10px] font-bold">ملفات</span>}
                   {parsedPerms.can_view_files && <span className="bg-primary/10 text-primary px-2 py-1 rounded-md text-[10px] font-bold">تصفح</span>}
-                  {parsedPerms.can_delete_files && <span className="bg-red-500/10 text-red-500 px-2 py-1 rounded-md text-[10px] font-bold">حذف</span>}
-                  {parsedPerms.can_send_announcements && <span className="bg-primary text-primary px-2 py-1 rounded-md text-[10px] font-bold">إعلانات</span>}
+                  {parsedPerms.can_delete_files && <span className="bg-destructive/10 text-destructive px-2 py-1 rounded-md text-[10px] font-bold">إخفاء وبلاغات</span>}
+                  {parsedPerms.can_send_announcements && <span className="bg-primary/10 text-primary px-2 py-1 rounded-md text-[10px] font-bold">إعلانات</span>}
+                  {parsedPerms.manageExamSchedule && <span className="bg-primary/10 text-primary px-2 py-1 rounded-md text-[10px] font-bold">جدول الامتحانات</span>}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 mt-4 border-t pt-4">
@@ -227,8 +231,9 @@ export default function ModeratorManagementTab() {
               <label className="flex items-center gap-3"><Checkbox checked={perms.can_approve_students} onCheckedChange={c => setPerms({...perms, can_approve_students: !!c})} /> <span className="text-sm">الموافقة على طلبات التسجيل</span></label>
               <label className="flex items-center gap-3"><Checkbox checked={perms.can_approve_files} onCheckedChange={c => setPerms({...perms, can_approve_files: !!c})} /> <span className="text-sm">الموافقة على الملفات المرفوعة</span></label>
               <label className="flex items-center gap-3"><Checkbox checked={perms.can_view_files} onCheckedChange={c => setPerms({...perms, can_view_files: !!c})} /> <span className="text-sm">عرض جميع الملفات على المنصة</span></label>
-              <label className="flex items-center gap-3"><Checkbox checked={perms.can_delete_files} onCheckedChange={c => setPerms({...perms, can_delete_files: !!c})} /> <span className="text-sm text-red-500 font-bold">حذف الملفات المخالفة</span></label>
+              <label className="flex items-center gap-3"><Checkbox checked={perms.can_delete_files} onCheckedChange={c => setPerms({...perms, can_delete_files: !!c})} /> <span className="text-sm font-bold text-destructive">إخفاء الملفات المخالفة ومعالجة البلاغات</span></label>
               <label className="flex items-center gap-3"><Checkbox checked={perms.can_send_announcements} onCheckedChange={c => setPerms({...perms, can_send_announcements: !!c})} /> <span className="text-sm">إرسال الإعلانات للطلاب</span></label>
+              <label className="flex items-center gap-3"><Checkbox checked={perms.manageExamSchedule} onCheckedChange={c => setPerms({...perms, manageExamSchedule: !!c})} /> <span className="text-sm font-bold">إدارة وتعديل جدول الامتحانات</span></label>
             </div>
           </div>
           <DialogFooter>
@@ -246,8 +251,9 @@ export default function ModeratorManagementTab() {
             <label className="flex items-center gap-3"><Checkbox checked={perms.can_approve_students} onCheckedChange={c => setPerms({...perms, can_approve_students: !!c})} /> <span className="text-sm">الموافقة على طلبات التسجيل</span></label>
             <label className="flex items-center gap-3"><Checkbox checked={perms.can_approve_files} onCheckedChange={c => setPerms({...perms, can_approve_files: !!c})} /> <span className="text-sm">الموافقة على الملفات المرفوعة</span></label>
             <label className="flex items-center gap-3"><Checkbox checked={perms.can_view_files} onCheckedChange={c => setPerms({...perms, can_view_files: !!c})} /> <span className="text-sm">عرض جميع الملفات على المنصة</span></label>
-            <label className="flex items-center gap-3"><Checkbox checked={perms.can_delete_files} onCheckedChange={c => setPerms({...perms, can_delete_files: !!c})} /> <span className="text-sm text-red-500 font-bold">حذف الملفات المخالفة</span></label>
+            <label className="flex items-center gap-3"><Checkbox checked={perms.can_delete_files} onCheckedChange={c => setPerms({...perms, can_delete_files: !!c})} /> <span className="text-sm font-bold text-destructive">إخفاء الملفات المخالفة ومعالجة البلاغات</span></label>
             <label className="flex items-center gap-3"><Checkbox checked={perms.can_send_announcements} onCheckedChange={c => setPerms({...perms, can_send_announcements: !!c})} /> <span className="text-sm">إرسال الإعلانات للطلاب</span></label>
+            <label className="flex items-center gap-3"><Checkbox checked={perms.manageExamSchedule} onCheckedChange={c => setPerms({...perms, manageExamSchedule: !!c})} /> <span className="text-sm font-bold">إدارة وتعديل جدول الامتحانات</span></label>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditModalOpen(false)} className="rounded-xl">إلغاء</Button>

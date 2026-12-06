@@ -326,13 +326,14 @@ describe.skipIf(!canRunRealMysql)("Real MySQL / TiDB Integration Tests (drizzle-
     }
   }, 30_000);
 
-  it("1) يطبّق drizzle-kit push بنجاح على قاعدة MySQL فاضية وينشئ كامل جداول schema.ts الـ 26 (شاملة colleges وapp_settings وtakedown_requests)", () => {
+  it("1) يطبّق drizzle-kit push بنجاح على قاعدة MySQL فاضية وينشئ كامل جداول schema.ts الـ 27 (شاملة colleges وapp_settings وtakedown_requests وaudit_log)", () => {
     const lowerTables = pushedTables.map((t) => t.toLowerCase());
-    expect(lowerTables.length).toBe(26);
+    expect(lowerTables.length).toBe(27);
     for (const expected of [
       "colleges",
       "app_settings",
       "takedown_requests",
+      "audit_log",
       "users",
       "students",
       "academicfiles",
@@ -1196,5 +1197,37 @@ describe.skipIf(!canRunRealMysql)("Real MySQL / TiDB Integration Tests (drizzle-
     expect(preservedTd).toBeDefined();
     expect(preservedTd.fileId).toBeNull();
     expect(preservedTd.requesterName).toBe("د. خالد الزنتاني");
+
+    // Verify `audit_log` FK `ON DELETE SET NULL` when actor student row is removed, plus structured `fileReports.reasonCategory`
+    const [tempActorIns] = await db.insert(schema.students).values({
+      collegeId: 1,
+      studentID: "88990011",
+      fullName: "مشرف مؤقت للسجل",
+      role: "moderator",
+      isModerator: true,
+      registrationStatus: "approved",
+      verificationStatus: "VERIFIED",
+      isApproved: true,
+    });
+    const tempActorId = Number((tempActorIns as any).insertId);
+
+    const [auditIns] = await db.insert(schema.auditLog).values({
+      collegeId: 1,
+      actorId: tempActorId,
+      action: "file.approve",
+      entityType: "file",
+      entityId: "500",
+      meta: JSON.stringify({ actorLabel: "مشرف مؤقت للسجل", fileName: "sheet1.pdf" }),
+    });
+    const auditId = Number((auditIns as any).insertId);
+
+    await db.delete(schema.students).where(eq(schema.students.id, tempActorId));
+    const [preservedAudit] = await db
+      .select()
+      .from(schema.auditLog)
+      .where(eq(schema.auditLog.id, auditId));
+    expect(preservedAudit).toBeDefined();
+    expect(preservedAudit.actorId).toBeNull();
+    expect(preservedAudit.action).toBe("file.approve");
   });
 });
