@@ -27,7 +27,7 @@ export default function EmptyState({
         <div
           className="w-32 h-32 rounded-[2.5rem] flex items-center justify-center"
           style={{
-            backgroundColor: "rgba(233,30,99,0.1)",
+            backgroundColor: "var(--bg-secondary)",
             color: "var(--accent-primary)",
           }}
         >

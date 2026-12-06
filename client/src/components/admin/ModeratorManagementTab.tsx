@@ -6,21 +6,23 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
-import { Loader2, Plus, Edit, Trash2, Users, Shield } from "lucide-react";
+import { Loader2, Plus, Edit, Trash2, Users, Shield, EyeOff, RotateCcw } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import PersonHardDeleteDialog from "@/components/admin/PersonHardDeleteDialog";
 
 export default function ModeratorManagementTab() {
   const { data: moderators, isLoading, refetch } = trpc.admin.getAllModerators.useQuery();
   
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [editModalOpen, setEditModalOpen] = useState(false);
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [hardDeleteMod, setHardDeleteMod] = useState<{ id: number; fullName: string; role?: string } | null>(null);
   
   const [selectedMod, setSelectedMod] = useState<any>(null);
 
   // Add Mod Form
   const [name, setName] = useState("");
+  const [studentID, setStudentID] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -33,8 +35,8 @@ export default function ModeratorManagementTab() {
   });
 
   const addMutation = trpc.admin.createModerator.useMutation({
-    onSuccess: () => {
-      toast.success("تم إنشاء حساب المشرف بنجاح");
+    onSuccess: (data) => {
+      toast.success(`تم إنشاء حساب المشرف بنجاح — رقم الدخول: ${data.studentID}`);
       setAddModalOpen(false);
       resetForm();
       refetch();
@@ -53,21 +55,14 @@ export default function ModeratorManagementTab() {
 
   const toggleMutation = trpc.admin.toggleModeratorActive.useMutation({
     onSuccess: (_, variables) => {
-      toast.success(variables.isActive ? "تم تفعيل الحساب" : "تم تعطيل الحساب");
+      toast.success(variables.isActive ? "تمت استعادة وتفعيل حساب المشرف" : "تم تعطيل وإخفاء حساب المشرف مؤقتاً");
       refetch();
-    }
-  });
-
-  const deleteMutation = trpc.admin.deleteModerator.useMutation({
-    onSuccess: () => {
-      toast.success("تم حذف المشرف بنجاح");
-      setDeleteModalOpen(false);
-      refetch();
-    }
+    },
+    onError: (err) => toast.error(err.message || "تعذّر تحديث حالة حساب المشرف"),
   });
 
   const resetForm = () => {
-    setName(""); setEmail(""); setPassword(""); setConfirmPassword("");
+    setName(""); setStudentID(""); setEmail(""); setPassword(""); setConfirmPassword("");
     setPerms({
       can_approve_students: false, can_approve_files: false,
       can_view_files: false, can_delete_files: false, can_send_announcements: false
@@ -76,11 +71,20 @@ export default function ModeratorManagementTab() {
 
   const handleAddSubmit = () => {
     if (!name || !email || !password) return toast.error("يرجى ملء جميع الحقول");
+    if (studentID.trim() && !/^\d{8}$/.test(studentID.trim())) {
+      return toast.error("رقم دخول المشرف يجب أن يكون 8 أرقام (أو اتركه فارغاً للتوليد التلقائي)");
+    }
     if (password !== confirmPassword) return toast.error("كلمات المرور غير متطابقة");
     if (password.length < 8) return toast.error("يجب أن تتكون كلمة المرور من 8 أحرف على الأقل");
     if (!Object.values(perms).some(v => v)) return toast.error("يجب اختيار صلاحية واحدة على الأقل");
     
-    addMutation.mutate({ name, email, password, permissions: perms });
+    addMutation.mutate({
+      name,
+      studentID: studentID.trim() || undefined,
+      email,
+      password,
+      permissions: perms
+    });
   };
 
   const handleEditSubmit = () => {
@@ -136,6 +140,7 @@ export default function ModeratorManagementTab() {
                 <div className="flex justify-between items-start">
                   <div className="text-right">
                     <h3 className="font-bold text-lg">{mod.fullName}</h3>
+                    {mod.studentID && <p className="text-xs font-mono text-primary" dir="ltr">رقم الدخول: {mod.studentID}</p>}
                     <p className="text-sm text-muted-foreground" dir="ltr">{mod.email}</p>
                   </div>
                   <div className={`px-3 py-1 rounded-full text-xs font-bold ${!isLocked ? 'bg-green-500/20 text-green-600' : 'bg-gray-500/20 text-gray-500'}`}>
@@ -148,24 +153,41 @@ export default function ModeratorManagementTab() {
                   {parsedPerms.can_approve_files && <span className="bg-primary/10 text-primary px-2 py-1 rounded-md text-[10px] font-bold">ملفات</span>}
                   {parsedPerms.can_view_files && <span className="bg-primary/10 text-primary px-2 py-1 rounded-md text-[10px] font-bold">تصفح</span>}
                   {parsedPerms.can_delete_files && <span className="bg-red-500/10 text-red-500 px-2 py-1 rounded-md text-[10px] font-bold">حذف</span>}
-                  {parsedPerms.can_send_announcements && <span className="bg-purple-500/10 text-purple-500 px-2 py-1 rounded-md text-[10px] font-bold">إعلانات</span>}
+                  {parsedPerms.can_send_announcements && <span className="bg-primary text-primary px-2 py-1 rounded-md text-[10px] font-bold">إعلانات</span>}
                 </div>
 
-                <div className="flex items-center gap-2 mt-4 border-t pt-4">
-                  <label className="flex items-center gap-2 cursor-pointer ml-auto">
-                    <Switch 
-                      checked={!isLocked} 
-                      onCheckedChange={(checked) => toggleMutation.mutate({ moderatorId: mod.id, isActive: checked })} 
-                      disabled={toggleMutation.isPending}
-                    />
-                    <span className="text-xs font-bold">تفعيل الحساب</span>
-                  </label>
-                  
-                  <Button variant="outline" size="sm" onClick={() => openEdit(mod)} className="rounded-lg h-8">
-                    <Edit className="h-4 w-4 ml-1"/> تعديل
+                <div className="flex flex-wrap items-center gap-2 mt-4 border-t pt-4">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={toggleMutation.isPending}
+                    onClick={() => toggleMutation.mutate({ moderatorId: mod.id, isActive: isLocked })}
+                    className="rounded-lg h-8 gap-1.5 ml-auto"
+                    aria-label={isLocked ? `استعادة حساب المشرف ${mod.fullName}` : `إخفاء مؤقتاً لحساب المشرف ${mod.fullName}`}
+                  >
+                    {isLocked ? (
+                      <>
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> استعادة
+                      </>
+                    ) : (
+                      <>
+                        <EyeOff className="h-3.5 w-3.5" aria-hidden="true" /> إخفاء مؤقتاً
+                      </>
+                    )}
                   </Button>
-                  <Button variant="destructive" size="sm" onClick={() => { setSelectedMod(mod); setDeleteModalOpen(true); }} className="rounded-lg h-8">
-                    <Trash2 className="h-4 w-4"/>
+                  
+                  <Button variant="outline" size="sm" onClick={() => openEdit(mod)} className="rounded-lg h-8 gap-1">
+                    <Edit className="h-3.5 w-3.5" aria-hidden="true" /> الصلاحيات
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => setHardDeleteMod({ id: mod.id, fullName: mod.fullName, role: mod.role })}
+                    className="rounded-lg h-8 gap-1"
+                    aria-label={`حذف نهائي للمشرف ${mod.fullName}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> حذف نهائي
                   </Button>
                 </div>
               </Card>
@@ -182,6 +204,10 @@ export default function ModeratorManagementTab() {
             <div>
               <label className="text-xs font-bold mb-1 block">الاسم الكامل</label>
               <Input value={name} onChange={e => setName(e.target.value)} className="rounded-xl text-right" />
+            </div>
+            <div>
+              <label className="text-xs font-bold mb-1 block">رقم الدخول (8 أرقام — اختياري، يُولَّد تلقائياً إن تُرك فارغاً)</label>
+              <Input value={studentID} onChange={e => setStudentID(e.target.value)} placeholder="مثال: 90123456" className="rounded-xl text-right" dir="ltr" maxLength={8} />
             </div>
             <div>
               <label className="text-xs font-bold mb-1 block">البريد الإلكتروني</label>
@@ -230,17 +256,11 @@ export default function ModeratorManagementTab() {
         </DialogContent>
       </Dialog>
 
-      {/* DELETE MODERATOR MODAL */}
-      <Dialog open={deleteModalOpen} onOpenChange={setDeleteModalOpen}>
-        <DialogContent dir="rtl" className="max-w-sm rounded-[2rem]">
-          <DialogHeader><DialogTitle className="text-red-500">حذف المشرف</DialogTitle></DialogHeader>
-          <p className="py-4 text-sm font-bold text-center">هل أنت متأكد من حذف حساب "{selectedMod?.fullName}"؟<br/><span className="text-muted-foreground mt-2 inline-block">لا يمكن التراجع عن هذا الإجراء.</span></p>
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button variant="outline" onClick={() => setDeleteModalOpen(false)} className="rounded-xl flex-1">إلغاء</Button>
-            <Button variant="destructive" onClick={() => selectedMod && deleteMutation.mutate({ moderatorId: selectedMod.id })} disabled={deleteMutation.isPending} className="rounded-xl flex-1">حذف</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <PersonHardDeleteDialog
+        person={hardDeleteMod}
+        onClose={() => setHardDeleteMod(null)}
+        onDeleted={() => refetch()}
+      />
     </div>
   );
 }

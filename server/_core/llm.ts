@@ -62,6 +62,7 @@ export type InvokeParams = {
   tool_choice?: ToolChoice;
   maxTokens?: number;
   max_tokens?: number;
+  timeoutMs?: number;
   outputSchema?: OutputSchema;
   output_schema?: OutputSchema;
   responseFormat?: ResponseFormat;
@@ -209,16 +210,77 @@ const normalizeToolChoice = (
   return toolChoice;
 };
 
-const resolveApiUrl = () =>
-  ENV.forgeApiUrl && ENV.forgeApiUrl.trim().length > 0
-    ? `${ENV.forgeApiUrl.replace(/\/$/, "")}/v1/chat/completions`
-    : "https://forge.manus.im/v1/chat/completions";
+export const DEFAULT_LLM_MAX_TOKENS = 1024;
+export const MAX_LLM_TOKENS_CAP = 4096;
+export const DEFAULT_LLM_TIMEOUT_MS = 30_000;
 
-const assertApiKey = () => {
-  if (!ENV.forgeApiKey) {
-    throw new Error("OPENAI_API_KEY is not configured");
+function isAllowedLocalHttpHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+}
+
+export function getConfiguredLlmCredentials(): { apiUrl: string; apiKey: string } | null {
+  const rawUrl = (process.env.BUILT_IN_FORGE_API_URL ?? ENV.forgeApiUrl ?? "").trim();
+  const rawKey = (process.env.BUILT_IN_FORGE_API_KEY ?? ENV.forgeApiKey ?? "").trim();
+  if (!rawUrl || !rawKey) return null;
+
+  try {
+    const parsed = new URL(rawUrl);
+    const isProd = (process.env.NODE_ENV ?? (ENV.isProduction ? "production" : "development")) === "production";
+    if (parsed.protocol === "https:") {
+      return { apiUrl: rawUrl.replace(/\/+$/, ""), apiKey: rawKey };
+    }
+    if (!isProd && parsed.protocol === "http:" && isAllowedLocalHttpHost(parsed.hostname)) {
+      return { apiUrl: rawUrl.replace(/\/+$/, ""), apiKey: rawKey };
+    }
+    return null;
+  } catch {
+    return null;
   }
+}
+
+export function isLLMConfigured(): boolean {
+  return getConfiguredLlmCredentials() !== null;
+}
+
+export function resolveApiUrl(): string {
+  const rawUrl = (process.env.BUILT_IN_FORGE_API_URL ?? ENV.forgeApiUrl ?? "").trim();
+  if (!rawUrl) {
+    throw new Error(
+      "LLM service is not configured: BUILT_IN_FORGE_API_URL is missing (no default fallback endpoint is permitted)"
+    );
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error("LLM service configuration error: BUILT_IN_FORGE_API_URL is not a valid URL");
+  }
+  const isProd = (process.env.NODE_ENV ?? (ENV.isProduction ? "production" : "development")) === "production";
+  if (parsed.protocol !== "https:" && (isProd || parsed.protocol !== "http:" || !isAllowedLocalHttpHost(parsed.hostname))) {
+    throw new Error("LLM service configuration error: BUILT_IN_FORGE_API_URL must use HTTPS");
+  }
+  return `${rawUrl.replace(/\/+$/, "")}/v1/chat/completions`;
+}
+
+const assertApiKey = (): string => {
+  const rawKey = (process.env.BUILT_IN_FORGE_API_KEY ?? ENV.forgeApiKey ?? "").trim();
+  if (!rawKey) {
+    throw new Error("LLM service is not configured: BUILT_IN_FORGE_API_KEY is missing");
+  }
+  return rawKey;
 };
+
+export function sanitizeLlmErrorSnippet(rawErrorText: string): string {
+  if (!rawErrorText) return "empty_error_body";
+  return rawErrorText
+    .replace(/Bearer\s+[A-Za-z0-9._\-+/=]+/gi, "Bearer [REDACTED]")
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "[REDACTED_KEY]")
+    .replace(/(["']?(?:api[_-]?key|token|secret|authorization)["']?\s*[:=]\s*["']?)[^"',\s}]+/gi, "$1[REDACTED]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 160);
+}
 
 const normalizeResponseFormat = ({
   responseFormat,
@@ -266,18 +328,33 @@ const normalizeResponseFormat = ({
 };
 
 export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
-  assertApiKey();
+  // Validate BOTH explicit endpoint URL and API key BEFORE constructing or sending any payload
+  const endpointUrl = resolveApiUrl();
+  const apiKey = assertApiKey();
 
   const {
     messages,
     tools,
     toolChoice,
     tool_choice,
+    maxTokens,
+    max_tokens,
+    timeoutMs,
     outputSchema,
     output_schema,
     responseFormat,
     response_format,
   } = params;
+
+  const requestedTokens = maxTokens ?? max_tokens ?? DEFAULT_LLM_MAX_TOKENS;
+  const boundedMaxTokens = Math.max(
+    1,
+    Math.min(MAX_LLM_TOKENS_CAP, Math.floor(Number.isFinite(requestedTokens) ? requestedTokens : DEFAULT_LLM_MAX_TOKENS))
+  );
+  const effectiveTimeoutMs = Math.max(
+    1_000,
+    Math.min(120_000, Math.floor(timeoutMs ?? DEFAULT_LLM_TIMEOUT_MS))
+  );
 
   const payload: Record<string, unknown> = {
     model: "gemini-2.5-flash",
@@ -296,10 +373,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     payload.tool_choice = normalizedToolChoice;
   }
 
-  payload.max_tokens = 32768
-  payload.thinking = {
-    "budget_tokens": 128
-  }
+  payload.max_tokens = boundedMaxTokens;
 
   const normalizedResponseFormat = normalizeResponseFormat({
     responseFormat,
@@ -312,19 +386,26 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     payload.response_format = normalizedResponseFormat;
   }
 
-  const response = await fetch(resolveApiUrl(), {
+  const response = await fetch(endpointUrl, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      authorization: `Bearer ${ENV.forgeApiKey}`,
+      authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(effectiveTimeoutMs),
   });
 
   if (!response.ok) {
-    const errorText = await response.text();
+    let rawError = "";
+    try {
+      rawError = await response.text();
+    } catch {
+      rawError = "";
+    }
+    const safeSnippet = sanitizeLlmErrorSnippet(rawError);
     throw new Error(
-      `LLM invoke failed: ${response.status} ${response.statusText} – ${errorText}`
+      `LLM invoke failed: HTTP ${response.status} (${safeSnippet})`
     );
   }
 

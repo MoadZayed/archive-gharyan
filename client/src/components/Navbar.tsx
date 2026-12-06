@@ -66,9 +66,8 @@ export default function Navbar() {
 
   return (
     <header
-      className="gita-nav fixed top-0 left-0 right-0 z-50 flex flex-col w-full"
+      className="gita-nav fixed top-0 left-0 right-0 z-50 flex flex-col w-full border-b border-border bg-background/95"
       style={{
-        backgroundColor: "rgba(26,10,15,0.88)",
         backdropFilter: "blur(20px)",
         paddingTop: "var(--safe-top)",
       }}
@@ -108,7 +107,7 @@ export default function Navbar() {
           {isVerified ? (
             <Button
               onClick={() => navigate("/upload")}
-              className="hidden md:inline-flex h-12 px-6 rounded-full font-bold text-base items-center gap-2 border-none shadow-md"
+              className="hidden md:inline-flex h-12 px-5 rounded-xl font-semibold text-base items-center gap-2 border-none shadow-sm"
               style={{ background: "var(--button-gradient)", color: "white" }}
             >
               <Upload size={18} />
@@ -121,7 +120,7 @@ export default function Navbar() {
                   <div className="hidden md:inline-block">
                     <Button
                       disabled
-                      className="h-12 px-6 rounded-full font-bold text-base items-center gap-2 opacity-50 bg-[#3d1530] text-white"
+                      className="h-12 px-5 rounded-xl font-semibold text-base items-center gap-2 border border-border bg-muted text-muted-foreground"
                     >
                       <Upload size={18} />
                       رفع ملف
@@ -163,12 +162,7 @@ export default function Navbar() {
             </SheetTrigger>
             <SheetContent
               side="left"
-              className="w-[310px] sm:w-[380px] border-r shadow-2xl z-[100] p-6"
-              style={{
-                backgroundColor: "rgba(26,10,15,0.96)",
-                backdropFilter: "blur(24px)",
-                borderColor: "var(--border-pink)",
-              }}
+              className="w-[310px] border-r border-border bg-background p-6 text-foreground shadow-xl sm:w-[380px]"
               dir="rtl"
             >
               <SheetHeader className="mb-4 text-right p-0 pt-2">
@@ -218,7 +212,7 @@ export default function Navbar() {
                   <Button
                     onClick={() => navigate("/files")}
                     variant="ghost"
-                    className="w-full h-12 justify-start rounded-2xl font-bold text-base gap-3 px-4 hover:bg-white/10 lg:hidden"
+                    className="w-full h-12 justify-start rounded-xl font-medium text-base gap-3 px-4 hover:bg-muted lg:hidden"
                     style={{ color: "var(--text-primary)" }}
                   >
                     <BookOpen size={20} className="text-emerald-500" />
@@ -227,7 +221,7 @@ export default function Navbar() {
                   <Button
                     onClick={() => navigate("/leaderboard")}
                     variant="ghost"
-                    className="w-full h-12 justify-start rounded-2xl font-bold text-base gap-3 px-4 hover:bg-white/10"
+                    className="w-full h-12 justify-start rounded-xl font-medium text-base gap-3 px-4 hover:bg-muted"
                     style={{ color: "var(--text-primary)" }}
                   >
                     <Trophy size={20} className="text-yellow-500" />
@@ -236,7 +230,7 @@ export default function Navbar() {
                   <Button
                     onClick={() => navigate("/my-subjects")}
                     variant="ghost"
-                    className="w-full h-12 justify-start rounded-2xl font-bold text-base gap-3 px-4 hover:bg-white/10"
+                    className="w-full h-12 justify-start rounded-xl font-medium text-base gap-3 px-4 hover:bg-muted"
                     style={{ color: "var(--text-primary)" }}
                   >
                     <BookOpen size={20} className="text-blue-500" />
@@ -245,7 +239,7 @@ export default function Navbar() {
                   <Button
                     onClick={() => navigate("/profile")}
                     variant="ghost"
-                    className="w-full h-12 justify-start rounded-2xl font-bold text-base gap-3 px-4 hover:bg-white/10"
+                    className="w-full h-12 justify-start rounded-xl font-medium text-base gap-3 px-4 hover:bg-muted"
                     style={{ color: "var(--text-primary)" }}
                   >
                     <UserIcon size={20} className="text-indigo-500" />
@@ -255,7 +249,7 @@ export default function Navbar() {
                   {user.isAdmin && (
                     <Button
                       onClick={() => navigate("/admin")}
-                      className="w-full h-12 justify-start rounded-2xl font-bold text-base gap-3 px-4 bg-violet-600/20 text-violet-400 hover:bg-violet-600/30"
+                      className="w-full h-12 justify-start rounded-xl border border-border bg-background font-medium text-base gap-3 px-4 text-foreground hover:bg-muted"
                     >
                       <ShieldCheck size={20} />
                       لوحة الإدارة
@@ -265,7 +259,7 @@ export default function Navbar() {
                   {user.role === "moderator" && (
                     <Button
                       onClick={() => navigate("/moderator/panel")}
-                      className="w-full h-12 justify-start rounded-2xl font-bold text-base gap-3 px-4 bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30"
+                      className="w-full h-12 justify-start rounded-xl border border-border bg-background font-medium text-base gap-3 px-4 text-foreground hover:bg-muted"
                     >
                       <ShieldCheck size={20} />
                       لوحة الإشراف
@@ -280,7 +274,7 @@ export default function Navbar() {
                         })
                       }
                       disabled={switchProfileMutation.isPending}
-                      className="w-full h-12 justify-start rounded-2xl font-bold text-base gap-3 px-4 bg-pink-600/20 text-pink-400 hover:bg-pink-600/30"
+                      className="w-full h-12 justify-start rounded-xl border border-border bg-background font-medium text-base gap-3 px-4 text-foreground hover:bg-muted"
                     >
                       {switchProfileMutation.isPending ? <Loader2 className="animate-spin" size={20} /> : <UserIcon size={20} />}
                       {user.role === "moderator" ? "العودة لحساب الطالب" : "التبديل لحساب المشرف"}

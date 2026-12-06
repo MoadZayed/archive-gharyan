@@ -19,20 +19,20 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { getLoginUrl } from "@/const";
 import { useIsMobile } from "@/hooks/useMobile";
-import { LayoutDashboard, LogOut, PanelLeft, Users, BookOpen } from "lucide-react";
+import { LayoutDashboard, LogOut, PanelLeft, UserRound, BookOpen } from "lucide-react";
 import { CSSProperties, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { DashboardLayoutSkeleton } from './DashboardLayoutSkeleton';
 import { Button } from "./ui/button";
 import WhatsAppButton from "./WhatsAppButton";
 import NotificationBell from "./NotificationBell";
+import { ThemeToggle } from "./ui/ThemeToggle";
 
 const menuItems = [
   { icon: LayoutDashboard, label: "الرئيسية", path: "/" },
   { icon: BookOpen, label: "المواد الدراسية", path: "/courses" },
-  { icon: Users, label: "المجتمع", path: "/some-path" },
+  { icon: UserRound, label: "حسابي", path: "/profile" },
 ];
 
 const SIDEBAR_WIDTH_KEY = "sidebar-width";
@@ -65,20 +65,20 @@ export default function DashboardLayout({
         <div className="flex flex-col items-center gap-8 p-8 max-w-md w-full">
           <div className="flex flex-col items-center gap-6">
             <h1 className="text-2xl font-semibold tracking-tight text-center">
-              Sign in to continue
+              سجّل دخولك للمتابعة
             </h1>
             <p className="text-sm text-muted-foreground text-center max-w-sm">
-              Access to this dashboard requires authentication. Continue to launch the login flow.
+              يلزم تسجيل الدخول للوصول إلى لوحة التحكم. تابع إلى صفحة تسجيل الدخول.
             </p>
           </div>
           <Button
             onClick={() => {
-              window.location.href = getLoginUrl();
+              window.location.href = "/login";
             }}
             size="lg"
             className="w-full shadow-lg hover:shadow-xl transition-all"
           >
-            Sign in
+            تسجيل الدخول
           </Button>
         </div>
       </div>
@@ -168,14 +168,14 @@ function DashboardLayoutContent({
               <button
                 onClick={toggleSidebar}
                 className="h-8 w-8 flex items-center justify-center hover:bg-accent rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring shrink-0"
-                aria-label="Toggle navigation"
+                aria-label={isCollapsed ? "توسيع القائمة" : "طي القائمة"}
               >
                 <PanelLeft className="h-4 w-4 text-muted-foreground" />
               </button>
               {!isCollapsed ? (
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-semibold tracking-tight truncate">
-                    Navigation
+                    القائمة
                   </span>
                 </div>
               ) : null}
@@ -233,7 +233,7 @@ function DashboardLayoutContent({
                     </div>
                     <div className="flex flex-col gap-1.5 mt-1.5">
                       <p className="text-[10px] font-black opacity-40 uppercase tracking-tighter">
-                        {user?.isAdmin ? "الإدارة" : "طالب"}
+                        {user?.isAdmin || user?.role === "admin" ? "الإدارة" : user?.role === "moderator" ? "مشرف" : user?.role === "professor" ? "أستاذ" : "طالب"}
                       </p>
                       {user?.verificationStatus === 'PENDING' && (
                         <div className="flex items-center gap-1 bg-yellow-500/10 text-yellow-600 px-2 py-0.5 rounded-full text-[9px] font-black w-fit border border-yellow-500/20">
@@ -256,7 +256,7 @@ function DashboardLayoutContent({
                   className="cursor-pointer text-destructive focus:text-destructive"
                 >
                   <LogOut className="mr-2 h-4 w-4" />
-                  <span>Sign out</span>
+                  <span>تسجيل الخروج</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -279,11 +279,11 @@ function DashboardLayoutContent({
         {isMobile && (
           <div className="flex border-b h-14 items-center justify-between bg-background/95 px-2 backdrop-blur supports-[backdrop-filter]:backdrop-blur sticky top-0 z-40">
             <div className="flex items-center gap-2">
-              <SidebarTrigger className="h-9 w-9 rounded-lg bg-background" />
+              <SidebarTrigger aria-label="فتح القائمة الجانبية" className="h-9 w-9 rounded-lg bg-background" />
               <div className="flex items-center gap-3">
                 <div className="flex flex-col gap-1">
                   <span className="tracking-tight text-foreground">
-                    {activeMenuItem?.label ?? "Menu"}
+                    {activeMenuItem?.label ?? "القائمة"}
                   </span>
                 </div>
               </div>
@@ -299,6 +299,7 @@ function DashboardLayoutContent({
             )}
           </div>
           <div className="flex items-center gap-4">
+            <ThemeToggle />
             <NotificationBell />
           </div>
         </header>

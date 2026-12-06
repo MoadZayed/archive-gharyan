@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { router } from "../_core/trpc";
-import { studentProcedure } from "../_core/procedures";
+import { studentProcedure, evaluateFileAccess } from "../_core/procedures";
 import { getDb, getStudentComments } from "../db.ts";
-import { comments, students, academicFiles } from "../../drizzle/schema.ts";
+import { comments, students, academicFiles, DEFAULT_COLLEGE_ID } from "../../drizzle/schema.ts";
 import { eq, and, desc, asc, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 
@@ -21,9 +21,16 @@ export function normalizePlainTextComment(raw: string): string {
 export const commentsRouter = router({
   list: studentProcedure
     .input(z.object({ fileId: z.number() }))
-    .query(async ({ input }) => {
+    .query(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "لا يوجد اتصال بقاعدة البيانات" });
+
+      const [file] = await db.select().from(academicFiles).where(eq(academicFiles.id, input.fileId));
+      if (!file) throw new TRPCError({ code: "NOT_FOUND", message: "الملف غير موجود" });
+      const access = evaluateFileAccess(file, ctx.student);
+      if (!access.allowed) {
+        throw new TRPCError({ code: access.code, message: access.message });
+      }
 
       // Fetch all comments for the file
       const allComments = await db
@@ -81,9 +88,13 @@ export const commentsRouter = router({
         throw new TRPCError({ code: "BAD_REQUEST", message: "محتوى التعليق غير صالح" });
       }
 
-      // Check file exists and is approved
+      // Check file exists, is accessible, and is approved
       const [file] = await db.select().from(academicFiles).where(eq(academicFiles.id, input.fileId));
       if (!file) throw new TRPCError({ code: "NOT_FOUND", message: "الملف غير موجود" });
+      const access = evaluateFileAccess(file, ctx.student);
+      if (!access.allowed) {
+        throw new TRPCError({ code: access.code, message: access.message });
+      }
       if (!file.isApproved && file.status !== "approved") {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن التعليق على ملف غير معتمد بعد" });
       }
@@ -151,15 +162,28 @@ export const commentsRouter = router({
       if (!comment) throw new TRPCError({ code: "NOT_FOUND", message: "التعليق غير موجود" });
 
       const id = (ctx.student.studentDbId as string | number) === "super-admin" ? -1 : ctx.student.studentDbId;
-      
-      // Allow if owner, or admin
-      if (comment.studentId !== id && !ctx.student.isAdmin) {
+
+      const [file] = await db.select().from(academicFiles).where(eq(academicFiles.id, comment.fileId));
+      const isSameCollegeModerator = Boolean(
+        (ctx.student.isModerator || ctx.student.role === "moderator") &&
+        file &&
+        (file.collegeId ?? DEFAULT_COLLEGE_ID) === (ctx.student.collegeId ?? DEFAULT_COLLEGE_ID)
+      );
+      // Authors may remove their own comments; administrators and moderators of this file's college may moderate them.
+      if (comment.studentId !== id && !ctx.student.isAdmin && !isSameCollegeModerator) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا تملك صلاحية حذف هذا التعليق" });
       }
 
-      await db.update(comments)
-        .set({ isDeleted: true })
-        .where(eq(comments.id, input.commentId));
+      await db.transaction(async (tx) => {
+        const deleteCommentTree = async (commentId: number): Promise<void> => {
+          const replies = await tx.select({ id: comments.id })
+            .from(comments)
+            .where(eq(comments.parentId, commentId));
+          for (const reply of replies) await deleteCommentTree(reply.id);
+          await tx.delete(comments).where(eq(comments.id, commentId));
+        };
+        await deleteCommentTree(comment.id);
+      });
 
       return { success: true };
     }),

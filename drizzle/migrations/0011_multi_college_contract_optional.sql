@@ -1,0 +1,18 @@
+-- ============================================================================
+-- Migration 0011 (Phase 3 — CONTRACT, OPTIONAL / ONLY WHEN ADDING 2ND COLLEGE)
+--
+-- DO NOT RUN until:
+--   1. Migration 0010 has been applied and verified in production.
+--   2. Application code using composite `(collegeId, studentID)` lookups is live.
+--   3. A fresh backup has been taken and verified.
+--   4. You have inspected exact index name via:
+--        SHOW INDEX FROM `students` WHERE Column_name = 'studentID';
+-- ============================================================================
+
+-- Replace `<LEGACY_STUDENT_ID_UNIQUE_INDEX_NAME>` with the actual index name
+-- reported by `SHOW INDEX FROM students` (commonly `students_studentID_unique` or `studentID`).
+--
+-- ALTER TABLE `students` DROP INDEX `<LEGACY_STUDENT_ID_UNIQUE_INDEX_NAME>`;
+--
+-- Verify `college_student_id_uq` remains active:
+-- SHOW INDEX FROM `students` WHERE Key_name = 'college_student_id_uq';

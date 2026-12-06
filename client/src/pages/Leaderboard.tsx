@@ -132,7 +132,7 @@ export default function Leaderboard() {
         className="fixed top-[-10%] right-[-10%] w-[600px] h-[600px] rounded-full pointer-events-none"
         style={{
           background:
-            "radial-gradient(circle, rgba(233,30,99,0.15) 0%, rgba(0,0,0,0) 70%)",
+            "radial-gradient(circle, rgba(66,109,114,0.15) 0%, rgba(0,0,0,0) 70%)",
           filter: "blur(40px)",
           opacity: 0.15,
         }}
@@ -141,7 +141,7 @@ export default function Leaderboard() {
         className="fixed bottom-[-10%] left-[-10%] w-[600px] h-[600px] rounded-full pointer-events-none"
         style={{
           background:
-            "radial-gradient(circle, rgba(194,24,91,0.15) 0%, rgba(0,0,0,0) 70%)",
+            "radial-gradient(circle, rgba(66,109,114,0.15) 0%, rgba(0,0,0,0) 70%)",
           filter: "blur(40px)",
           opacity: 0.15,
         }}
@@ -196,7 +196,7 @@ export default function Leaderboard() {
               className="w-full md:w-64 order-2 md:order-1"
             >
               <Card
-                className="backdrop-blur-xl border rounded-[3rem] p-8 text-center relative shadow-[0_10px_30px_rgba(233,30,99,0.1)]"
+                className="backdrop-blur-xl border rounded-[3rem] p-8 text-center relative shadow-[0_10px_30px_rgba(66,109,114,0.1)]"
                 style={{
                   backgroundColor: "var(--bg-cards)",
                   borderColor: "var(--border-pink)",
@@ -301,7 +301,7 @@ export default function Leaderboard() {
               className="w-full md:w-60 order-3"
             >
               <Card
-                className="backdrop-blur-xl border rounded-[3rem] p-8 text-center relative shadow-[0_10px_30px_rgba(233,30,99,0.1)]"
+                className="backdrop-blur-xl border rounded-[3rem] p-8 text-center relative shadow-[0_10px_30px_rgba(66,109,114,0.1)]"
                 style={{
                   backgroundColor: "var(--bg-cards)",
                   borderColor: "var(--border-pink)",
@@ -355,7 +355,7 @@ export default function Leaderboard() {
                   <div
                     className="w-12 h-12 rounded-xl flex items-center justify-center font-black text-lg md:text-xl"
                     style={{
-                      backgroundColor: "rgba(233,30,99,0.1)",
+                      backgroundColor: "rgba(66,109,114,0.1)",
                       color: "var(--accent-primary)",
                     }}
                   >
@@ -374,12 +374,6 @@ export default function Leaderboard() {
                         showLabel={false}
                       />
                     </div>
-                    <p
-                      className="text-xs font-bold"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {student.studentID}
-                    </p>
                   </div>
                 </div>
                 <div className="text-left">
@@ -422,12 +416,12 @@ export default function Leaderboard() {
         <div
           className="mt-20 p-8 md:p-12 rounded-[3rem] text-center border-2 border-dashed"
           style={{
-            backgroundColor: "rgba(233,30,99,0.05)",
+            backgroundColor: "rgba(66,109,114,0.05)",
             borderColor: "var(--border-pink)",
           }}
         >
           <div
-            className="w-16 h-16 md:w-20 md:h-20 rounded-[2rem] flex items-center justify-center mx-auto mb-6 shadow-[0_10px_30px_rgba(233,30,99,0.3)]"
+            className="w-16 h-16 md:w-20 md:h-20 rounded-[2rem] flex items-center justify-center mx-auto mb-6 shadow-[0_10px_30px_rgba(66,109,114,0.3)]"
             style={{ background: "var(--button-gradient)", color: "white" }}
           >
             <Star size={36} />

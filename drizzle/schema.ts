@@ -1,4 +1,31 @@
-import { int, mysqlEnum, mysqlTable, text, timestamp, varchar, boolean, index } from "drizzle-orm/mysql-core";
+import { int, mysqlEnum, mysqlTable, text, timestamp, varchar, boolean, index, uniqueIndex } from "drizzle-orm/mysql-core";
+
+export const DEFAULT_COLLEGE_ID = 1;
+export const DEFAULT_COLLEGE_SEED = {
+  id: DEFAULT_COLLEGE_ID,
+  slug: "it-gharyan",
+  code: "IT-GHARYAN",
+  nameAr: "كلية تقنية المعلومات - غريان",
+  nameEn: "Faculty of Information Technology - Gharyan",
+  isActive: true,
+} as const;
+
+/**
+ * Colleges / Tenants table (Multi-college foundation; starts with IT Gharyan id=1)
+ */
+export const colleges = mysqlTable("colleges", {
+  id: int("id").autoincrement().primaryKey(),
+  slug: varchar("slug", { length: 64 }).notNull().unique(),
+  code: varchar("code", { length: 32 }).notNull().unique(),
+  nameAr: varchar("nameAr", { length: 255 }).notNull(),
+  nameEn: varchar("nameEn", { length: 255 }),
+  isActive: boolean("isActive").default(true).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type College = typeof colleges.$inferSelect;
+export type InsertCollege = typeof colleges.$inferInsert;
 
 /**
  * Core user table backing auth flow.
@@ -27,7 +54,8 @@ export type InsertUser = typeof users.$inferInsert;
  */
 export const students = mysqlTable('students', {
   id: int('id').primaryKey().autoincrement(),
-  studentID: varchar('studentID', { length: 50 }).unique(), // 8-digit string for students; NULL for professors or archived/rejected accounts
+  collegeId: int('collegeId').default(DEFAULT_COLLEGE_ID).notNull().references(() => colleges.id, { onDelete: "restrict" }),
+  studentID: varchar('studentID', { length: 50 }), // 8-digit string unique per college via (collegeId, studentID); NULL for professors or archived/rejected accounts
   teacherUsername: varchar('teacherUsername', { length: 64 }).unique(), // Unique handle for professors; NULL for students or archived accounts
   googleId: varchar('googleId', { length: 255 }).unique(), // Immutable Google OIDC `sub` (students only)
   archivedStudentID: varchar('archivedStudentID', { length: 50 }), // Preserves original studentID after rejection/soft-delete so unique studentID is freed
@@ -69,7 +97,9 @@ export const students = mysqlTable('students', {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, (table) => ({
-  professorNameIdx: index("professor_name_idx").on(table.professorName)
+  professorNameIdx: index("professor_name_idx").on(table.professorName),
+  collegeStudentIdUq: uniqueIndex("college_student_id_uq").on(table.collegeId, table.studentID),
+  collegeRegStatusIdx: index("college_reg_status_idx").on(table.collegeId, table.registrationStatus, table.deletedAt),
 }));
 
 export type Student = typeof students.$inferSelect;
@@ -80,6 +110,7 @@ export type InsertStudent = typeof students.$inferInsert;
  */
 export const academicFiles = mysqlTable("academicFiles", {
   id: int("id").autoincrement().primaryKey(),
+  collegeId: int("collegeId").default(DEFAULT_COLLEGE_ID).notNull().references(() => colleges.id, { onDelete: "restrict" }),
   fileName: varchar("fileName", { length: 255 }).notNull(),
   fileType: varchar("fileType", { length: 50 }).notNull(), // "exam", "summary", "curriculum", "other"
   subject: varchar("subject", { length: 255 }).notNull(),
@@ -101,6 +132,9 @@ export const academicFiles = mysqlTable("academicFiles", {
   isApproved: boolean("isApproved").default(false).notNull(),
   reportsCount: int("reportsCount").default(0).notNull(),
   deletedAt: timestamp("deletedAt"),
+  deletedBy: int("deletedBy").references(() => students.id, { onDelete: "set null" }),
+  deletedByRole: mysqlEnum("deletedByRole", ["student", "professor", "moderator", "admin"]),
+  deletionReason: varchar("deletionReason", { length: 500 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   status: mysqlEnum("status", ["uploading", "processing", "ready", "failed", "pending", "approved", "rejected", "flagged"]).default("pending").notNull(),
@@ -131,6 +165,8 @@ export const academicFiles = mysqlTable("academicFiles", {
   statusIdx: index("status_idx").on(table.status),
   createdAtIdx: index("createdAt_idx").on(table.createdAt),
   sourceIdx: index("source_idx").on(table.source),
+  collegeStatusVisibilityIdx: index("college_status_visibility_idx").on(table.collegeId, table.status, table.visibility, table.deletedAt),
+  collegeSearchIdx: index("college_search_idx").on(table.collegeId, table.subject, table.year, table.fileType),
 }));
 
 export type AcademicFile = typeof academicFiles.$inferSelect;
@@ -149,6 +185,23 @@ export const fileVotes = mysqlTable("fileVotes", {
 
 export type FileVote = typeof fileVotes.$inferSelect;
 export type InsertFileVote = typeof fileVotes.$inferInsert;
+
+/**
+ * File reports table — enforces 1 report per student per file via unique index
+ */
+export const fileReports = mysqlTable("fileReports", {
+  id: int("id").autoincrement().primaryKey(),
+  fileId: int("fileId").notNull().references(() => academicFiles.id, { onDelete: "cascade" }),
+  studentId: int("studentId").notNull().references(() => students.id, { onDelete: "cascade" }),
+  reason: varchar("reason", { length: 500 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (table) => ({
+  fileStudentReportUq: uniqueIndex("file_student_report_uq").on(table.fileId, table.studentId),
+  fileIdIdx: index("file_reports_file_idx").on(table.fileId),
+}));
+
+export type FileReport = typeof fileReports.$inferSelect;
+export type InsertFileReport = typeof fileReports.$inferInsert;
 
 /**
  * Comments table for student feedback
@@ -201,12 +254,15 @@ export type InsertSemesterVote = typeof semesterVotes.$inferInsert;
  */
 export const userCourses = mysqlTable("userCourses", {
   id: int("id").autoincrement().primaryKey(),
+  collegeId: int("collegeId").default(DEFAULT_COLLEGE_ID).notNull().references(() => colleges.id, { onDelete: "restrict" }),
   studentID: int("studentID").notNull().references(() => students.id, { onDelete: 'cascade' }),
   courseName: varchar("courseName", { length: 255 }).notNull(),
   courseCode: varchar("courseCode", { length: 50 }),
   semester: varchar("semester", { length: 20 }),
   addedAt: timestamp("addedAt").defaultNow().notNull(),
-});
+}, (table) => ({
+  collegeStudentIdx: index("user_courses_college_student_idx").on(table.collegeId, table.studentID),
+}));
 
 export type UserCourse = typeof userCourses.$inferSelect;
 export type InsertUserCourse = typeof userCourses.$inferInsert;
@@ -216,13 +272,14 @@ export type InsertUserCourse = typeof userCourses.$inferInsert;
  */
 export const studentCourses = mysqlTable("studentCourses", {
   id: int("id").autoincrement().primaryKey(),
+  collegeId: int("collegeId").default(DEFAULT_COLLEGE_ID).notNull().references(() => colleges.id, { onDelete: "restrict" }),
   studentId: varchar("studentId", { length: 50 }).notNull(),
   courseId: varchar("courseId", { length: 255 }).notNull(),
   addedAt: timestamp("addedAt").defaultNow().notNull(),
   semester: varchar("semester", { length: 20 }),
   academicYear: varchar("academicYear", { length: 20 }),
 }, (table) => ({
-  uniqueMapping: index("student_course_idx").on(table.studentId, table.courseId),
+  uniqueMapping: index("student_course_idx").on(table.collegeId, table.studentId, table.courseId),
 }));
 
 export type StudentCourse = typeof studentCourses.$inferSelect;
@@ -247,11 +304,14 @@ export type InsertLoginAttempt = typeof loginAttempts.$inferInsert;
  */
 export const semesters = mysqlTable("semesters", {
   id: int("id").autoincrement().primaryKey(),
+  collegeId: int("collegeId").default(DEFAULT_COLLEGE_ID).notNull().references(() => colleges.id, { onDelete: "restrict" }),
   name: varchar("name", { length: 50 }).notNull(),
   startDate: timestamp("startDate").defaultNow().notNull(),
   isActive: boolean("isActive").default(true).notNull(),
   consensusReached: boolean("consensusReached").default(false).notNull(),
-});
+}, (table) => ({
+  collegeActiveIdx: index("semesters_college_active_idx").on(table.collegeId, table.isActive),
+}));
 
 export type Semester = typeof semesters.$inferSelect;
 export type InsertSemester = typeof semesters.$inferInsert;
@@ -281,13 +341,19 @@ export type InsertNotification = typeof notifications.$inferInsert;
  */
 export const announcements = mysqlTable("announcements", {
   id: int("id").autoincrement().primaryKey(),
+  collegeId: int("collegeId").default(DEFAULT_COLLEGE_ID).notNull().references(() => colleges.id, { onDelete: "restrict" }),
   title: varchar("title", { length: 255 }),
   content: text("content").notNull(),
   createdBy: int("createdBy").notNull(),
   isActive: boolean("isActive").default(true).notNull(),
   targetAudience: mysqlEnum("targetAudience", ["all", "students", "moderators"]).default("all").notNull(),
+  tone: mysqlEnum("tone", ["neutral", "sage", "sky", "amber", "rose"]).default("neutral").notNull(),
+  sticker: varchar("sticker", { length: 16 }),
+  imageKey: varchar("imageKey", { length: 512 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+}, (table) => ({
+  collegeActiveIdx: index("announcements_college_active_idx").on(table.collegeId, table.isActive),
+}));
 
 export type Announcement = typeof announcements.$inferSelect;
 export type InsertAnnouncement = typeof announcements.$inferInsert;
@@ -398,6 +464,7 @@ export type ApiKey = typeof apiKeys.$inferSelect;
 export type InsertApiKey = typeof apiKeys.$inferInsert;
 export const professorInviteCodes = mysqlTable('professorInviteCodes', {
   id: int('id').autoincrement().primaryKey(),
+  collegeId: int('collegeId').default(DEFAULT_COLLEGE_ID).notNull().references(() => colleges.id, { onDelete: "restrict" }),
   // Legacy column kept nullable for non-destructive migration; new invites store NULL here and store ONLY codeHash.
   code: varchar('code', { length: 20 }).unique(),
   codeHash: varchar('codeHash', { length: 64 }).unique(),
@@ -409,7 +476,9 @@ export const professorInviteCodes = mysqlTable('professorInviteCodes', {
   createdAt: timestamp('createdAt').defaultNow().notNull(),
   usedAt: timestamp('usedAt'),
   revokedAt: timestamp('revokedAt'),
-});
+}, (table) => ({
+  collegeStatusIdx: index("invite_codes_college_status_idx").on(table.collegeId, table.status),
+}));
 
 export type ProfessorInviteCode = typeof professorInviteCodes.$inferSelect;
 export type InsertProfessorInviteCode = typeof professorInviteCodes.$inferInsert;
@@ -428,3 +497,48 @@ export const adminAuthState = mysqlTable("adminAuthState", {
 
 export type AdminAuthState = typeof adminAuthState.$inferSelect;
 export type InsertAdminAuthState = typeof adminAuthState.$inferInsert;
+
+/**
+ * Phase 0: Per-college application & exam upload policy settings (`app_settings`).
+ */
+export const appSettings = mysqlTable("app_settings", {
+  id: int("id").autoincrement().primaryKey(),
+  collegeId: int("collegeId").default(DEFAULT_COLLEGE_ID).notNull().references(() => colleges.id, { onDelete: "restrict" }),
+  currentAcademicYear: varchar("currentAcademicYear", { length: 20 }).default("2025-2026").notNull(),
+  currentTerm: varchar("currentTerm", { length: 50 }).default("Spring").notNull(),
+  allowCurrentTermExams: boolean("allowCurrentTermExams").default(false).notNull(),
+  updatedBy: varchar("updatedBy", { length: 64 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (table) => ({
+  collegeUq: uniqueIndex("app_settings_college_uq").on(table.collegeId),
+}));
+
+export type AppSettings = typeof appSettings.$inferSelect;
+export type InsertAppSettings = typeof appSettings.$inferInsert;
+
+/**
+ * Phase 0: Content takedown requests (`takedown_requests`) submitted via `/takedown`.
+ */
+export const takedownRequests = mysqlTable("takedown_requests", {
+  id: int("id").autoincrement().primaryKey(),
+  collegeId: int("collegeId").default(DEFAULT_COLLEGE_ID).notNull().references(() => colleges.id, { onDelete: "restrict" }),
+  requesterName: varchar("requesterName", { length: 150 }).notNull(),
+  requesterRole: mysqlEnum("requesterRole", ["professor", "administration", "rights_holder", "student", "other"]).notNull(),
+  targetReference: varchar("targetReference", { length: 500 }).notNull(),
+  fileId: int("fileId").references(() => academicFiles.id, { onDelete: "set null" }),
+  reason: text("reason").notNull(),
+  contactInfo: varchar("contactInfo", { length: 255 }).notNull(),
+  status: mysqlEnum("status", ["new", "in_progress", "resolved"]).default("new").notNull(),
+  adminNotes: varchar("adminNotes", { length: 1000 }),
+  resolvedBy: varchar("resolvedBy", { length: 64 }),
+  resolvedAt: timestamp("resolvedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (table) => ({
+  collegeStatusCreatedIdx: index("takedown_college_status_created_idx").on(table.collegeId, table.status, table.createdAt),
+  fileIdIdx: index("takedown_file_id_idx").on(table.fileId),
+}));
+
+export type TakedownRequest = typeof takedownRequests.$inferSelect;
+export type InsertTakedownRequest = typeof takedownRequests.$inferInsert;

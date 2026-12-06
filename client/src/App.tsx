@@ -2,24 +2,13 @@ import { Route, Switch, useLocation } from "wouter";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
-import { toast } from "sonner";
 
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/dialog";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { useAuth } from "./_core/hooks/useAuth";
-import { trpc } from "@/lib/trpc";
-import { formatArabicError } from "@/lib/utils";
 import {
   AnimatePresence,
   MotionProvider,
@@ -34,6 +23,8 @@ import AdminProtectedRoute from "./components/AdminProtectedRoute";
 import ModeratorProtectedRoute from "./components/ModeratorProtectedRoute";
 import MobileBottomNav from "./components/MobileBottomNav";
 import WhatsAppButton from "./components/WhatsAppButton";
+import ServerWakeupBanner from "./components/ServerWakeupBanner";
+import { getRobotsDirectiveForPath } from "@shared/robotsPolicy";
 
 // Lazy Loaded Pages (keeps initial JS bundle lean)
 const Home = lazy(() => import("./pages/Home"));
@@ -51,6 +42,7 @@ const AdminLogin = lazy(() => import("./pages/AdminLogin"));
 const Onboarding = lazy(() => import("./pages/Onboarding"));
 const Leaderboard = lazy(() => import("./pages/Leaderboard"));
 const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy"));
+const Takedown = lazy(() => import("./pages/Takedown"));
 const Courses = lazy(() => import("./pages/Courses"));
 const NotFound = lazy(() => import("@/pages/NotFound"));
 const ModeratorPanel = lazy(() => import("./pages/ModeratorPanel"));
@@ -80,42 +72,18 @@ function RouteSkeletonFallback() {
 function Router() {
   const { user, loading, refresh } = useAuth();
   const [location, navigate] = useLocation();
-  const [showSemesterModal, setShowSemesterModal] = useState(false);
-
-  const checkSemesterMutation = trpc.auth.checkSemesterStatus.useMutation({
-    onSuccess: () => {
-      setShowSemesterModal(false);
-      refresh();
-    },
-    onError: (err) => {
-      toast.error(formatArabicError(err));
-    },
-  });
-
-  const resetCoursesMutation = trpc.auth.resetMyCourses.useMutation({
-    onSuccess: () => {
-      setShowSemesterModal(false);
-      refresh();
-      navigate("/onboarding", { replace: true });
-    },
-    onError: (err) => {
-      toast.error(formatArabicError(err));
-    },
-  });
 
   useEffect(() => {
-    if (loading || !user) return;
-
-    if (!user.isAdmin && user.coursesUpdatedAt) {
-      const thirtyDays = 30 * 24 * 60 * 60 * 1000;
-      const timePassed = Date.now() - new Date(user.coursesUpdatedAt).getTime();
-      const hasCourses = user.enrolledCourses && user.enrolledCourses.length > 0;
-
-      if (timePassed > thirtyDays && hasCourses) {
-        setShowSemesterModal(true);
-      }
+    const directive = getRobotsDirectiveForPath(location);
+    let meta = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.name = "robots";
+      meta.id = "gita-robots-meta";
+      document.head.appendChild(meta);
     }
-  }, [user, loading, location, navigate, refresh]);
+    meta.setAttribute("content", directive);
+  }, [location]);
 
   return (
     <>
@@ -131,6 +99,7 @@ function Router() {
             <Route path="/change-password" component={ChangePassword} />
             <Route path="/register" component={Register} />
             <Route path="/privacy" component={PrivacyPolicy} />
+            <Route path="/takedown" component={Takedown} />
 
             <Route path="/onboarding">
               <ProtectedRoute>
@@ -210,36 +179,6 @@ function Router() {
         </PageTransition>
       </Suspense>
 
-      <Dialog open={showSemesterModal} onOpenChange={() => {}}>
-        <DialogContent className="max-w-md bg-card/95 backdrop-blur-2xl border-border rounded-[2.5rem] p-8 outline-none" dir="rtl">
-          <DialogHeader>
-            <DialogTitle className="text-2xl font-black text-center mb-3 text-primary">
-              فحص الفصل الدراسي
-            </DialogTitle>
-            <DialogDescription className="text-center text-base font-bold text-muted-foreground leading-relaxed">
-              لقد مر أكثر من 30 يوماً منذ آخر تحديث لموادك. هل ما زلت في نفس الفصل الدراسي أم بدأت فصلاً جديداً؟
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="flex flex-col gap-3 mt-6">
-            <Button
-              onClick={() => checkSemesterMutation.mutate()}
-              disabled={checkSemesterMutation.isPending || resetCoursesMutation.isPending}
-              variant="outline"
-              className="h-12 rounded-2xl font-black border-border hover:bg-muted/50"
-            >
-              {checkSemesterMutation.isPending ? <Loader2 className="animate-spin" /> : "ما زلت في نفس الفصل الدراسي"}
-            </Button>
-            <Button
-              onClick={() => resetCoursesMutation.mutate()}
-              disabled={resetCoursesMutation.isPending || checkSemesterMutation.isPending}
-              className="h-12 bg-primary text-primary-foreground rounded-2xl font-black text-base shadow-xl shadow-primary/20"
-            >
-              {resetCoursesMutation.isPending ? <Loader2 className="animate-spin" /> : "بدأت فصلاً جديداً (تصفير المواد)"}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }
@@ -275,23 +214,7 @@ function App() {
     document.documentElement.dir = dir;
     document.documentElement.lang = i18n.language;
 
-    const handleContextMenu = (e: MouseEvent) => e.preventDefault();
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (
-        (e.ctrlKey && (e.key === "c" || e.key === "u" || e.key === "s" || e.key === "a" || e.key === "p")) ||
-        e.key === "F12"
-      ) {
-        e.preventDefault();
-      }
-    };
-
-    document.addEventListener("contextmenu", handleContextMenu);
-    document.addEventListener("keydown", handleKeyDown);
-
-    return () => {
-      document.removeEventListener("contextmenu", handleContextMenu);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
+    // Keep browser shortcuts and context-menu available for accessibility and normal navigation.
   }, [i18n.language]);
 
   return (
@@ -315,6 +238,7 @@ function App() {
                 </m.div>
               )}
             </AnimatePresence>
+            <ServerWakeupBanner />
             <Toaster />
             <AppContent />
             <MobileBottomNav />

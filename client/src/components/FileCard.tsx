@@ -33,13 +33,32 @@ const FILE_TYPE_LABELS: Record<string, string> = {
   curriculum: 'منهج',
 };
 
+function fileShareUrl(file: any) {
+  const slug = String(file.fileName || "file")
+    .replace(/\.[^.]+$/, "")
+    .trim()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 90) || "file";
+  return `${window.location.origin}/files?file=${file.id}-${encodeURIComponent(slug)}`;
+}
+
+async function copyFileShareUrl(file: any) {
+  try {
+    await navigator.clipboard.writeText(fileShareUrl(file));
+    toast.success("تم نسخ رابط الملف الخاص من المنصة");
+  } catch {
+    toast.error("تعذّر نسخ الرابط. جرّب من موقع آمن أو انسخه من شريط العنوان.");
+  }
+}
+
 const FileCardComponent: React.FC<FileCardProps> = ({
   file, user, viewMode, isOwner, setPreviewFile, incrementViews, toggleFavorite,
   setFileToEdit, setFileToDelete, reportFile, setFileDetailsToShow, handleDownload
 }) => {
   return (
     <article
-      className={`bg-white/5 border border-white/10 rounded-2xl p-4 sm:p-5 hover:border-pink-500/30 hover:bg-white/[0.08] transition-all duration-200 cursor-pointer flex flex-col gap-3 ${viewMode === 'list' ? 'md:flex-row md:items-center' : ''}`}
+      className={`bg-white/5 border border-white/10 rounded-2xl p-4 sm:p-5 hover:border-primary hover:bg-white/[0.08] transition-all duration-200 cursor-pointer flex flex-col gap-3 ${viewMode === 'list' ? 'md:flex-row md:items-center' : ''}`}
       style={{ direction: 'rtl' }}
       onClick={() => {
         setPreviewFile(file);
@@ -50,7 +69,7 @@ const FileCardComponent: React.FC<FileCardProps> = ({
       <div className="flex justify-between items-start gap-2">
         {/* File Type Badge + Status */}
         <div className="flex flex-col gap-1.5">
-          <div className="px-2.5 py-1 rounded-md flex items-center gap-1.5 text-xs font-bold whitespace-nowrap" style={{ backgroundColor: 'rgba(233,30,99,0.12)', color: 'var(--accent-secondary)' }}>
+          <div className="px-2.5 py-1 rounded-md flex items-center gap-1.5 text-xs font-bold whitespace-nowrap" style={{ backgroundColor: 'rgba(66,109,114,0.12)', color: 'var(--accent-secondary)' }}>
             {FILE_TYPE_LABELS[file.fileType] || 'ملف'}
           </div>
           {isOwner && (
@@ -88,19 +107,15 @@ const FileCardComponent: React.FC<FileCardProps> = ({
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent className="bg-[#0d0d0f] border-white/10 text-white min-w-[160px]" align="end">
-              <DropdownMenuItem onClick={() => {
-                const link = `${window.location.origin}/files?q=${encodeURIComponent(file.fileName)}`;
-                navigator.clipboard.writeText(link);
-                toast.success("تم نسخ الرابط إلى الحافظة بنجاح");
-              }} className="hover:bg-pink-500/10 cursor-pointer gap-2.5 text-gray-300 text-sm py-2.5">
+              <DropdownMenuItem onClick={() => void copyFileShareUrl(file)} className="hover:bg-muted cursor-pointer gap-2.5 text-gray-300 text-sm py-2.5">
                 <Link className="w-4 h-4 flex-shrink-0" /> نسخ الرابط
               </DropdownMenuItem>
               {isOwner ? (
                 <>
-                  <DropdownMenuItem onClick={() => setFileToEdit(file)} className="hover:bg-pink-500/10 cursor-pointer gap-2.5 text-gray-300 text-sm py-2.5">
+                  <DropdownMenuItem onClick={() => setFileToEdit(file)} className="hover:bg-muted cursor-pointer gap-2.5 text-gray-300 text-sm py-2.5">
                     <Pencil className="w-4 h-4 flex-shrink-0" /> تعديل
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => setFileToDelete(file.id)} className="hover:bg-pink-500/10 cursor-pointer gap-2.5 text-red-400 text-sm py-2.5">
+                  <DropdownMenuItem onClick={() => setFileToDelete(file.id)} className="hover:bg-muted cursor-pointer gap-2.5 text-red-400 text-sm py-2.5">
                     <Trash2 className="w-4 h-4 flex-shrink-0" /> حذف
                   </DropdownMenuItem>
                 </>
@@ -109,11 +124,11 @@ const FileCardComponent: React.FC<FileCardProps> = ({
                   if (window.confirm("هل أنت متأكد من الإبلاغ عن هذا الملف؟")) {
                     reportFile(file.id);
                   }
-                }} className="hover:bg-pink-500/10 cursor-pointer gap-2.5 text-yellow-400 text-sm py-2.5">
+                }} className="hover:bg-muted cursor-pointer gap-2.5 text-yellow-400 text-sm py-2.5">
                   <Flag className="w-4 h-4 flex-shrink-0" /> إبلاغ
                 </DropdownMenuItem>
               )}
-              <DropdownMenuItem onClick={() => setFileDetailsToShow(file)} className="hover:bg-pink-500/10 cursor-pointer gap-2.5 text-gray-300 text-sm py-2.5">
+              <DropdownMenuItem onClick={() => setFileDetailsToShow(file)} className="hover:bg-muted cursor-pointer gap-2.5 text-gray-300 text-sm py-2.5">
                 <CheckCircle className="w-4 h-4 flex-shrink-0" /> التحقق
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -153,10 +168,10 @@ const FileCardComponent: React.FC<FileCardProps> = ({
               e.stopPropagation();
               toggleFavorite(file.id);
             }}
-            className="flex items-center gap-1.5 text-sm text-gray-400 hover:text-pink-400 transition-colors min-touch-target"
+            className="flex items-center gap-1.5 text-sm text-gray-400 hover:text-primary transition-colors min-touch-target"
           >
-            <Heart className={`w-4 h-4 ${file.isFavorite ? "fill-pink-500 text-pink-500" : ""}`} />
-            <span className={file.isFavorite ? "text-pink-500" : ""}>{file.favoritesCount || 0}</span>
+            <Heart className={`w-4 h-4 ${file.isFavorite ? "fill-primary text-primary" : ""}`} />
+            <span className={file.isFavorite ? "text-primary" : ""}>{file.favoritesCount || 0}</span>
           </button>
           <div className="flex items-center gap-1.5 text-sm text-gray-400">
             <MessageCircle className="w-4 h-4" />
@@ -181,9 +196,7 @@ const FileCardComponent: React.FC<FileCardProps> = ({
             className="w-10 h-10 rounded-xl flex items-center justify-center bg-white/5 hover:bg-white/10 text-gray-300 hover:text-white transition-all"
             onClick={(e) => {
               e.stopPropagation();
-              const link = `${window.location.origin}/files?q=${encodeURIComponent(file.fileName)}`;
-              navigator.clipboard.writeText(link);
-              toast.success("تم نسخ الرابط إلى الحافظة بنجاح");
+              void copyFileShareUrl(file);
             }}
             title="مشاركة"
           >

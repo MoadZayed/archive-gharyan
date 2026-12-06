@@ -33,8 +33,8 @@ export default function NotificationBell() {
   return (
     <Popover onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" className="relative hover:bg-accent/50 transition-all rounded-full h-10 w-10">
-          <Bell className="h-5 w-5 text-muted-foreground" />
+        <Button variant="ghost" size="icon" aria-label={`الإشعارات${unreadCount > 0 ? `، ${unreadCount} غير مقروءة` : ""}`} aria-haspopup="dialog" className="relative hover:bg-accent/50 transition-all rounded-full h-10 w-10">
+          <Bell className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
           {unreadCount > 0 && (
             <span className="absolute top-1.5 right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold text-white shadow-lg animate-in zoom-in">
               {unreadCount}

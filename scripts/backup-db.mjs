@@ -20,6 +20,8 @@ const RETENTION_DAYS = 30;
  */
 export const FK_ORDERED_TABLES = [
   // Tier 0: Independent or self-referential base tables
+  "colleges",
+  "app_settings",
   "users",
   "students",
   "studentCourses",
@@ -37,7 +39,9 @@ export const FK_ORDERED_TABLES = [
   "apiKeys",
   "professorInviteCodes",
   // Tier 2: Tables referencing `academicFiles` / `collections` / `students`
+  "takedown_requests",
   "fileVotes",
+  "fileReports",
   "comments",
   "favorites",
   "aiJobs",

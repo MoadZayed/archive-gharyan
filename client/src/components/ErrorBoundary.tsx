@@ -37,7 +37,7 @@ class ErrorBoundary extends Component<Props, State> {
             </p>
             <button
               onClick={() => window.location.reload()}
-              className="bg-pink-600 hover:bg-pink-500 text-white px-6 py-2.5 rounded-xl font-medium transition-all shadow-lg shadow-pink-500/20">
+              className="bg-primary hover:bg-muted text-white px-6 py-2.5 rounded-xl font-medium transition-all shadow-lg shadow-black/10">
               تحديث الصفحة
             </button>
           </div>

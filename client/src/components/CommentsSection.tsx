@@ -9,9 +9,11 @@ import { toast } from "sonner";
 
 export default function CommentsSection({ fileId, uploaderId }: { fileId: number, uploaderId: number }) {
   const { user } = useAuth();
-  const currentUserId = user?.id || -1;
+  const currentUserId = user?.studentDbId ?? user?.id ?? -1;
   const isUploader = currentUserId === uploaderId;
-  const isAdmin = user?.role === "admin";
+  const isAdmin = Boolean(user?.isAdmin || user?.role === "admin");
+  const isModerator = user?.role === "moderator" || user?.isModerator === true;
+  const canModerateDelete = isAdmin || isModerator;
 
   const [commentText, setCommentText] = useState("");
   const [replyText, setReplyText] = useState("");
@@ -24,6 +26,7 @@ export default function CommentsSection({ fileId, uploaderId }: { fileId: number
     onSuccess: () => {
       setCommentText("");
       utils.comments.list.invalidate({ fileId });
+      toast.success("تم إضافة تعليقك");
     },
     onError: (err) => toast.error(err.message)
   });
@@ -96,7 +99,7 @@ export default function CommentsSection({ fileId, uploaderId }: { fileId: number
               </p>
 
               <div className="flex gap-4 pr-10 mt-2">
-                {(comment.studentId === currentUserId || isAdmin) && !comment.isDeleted && (
+                {(comment.studentId === currentUserId || canModerateDelete) && !comment.isDeleted && (
                   <button 
                     onClick={() => deleteMutation.mutate({ commentId: comment.id })}
                     disabled={deleteMutation.isPending}
@@ -144,7 +147,7 @@ export default function CommentsSection({ fileId, uploaderId }: { fileId: number
               {comment.replies && comment.replies.length > 0 && (
                 <div className="mt-4 pr-6 space-y-3 border-r-2" style={{ borderColor: 'var(--border-pink)' }}>
                   {comment.replies.map((reply: any) => (
-                    <div key={reply.id} className="p-3 rounded-xl bg-background border" style={{ borderColor: 'rgba(233,30,99,0.1)' }}>
+                    <div key={reply.id} className="p-3 rounded-xl bg-background border" style={{ borderColor: 'rgba(66,109,114,0.1)' }}>
                       <div className="flex justify-between items-start mb-1">
                         <span className="font-black text-xs flex items-center gap-1" style={{ color: 'var(--text-primary)' }}>
                           <User size={10} /> {reply.studentName}
@@ -156,7 +159,7 @@ export default function CommentsSection({ fileId, uploaderId }: { fileId: number
                       <p className={`text-xs leading-relaxed ${reply.isDeleted ? 'opacity-50 italic' : ''}`} style={{ color: 'var(--text-primary)' }}>
                         {reply.content}
                       </p>
-                      {(reply.studentId === currentUserId || isAdmin) && !reply.isDeleted && (
+                      {(reply.studentId === currentUserId || canModerateDelete) && !reply.isDeleted && (
                         <button 
                           onClick={() => deleteMutation.mutate({ commentId: reply.id })}
                           disabled={deleteMutation.isPending}

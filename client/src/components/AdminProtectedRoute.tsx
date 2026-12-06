@@ -27,10 +27,10 @@ export default function AdminProtectedRoute({ children }: AdminProtectedRoutePro
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#050506]">
+      <div className="min-h-screen flex items-center justify-center bg-background text-foreground">
         <div className="flex flex-col items-center gap-4">
-          <Loader2 className="h-12 w-12 animate-spin text-violet-500 opacity-50" />
-          <p className="text-[10px] font-black text-violet-400 uppercase tracking-[0.3em]">جاري التحقق من الصلاحيات المركزية...</p>
+          <Loader2 className="h-8 w-8 animate-spin text-primary" aria-hidden="true" />
+          <p className="text-sm font-medium text-muted-foreground">جارٍ التحقق من صلاحيات الوصول...</p>
         </div>
       </div>
     );
@@ -38,11 +38,11 @@ export default function AdminProtectedRoute({ children }: AdminProtectedRoutePro
 
   if (!user || (user.role !== 'admin' && !user.isAdmin)) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#050506] text-white">
+      <div className="min-h-screen flex items-center justify-center bg-background text-foreground">
         <div className="flex flex-col items-center gap-4 text-center p-8">
-          <ShieldAlert className="h-16 w-16 text-destructive animate-bounce" />
-          <h1 className="text-2xl font-black">وصول محظور</h1>
-          <p className="text-muted-foreground font-bold">عذراً، هذه المنطقة مخصصة لمدير النظام فقط.</p>
+          <ShieldAlert className="h-12 w-12 text-destructive" aria-hidden="true" />
+          <h1 className="text-2xl font-semibold">لا تملك صلاحية الدخول</h1>
+          <p className="text-muted-foreground">هذه الصفحة مخصصة لإدارة النظام.</p>
         </div>
       </div>
     );

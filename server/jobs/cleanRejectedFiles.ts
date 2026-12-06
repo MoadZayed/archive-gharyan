@@ -1,3 +1,4 @@
+import "dotenv/config";
 import { DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { s3Client } from "../storage";
 import { getDb } from "../db";

@@ -2,9 +2,9 @@ import { z } from "zod";
 import { router } from "../_core/trpc";
 import { TRPCError } from "@trpc/server";
 import { getDb } from "../db";
-import { collections, collectionItems, academicFiles } from "../../drizzle/schema";
-import { eq, and, desc } from "drizzle-orm";
-import { studentProcedure } from "../_core/procedures";
+import { collections, collectionItems, academicFiles, students } from "../../drizzle/schema";
+import { eq, and, desc, isNull } from "drizzle-orm";
+import { studentProcedure, evaluateFileAccess } from "../_core/procedures";
 
 export const collectionsRouter = router({
   create: studentProcedure
@@ -66,9 +66,13 @@ export const collectionsRouter = router({
       if (col.studentId !== ctx.student.studentDbId && !ctx.student.isAdmin) {
         throw new TRPCError({ code: "FORBIDDEN" });
       }
-      // Check if file exists
+      // Check if file exists and caller is allowed to access it (blocks private/pending/cross-college leaks)
       const [file] = await db.select().from(academicFiles).where(eq(academicFiles.id, input.fileId));
       if (!file) throw new TRPCError({ code: "NOT_FOUND", message: "الملف غير موجود" });
+      const access = evaluateFileAccess(file, ctx.student);
+      if (!access.allowed) {
+        throw new TRPCError({ code: access.code, message: access.message });
+      }
 
       // Check for duplicate in collection
       const [existing] = await db.select().from(collectionItems).where(
@@ -112,6 +116,14 @@ export const collectionsRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const [col] = await db.select().from(collections).where(eq(collections.id, input.id));
       if (!col) throw new TRPCError({ code: "NOT_FOUND" });
+
+      const [owner] = await db.select({ collegeId: students.collegeId })
+        .from(students)
+        .where(and(eq(students.id, col.studentId), isNull(students.deletedAt)))
+        .limit(1);
+      if (!owner || owner.collegeId !== ctx.student.collegeId) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "المجموعة غير موجودة في كليتك" });
+      }
       
       // Privacy check
       if (!col.isPublic && col.studentId !== ctx.student.studentDbId && !ctx.student.isAdmin) {
@@ -119,13 +131,41 @@ export const collectionsRouter = router({
       }
 
       const items = await db.select({
-        file: academicFiles
+        file: {
+          id: academicFiles.id,
+          fileName: academicFiles.fileName,
+          fileType: academicFiles.fileType,
+          subject: academicFiles.subject,
+          courseCode: academicFiles.courseCode,
+          doctorName: academicFiles.doctorName,
+          year: academicFiles.year,
+          semester: academicFiles.semester,
+          description: academicFiles.description,
+          uploadedByStudentID: academicFiles.uploadedByStudentID,
+          fileSize: academicFiles.fileSize,
+          mimeType: academicFiles.mimeType,
+          views: academicFiles.views,
+          downloads: academicFiles.downloads,
+          createdAt: academicFiles.createdAt,
+          status: academicFiles.status,
+          isApproved: academicFiles.isApproved,
+          visibility: academicFiles.visibility,
+          deletedAt: academicFiles.deletedAt,
+          collegeId: academicFiles.collegeId,
+        },
       })
       .from(collectionItems)
       .innerJoin(academicFiles, eq(collectionItems.fileId, academicFiles.id))
       .where(eq(collectionItems.collectionId, input.id))
       .orderBy(desc(collectionItems.addedAt));
 
-      return { ...col, files: items.map(i => i.file) };
+      const { studentId, ...safeCollection } = col;
+      return {
+        ...safeCollection,
+        files: items
+          .map(i => i.file)
+          .filter(f => evaluateFileAccess(f, ctx.student).allowed)
+          .map(({ uploadedByStudentID, status, isApproved, visibility, deletedAt, collegeId, ...safeFile }) => safeFile),
+      };
     }),
 });

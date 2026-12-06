@@ -1,13 +1,9 @@
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
-import { useTranslation } from "react-i18next";
-import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { User, FileText, MessageSquare, Trash2, Loader2, ArrowLeft, Sun, Moon } from "lucide-react";
-import { useTheme } from "@/contexts/ThemeContext";
+import { User, FileText, MessageSquare, Trash2, Loader2 } from "lucide-react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
 import Navbar from "@/components/Navbar";
@@ -17,9 +13,6 @@ import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 export default function Profile() {
   const { user: authUser } = useAuth({ redirectOnUnauthenticated: true });
   const user = authUser as any;
-  const [, navigate] = useLocation();
-  const { t } = useTranslation();
-  const { theme, toggleTheme } = useTheme();
 
   useDocumentTitle("الملف الشخصي");
 
@@ -82,11 +75,11 @@ export default function Profile() {
       {/* Background Orbs */}
       <div 
         className="fixed top-[-10%] right-[-10%] w-[600px] h-[600px] rounded-full pointer-events-none"
-        style={{ background: 'radial-gradient(circle, rgba(233,30,99,0.15) 0%, rgba(0,0,0,0) 70%)', filter: 'blur(40px)', opacity: 0.15 }}
+        style={{ background: 'radial-gradient(circle, rgba(66,109,114,0.15) 0%, rgba(0,0,0,0) 70%)', filter: 'blur(40px)', opacity: 0.15 }}
       />
       <div 
         className="fixed bottom-[-10%] left-[-10%] w-[600px] h-[600px] rounded-full pointer-events-none"
-        style={{ background: 'radial-gradient(circle, rgba(194,24,91,0.15) 0%, rgba(0,0,0,0) 70%)', filter: 'blur(40px)', opacity: 0.15 }}
+        style={{ background: 'radial-gradient(circle, rgba(66,109,114,0.15) 0%, rgba(0,0,0,0) 70%)', filter: 'blur(40px)', opacity: 0.15 }}
       />
 
       <Navbar />
@@ -95,9 +88,9 @@ export default function Profile() {
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* User Info Sidebar */}
-          <Card className="lg:col-span-1 p-8 rounded-[3rem] backdrop-blur-3xl border text-center flex flex-col items-center shadow-[0_10px_30px_rgba(233,30,99,0.1)]"
+          <Card className="lg:col-span-1 p-8 rounded-[3rem] backdrop-blur-3xl border text-center flex flex-col items-center shadow-[0_10px_30px_rgba(66,109,114,0.1)]"
                 style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}>
-            <div className="w-24 h-24 rounded-[2.5rem] flex items-center justify-center mb-6 border" style={{ backgroundColor: 'rgba(233,30,99,0.1)', color: 'var(--accent-primary)', borderColor: 'var(--border-pink)' }}>
+            <div className="w-24 h-24 rounded-[2.5rem] flex items-center justify-center mb-6 border" style={{ backgroundColor: 'rgba(66,109,114,0.1)', color: 'var(--accent-primary)', borderColor: 'var(--border-pink)' }}>
               <User size={48} />
             </div>
             <div className="flex items-center gap-2 mb-2">
@@ -123,9 +116,13 @@ export default function Profile() {
               </div>
             )}
             <p className="font-bold uppercase tracking-widest text-xs mb-6" style={{ color: 'var(--text-muted)' }}>
-              {(user as any).isOAuth ? "حساب جوجل" : `رقم القيد: ${user.studentID}`}
+              {(user as any).isOAuth
+                ? "حساب جوجل"
+                : user.role === "professor" && user.teacherUsername
+                  ? `معرّف الأستاذ: @${user.teacherUsername}`
+                  : `رقم القيد: ${user.studentID}`}
             </p>
-            <div className="w-full h-[1px] mb-6" style={{ backgroundColor: 'var(--border-pink)' }} />
+            <div className="w-full h-[1px] mb-6" style={{ backgroundColor: 'var(--border-color)' }} />
             <div className="flex flex-col gap-3 w-full">
                <div className="flex justify-between items-center px-4 py-3 rounded-2xl" style={{ backgroundColor: 'var(--glass-white)' }}>
                  <span className="text-xs font-black uppercase" style={{ color: 'var(--text-muted)' }}>الملفات</span>
@@ -135,32 +132,6 @@ export default function Profile() {
                  <span className="text-xs font-black uppercase" style={{ color: 'var(--text-muted)' }}>التعليقات</span>
                  <span className="font-black" style={{ color: 'var(--accent-primary)' }}>{myCommentsQuery.data?.length || 0}</span>
                </div>
-            </div>
-          </Card>
-
-          {/* Theme Preferences */}
-          <Card className="p-8 md:p-10 backdrop-blur-3xl border rounded-[3rem] shadow-[0_10px_40px_rgba(233,30,99,0.1)] flex flex-col items-center" style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}>
-            <h2 className="text-xl font-black mb-6" style={{ color: 'var(--text-primary)' }}>تفضيلات الواجهة</h2>
-            
-            <div className="w-full space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl border" style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)' }}>
-                <div className="flex flex-col">
-                  <span className="font-bold" style={{ color: 'var(--text-primary)' }}>نوع ومظهر الواجهة</span>
-                  <span className="text-xs font-bold mt-1" style={{ color: 'var(--text-muted)' }}>يغير ألوان المنصة بالكامل وبين الوضع المظلم والمضئ</span>
-                </div>
-                <ThemeToggle />
-              </div>
-
-              {/* Theme Preview Strip */}
-              <div className="flex justify-center">
-                <div className="flex gap-2 p-2 rounded-full border shadow-sm" style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)' }}>
-                  <div className="w-6 h-6 rounded-full shadow-inner" style={{ backgroundColor: 'var(--bg-primary)' }}></div>
-                  <div className="w-6 h-6 rounded-full shadow-inner" style={{ backgroundColor: 'var(--bg-secondary)' }}></div>
-                  <div className="w-6 h-6 rounded-full shadow-inner" style={{ backgroundColor: 'var(--bg-cards)' }}></div>
-                  <div className="w-6 h-6 rounded-full shadow-inner" style={{ backgroundColor: 'var(--accent-primary)' }}></div>
-                  <div className="w-6 h-6 rounded-full shadow-inner" style={{ backgroundColor: 'var(--text-primary)' }}></div>
-                </div>
-              </div>
             </div>
           </Card>
 

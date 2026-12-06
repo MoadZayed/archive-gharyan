@@ -132,7 +132,7 @@ export default function Home() {
                 window.scrollTo(0, 0);
                 navigate("/choose-role");
               }}
-              className="relative px-10 md:px-14 py-4 rounded-2xl font-black text-base md:text-lg shadow-[0_10px_30px_rgba(233,30,99,0.3)] border-none w-full sm:w-auto min-h-12 min-w-12"
+              className="relative px-10 md:px-14 py-4 rounded-2xl font-black text-base md:text-lg shadow-[0_10px_30px_rgba(66,109,114,0.3)] border-none w-full sm:w-auto min-h-12 min-w-12"
               style={{ background: "var(--button-gradient)" }}
             >
               <span className="relative z-10 text-white flex items-center justify-center gap-2.5">

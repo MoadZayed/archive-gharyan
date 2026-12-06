@@ -49,6 +49,13 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { COURSES, PROFESSORS } from "@/lib/academicData";
+import {
+  evaluateExamUploadPolicy,
+  formatAcademicTermAr,
+  isCurrentTermExamMatch,
+  isExamFileType,
+  PAST_EXAM_CONFIRMATION_TEXT,
+} from "@shared/examPolicy";
 import { m, scaleVariants } from "@/lib/motion";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import StarNotification from "@/components/StarNotification";
@@ -85,6 +92,7 @@ export default function Upload() {
   const [lectureNumber, setLectureNumber] = useState<string>("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isPrivate, setIsPrivate] = useState(false);
+  const [confirmPastExam, setConfirmPastExam] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadedFileData, setUploadedFileData] = useState<{key: string, url: string, hash: string, size: number} | null>(null);
   
@@ -143,6 +151,7 @@ export default function Upload() {
     { subject, doctorName, academicYear },
     { enabled: !!subject && !!doctorName && !!academicYear }
   );
+  const examPolicyQuery = trpc.settings.getExamPolicy.useQuery();
 
   const validateForm = () => {
     const newErrors: Record<string, string> = {};
@@ -153,6 +162,24 @@ export default function Upload() {
     }
     if (!semester) newErrors.semester = "يرجى اختيار الفصل الدراسي";
     if (!doctorName.trim()) newErrors.doctorName = "اسم الدكتور مطلوب";
+
+    if (isExamFileType(fileType)) {
+      const policy = examPolicyQuery.data ?? {
+        currentAcademicYear: "2025-2026",
+        currentTerm: "Spring",
+        allowCurrentTermExams: false,
+      };
+      const policyCheck = evaluateExamUploadPolicy({
+        fileType,
+        academicYear,
+        semester,
+        confirmPastExam,
+        policy,
+      });
+      if (!policyCheck.allowed) {
+        newErrors.examPolicy = policyCheck.message;
+      }
+    }
     
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
@@ -293,6 +320,7 @@ export default function Upload() {
       fileSize: uploadedFileData.size,
       mimeType: selectedFile!.type,
       isPrivate: isPrivate,
+      confirmPastExam: isExamFileType(fileType) ? confirmPastExam : undefined,
     });
   };
 
@@ -324,7 +352,7 @@ export default function Upload() {
           size="icon"
           aria-label="العودة للأرشيف"
           onClick={() => navigate("/files")} 
-          className="backdrop-blur-xl rounded-2xl size-12 min-h-12 min-w-12 flex items-center justify-center border-none shadow-[0_10px_30px_rgba(233,30,99,0.2)]"
+          className="backdrop-blur-xl rounded-2xl size-12 min-h-12 min-w-12 flex items-center justify-center border-none shadow-[0_10px_30px_rgba(66,109,114,0.2)]"
           style={{ background: 'var(--button-gradient)', color: 'white' }}
         >
           <ArrowRight size={20} />
@@ -351,7 +379,7 @@ export default function Upload() {
           {isAnalyzing ? (
             <div className="py-20 flex flex-col items-center" role="status" aria-live="polite">
               <div
-                className="relative w-24 h-24 rounded-[2.5rem] flex items-center justify-center mb-10 shadow-[0_10px_30px_rgba(233,30,99,0.3)]"
+                className="relative w-24 h-24 rounded-[2.5rem] flex items-center justify-center mb-10 shadow-[0_10px_30px_rgba(66,109,114,0.3)]"
                 style={{ background: 'var(--button-gradient)', color: 'white' }}
               >
                 <BrainCircuit size={44} />
@@ -369,7 +397,7 @@ export default function Upload() {
                   setIsAnalyzing(false);
                   setShowReviewModal(true);
                 }}
-                className="mt-8 font-bold hover:bg-[rgba(233,30,99,0.1)] rounded-2xl min-h-12 text-base"
+                className="mt-8 font-bold hover:bg-[rgba(66,109,114,0.1)] rounded-2xl min-h-12 text-base"
                 style={{ color: 'var(--text-muted)' }}
               >
                 تجاوز التحليل والتعبئة يدوياً
@@ -378,7 +406,7 @@ export default function Upload() {
           ) : (
             <>
               <div className="flex flex-col items-center mb-14">
-                <div className="w-24 h-24 rounded-full flex items-center justify-center shadow-[0_10px_30px_rgba(233,30,99,0.3)] mb-8 transition-transform hover:scale-110" style={{ background: 'var(--button-gradient)', color: 'white' }}>
+                <div className="w-24 h-24 rounded-full flex items-center justify-center shadow-[0_10px_30px_rgba(66,109,114,0.3)] mb-8 transition-transform hover:scale-110" style={{ background: 'var(--button-gradient)', color: 'white' }}>
                   {isUploading ? <Loader2 className="animate-spin" size={44} /> : <UploadIcon size={44} strokeWidth={2.5} />}
                 </div>
                 <h1 className="text-3xl md:text-4xl font-black mb-4 tracking-tighter" style={{ color: 'var(--text-primary)' }}>
@@ -481,7 +509,7 @@ export default function Upload() {
           dir="rtl"
         >
           <DialogHeader className="items-center mt-6 md:mt-0 shrink-0">
-            <div className="w-16 h-16 rounded-2xl flex items-center justify-center mb-4 shadow-[0_10px_30px_rgba(233,30,99,0.3)]" style={{ background: 'var(--button-gradient)', color: 'white' }}>
+            <div className="w-16 h-16 rounded-2xl flex items-center justify-center mb-4 shadow-[0_10px_30px_rgba(66,109,114,0.3)]" style={{ background: 'var(--button-gradient)', color: 'white' }}>
               <CheckCircle2 size={32} />
             </div>
             <DialogTitle className="text-3xl md:text-4xl font-black" style={{ color: 'var(--text-primary)' }}>
@@ -576,22 +604,24 @@ export default function Upload() {
 
               <div className="space-y-3">
                 <label className="block text-[var(--text-primary)] font-bold text-base md:text-lg mb-2">الفصل</label>
-                <div className="flex gap-4">
-                  {['Spring', 'Fall'].map(s => (
+                <div className="flex gap-3">
+                  {(['Spring', 'Fall', 'Summer'] as const).map(s => (
                     <button
+                      type="button"
                       key={s}
                       onClick={() => setSemester(s)}
                       className={cn(
-                        "flex-1 min-h-[60px] md:min-h-[64px] min-touch-target rounded-xl font-black text-lg transition-all",
-                        semester === s 
-                          ? "bg-primary text-[var(--text-primary)]" 
+                        "flex-1 min-h-[60px] md:min-h-[64px] min-touch-target rounded-xl font-black text-base md:text-lg transition-all",
+                        semester === s
+                          ? "bg-primary text-white"
                           : "bg-[var(--glass-white)] text-[var(--text-muted)] border border-[var(--border-pink)]"
                       )}
                     >
-                      {s === 'Spring' ? 'ربيع' : 'خريف'}
+                      {s === 'Spring' ? 'ربيع' : s === 'Fall' ? 'خريف' : 'صيف'}
                     </button>
                   ))}
                 </div>
+                {errors.semester && <p className="text-red-400 text-xs mt-1">{errors.semester}</p>}
               </div>
 
 
@@ -693,6 +723,60 @@ export default function Upload() {
                 className="w-full p-4 h-40 md:h-48 min-touch-target bg-[var(--glass-white)] border border-[var(--border-pink)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] rounded-xl font-bold text-lg resize-none outline-none focus-visible:ring-primary focus-visible:border-primary transition-all custom-scrollbar leading-relaxed"
               />
             </div>
+
+            {isExamFileType(fileType) && (
+              <div className="md:col-span-2 space-y-3">
+                {examPolicyQuery.data && !examPolicyQuery.data.allowCurrentTermExams && (
+                  <div
+                    className={cn(
+                      "p-4 rounded-xl border text-sm font-bold flex items-start gap-2.5",
+                      isCurrentTermExamMatch(academicYear, semester, examPolicyQuery.data)
+                        ? "border-red-500/50 bg-red-500/10 text-red-400"
+                        : "border-[var(--border-pink)] bg-[var(--bg-secondary)] text-[var(--text-muted)]"
+                    )}
+                  >
+                    <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+                    <span>
+                      سياسة المنصة: يُسمح برفع امتحانات الفصول السابقة فقط. رفع امتحانات الفصل الحالي (
+                      {formatAcademicTermAr(examPolicyQuery.data.currentTerm)}{" "}
+                      {examPolicyQuery.data.currentAcademicYear}) مغلق حالياً حتى انتهاء فترة الامتحانات.
+                    </span>
+                  </div>
+                )}
+
+                <label
+                  className={cn(
+                    "p-4 rounded-xl border-2 transition-all cursor-pointer flex items-center gap-3.5",
+                    confirmPastExam
+                      ? "border-primary bg-primary/10"
+                      : "border-[var(--border-pink)] bg-[var(--glass-white)]"
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    checked={confirmPastExam}
+                    onChange={(e) => {
+                      setConfirmPastExam(e.target.checked);
+                      if (e.target.checked && errors.examPolicy) {
+                        setErrors((prev) => {
+                          const next = { ...prev };
+                          delete next.examPolicy;
+                          return next;
+                        });
+                      }
+                    }}
+                    className="w-5 h-5 accent-[var(--accent-primary)] rounded shrink-0 cursor-pointer"
+                  />
+                  <span className="font-black text-sm md:text-base text-[var(--text-primary)]">
+                    {PAST_EXAM_CONFIRMATION_TEXT}
+                  </span>
+                </label>
+
+                {errors.examPolicy && (
+                  <p className="text-red-400 text-xs md:text-sm font-bold">{errors.examPolicy}</p>
+                )}
+              </div>
+            )}
 
             {user?.role === "student" && (
               <div className="md:col-span-2 space-y-3">

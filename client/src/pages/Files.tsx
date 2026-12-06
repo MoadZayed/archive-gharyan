@@ -13,6 +13,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import { buildApiUrl } from "@/lib/apiBase";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { PROFESSORS, COURSES } from "@/constants/academicData";
@@ -26,7 +27,6 @@ import {
   Search,
   X,
   Heart,
-  Star,
   Sparkles,
   LayoutGrid,
   Pencil,
@@ -103,6 +103,10 @@ export default function Files() {
   const [activeTab, setActiveTab] = useState<
     "current" | "all" | "favorites" | "my_uploads"
   >(() => (new URLSearchParams(window.location.search).get("tab") as any) || "all");
+  const [sharedFileRef, setSharedFileRef] = useState<string | null>(() =>
+    new URLSearchParams(window.location.search).get("file")
+  );
+  const sharedFileId = Number(sharedFileRef?.split("-", 1)[0]);
   const [sortBy, setSortBy] = useState<string>(
     () => new URLSearchParams(window.location.search).get("sort") || "newest"
   );
@@ -119,12 +123,13 @@ export default function Files() {
     if (selectedYear) params.set("year", selectedYear);
     if (activeTab !== "all") params.set("tab", activeTab);
     if (sortBy !== "newest") params.set("sort", sortBy);
+    if (sharedFileRef) params.set("file", sharedFileRef);
 
     const newUrl = `${window.location.pathname}${
       params.toString() ? "?" + params.toString() : ""
     }`;
     window.history.replaceState({}, "", newUrl);
-  }, [searchQuery, selectedType, selectedYear, activeTab, sortBy]);
+  }, [searchQuery, selectedType, selectedYear, activeTab, sortBy, sharedFileRef]);
 
   // View mode persistence
   useEffect(() => {
@@ -141,6 +146,7 @@ export default function Files() {
   const [canLoadMore, setCanLoadMore] = useState(true);
   const [previewFile, setPreviewFile] = useState<any | null>(null);
   const [fileDetailsToShow, setFileDetailsToShow] = useState<any>(null);
+  const sharedFileViewed = useRef<number | null>(null);
 
   const activeFilterCount = useMemo(() => {
     return [
@@ -191,6 +197,31 @@ export default function Files() {
 
   const trpcContext = trpc.useContext();
   const incrementViewsMutation = trpc.files.incrementViews.useMutation();
+  const sharedFileQuery = trpc.files.shareDetails.useQuery(
+    { fileId: Number.isSafeInteger(sharedFileId) && sharedFileId > 0 ? sharedFileId : 0 },
+    { enabled: !!user && Number.isSafeInteger(sharedFileId) && sharedFileId > 0, retry: false }
+  );
+
+  useEffect(() => {
+    const file = sharedFileQuery.data;
+    if (!file) return;
+    setPreviewFile(file);
+    if (sharedFileViewed.current !== file.id) {
+      sharedFileViewed.current = file.id;
+      incrementViewsMutation.mutate({ fileId: file.id });
+    }
+  }, [sharedFileQuery.data]);
+
+  useEffect(() => {
+    if (!sharedFileQuery.error || !sharedFileRef) return;
+    toast.error(sharedFileQuery.error.message || "الملف غير متاح لهذا الحساب");
+    setSharedFileRef(null);
+  }, [sharedFileQuery.error, sharedFileRef]);
+
+  const closePreview = () => {
+    setPreviewFile(null);
+    setSharedFileRef(null);
+  };
 
   const enrolledSubjectNames = useMemo(() => {
     if (!user?.enrolledCourses) return [];
@@ -344,13 +375,13 @@ export default function Files() {
         (f) =>
           f &&
           f.subject &&
-          (f.uploadedByStudentID === -1 ||
-            enrolledSubjectNames.some((name) => {
+          enrolledSubjectNames.some((name) => {
               if (!name) return false;
-              const s = f.subject.toLowerCase().trim();
-              const n = name.toLowerCase().trim();
-              return s.includes(n) || n.includes(s);
-            }))
+              const normalize = (value: string) => value.toLocaleLowerCase("ar").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+              const s = normalize(f.subject);
+              const n = normalize(name);
+              return s === n || (Math.min(s.length, n.length) >= 5 && (s.includes(n) || n.includes(s)));
+            })
       );
     }
 
@@ -490,10 +521,7 @@ export default function Files() {
 
   // Immediate click response — zero animation delay before triggering download
   const handleDownload = (fileId: number, fileName: string) => {
-    const backendUrl = (
-      import.meta.env.VITE_API_URL || "http://localhost:4001"
-    ).replace(/\/+$/, "");
-    const url = `${backendUrl}/api/files/download/${fileId}`;
+    const url = buildApiUrl(`/api/files/download/${fileId}`);
 
     const link = document.createElement("a");
     link.href = url;
@@ -511,7 +539,7 @@ export default function Files() {
     { id: "all", label: "الأرشيف", icon: <LayoutGrid size={18} /> },
     { id: "current", label: "موادي", icon: <Sparkles size={18} /> },
     { id: "my_uploads", label: "مساهماتي", icon: <Upload size={18} /> },
-    { id: "favorites", label: "المفضلة", icon: <Star size={18} /> },
+    { id: "favorites", label: "المفضلة", icon: <Heart size={18} /> },
   ] as const;
 
   return (
@@ -520,75 +548,14 @@ export default function Files() {
         backgroundColor: "var(--bg-primary)",
         color: "var(--text-primary)",
       }}
-      className="min-h-screen overflow-x-hidden relative"
+      className="files-screen min-h-screen overflow-x-hidden relative"
       dir="rtl"
     >
-      {/* Static Background Decoration (zero infinite animations) */}
-      <div
-        className="absolute top-[-10%] right-[-10%] w-[600px] h-[600px] rounded-full pointer-events-none"
-        style={{
-          background:
-            "radial-gradient(circle, rgba(233,30,99,0.15) 0%, rgba(0,0,0,0) 70%)",
-          filter: "blur(40px)",
-          opacity: 0.15,
-        }}
-      />
-      <div
-        className="absolute bottom-[20%] left-[-10%] w-[600px] h-[600px] rounded-full pointer-events-none"
-        style={{
-          background:
-            "radial-gradient(circle, rgba(194,24,91,0.15) 0%, rgba(0,0,0,0) 70%)",
-          filter: "blur(40px)",
-          opacity: 0.15,
-        }}
-      />
-
       {/* Main content container — single safe-area is handled by App <main> */}
       <div className="w-full px-4 md:px-12 relative z-10 pb-8 md:pb-10">
         <div className="hidden md:block pt-6">
           <Navbar />
         </div>
-
-        {/* Announcements Notification Banner */}
-        <AnimatePresence initial={false}>
-          {activeAnnouncements.length > 0 && (
-            <div className="mt-4 flex flex-col gap-3">
-              {activeAnnouncements.map((ann) => (
-                <m.div
-                  key={ann.id}
-                  variants={notificationVariants}
-                  initial="hidden"
-                  animate="visible"
-                  exit="exit"
-                  className="flex items-start justify-between gap-3 p-4 rounded-2xl text-white shadow-lg relative overflow-hidden"
-                  style={{
-                    background: "linear-gradient(to left, #ff4081, #e91e63)",
-                  }}
-                >
-                  <div className="flex items-center gap-3">
-                    <Megaphone className="h-6 w-6 shrink-0 opacity-90" />
-                    <div>
-                      {ann.title && (
-                        <h3 className="font-bold text-lg">{ann.title}</h3>
-                      )}
-                      <p className="text-base font-semibold leading-relaxed whitespace-pre-wrap">
-                        {ann.content}
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="إخفاء الإعلان"
-                    onClick={() => dismissAnnouncement(ann.id)}
-                    className="size-12 min-h-12 min-w-12 shrink-0 flex items-center justify-center hover:bg-white/20 rounded-xl transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100"
-                  >
-                    <X size={20} />
-                  </button>
-                </m.div>
-              ))}
-            </div>
-          )}
-        </AnimatePresence>
 
         {/* --- MOBILE HEADER, SEARCH & FILTER SHEET --- */}
         <div className="md:hidden flex flex-col w-full mb-6 pt-4 relative">
@@ -596,7 +563,7 @@ export default function Files() {
           <div className="flex items-center justify-between w-full mb-5">
             <div className="flex items-center gap-3">
               <div
-                className="w-12 h-12 rounded-full flex items-center justify-center text-white font-bold text-lg"
+                className="w-12 h-12 rounded-full flex items-center justify-center text-primary font-semibold text-lg"
                 style={{
                   backgroundColor: "var(--glass-white)",
                   border: "1px solid var(--border-pink)",
@@ -610,7 +577,7 @@ export default function Files() {
 
           {/* Mobile Hero Text */}
           <div className="flex flex-col gap-1.5 mb-5 text-right w-full">
-            <h1 className="text-3xl font-[900] tracking-tight text-white">
+            <h1 className="text-3xl font-semibold tracking-tight text-foreground">
               الأرشيف الأكاديمي
             </h1>
             <p
@@ -652,7 +619,7 @@ export default function Files() {
                   style={{
                     backgroundColor:
                       activeFilterCount > 0
-                        ? "rgba(233,30,99,0.18)"
+                      ? "hsl(var(--primary) / 0.12)"
                         : "var(--glass-white)",
                     borderColor:
                       activeFilterCount > 0
@@ -664,7 +631,7 @@ export default function Files() {
                   <Filter className="size-5" />
                   <span>الفلاتر</span>
                   {activeFilterCount > 0 && (
-                    <span className="inline-flex items-center justify-center min-w-6 h-6 px-1.5 rounded-full text-xs font-black bg-[var(--accent-primary)] text-white">
+                    <span className="inline-flex items-center justify-center min-w-6 h-6 px-1.5 rounded-full text-xs font-semibold bg-[var(--accent-primary)] text-white">
                       {activeFilterCount}
                     </span>
                   )}
@@ -937,10 +904,7 @@ export default function Files() {
         <div className="hidden md:flex flex-col md:flex-row items-center justify-between w-full md:pt-[80px] md:pb-[36px] gap-6">
           <div className="w-full flex flex-col items-start text-right gap-3">
             <h1
-              className="text-[48px] font-[900] tracking-tight text-transparent bg-clip-text"
-              style={{
-                backgroundImage: "linear-gradient(to left, #ffffff, #ff4081)",
-              }}
+              className="text-4xl font-semibold tracking-tight text-foreground"
             >
               الأرشيف الأكاديمي
             </h1>
@@ -955,7 +919,7 @@ export default function Files() {
           <div className="w-auto flex justify-end">
             <Button
               onClick={() => navigate("/upload")}
-              className="w-[240px] h-14 rounded-2xl font-bold text-base flex items-center justify-center gap-3 shadow-[0_10px_30px_rgba(233,30,99,0.3)]"
+              className="w-[240px] h-14 rounded-2xl font-bold text-base flex items-center justify-center gap-3 shadow-[0_10px_30px_rgba(66,109,114,0.3)]"
               style={{
                 background: "var(--button-gradient)",
                 color: "white",
@@ -967,6 +931,56 @@ export default function Files() {
             </Button>
           </div>
         </div>
+
+        {/* Announcements appear just below the page heading on desktop and mobile. */}
+        <AnimatePresence initial={false}>
+          {activeAnnouncements.length > 0 && (
+            <div className="mt-4 mb-6 flex flex-col gap-3">
+              {activeAnnouncements.map((ann) => (
+                <m.div
+                  key={ann.id}
+                  variants={notificationVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                  data-tone={ann.tone || "neutral"}
+                  className="announcement-card flex flex-col gap-4 rounded-2xl border p-4 sm:p-5 relative overflow-hidden bg-background/75 backdrop-blur-xl"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="mb-2 flex items-center gap-2 text-xs font-semibold opacity-75">
+                        {ann.sticker ? <span aria-hidden="true">{ann.sticker}</span> : <Megaphone className="h-4 w-4" aria-hidden="true" />}
+                        <span>إعلان من الكلية</span>
+                      </div>
+                      <h3 className="mb-2 text-xl font-semibold leading-snug md:text-2xl">
+                        {ann.title || "مستجدات تهمّك"}
+                      </h3>
+                      <p className="text-sm leading-7 whitespace-pre-wrap md:text-base">
+                        {ann.content}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="إخفاء الإعلان"
+                      onClick={() => dismissAnnouncement(ann.id)}
+                      className="size-10 min-h-10 min-w-10 shrink-0 flex items-center justify-center rounded-xl text-current hover:bg-black/5 dark:hover:bg-white/10"
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
+                  {ann.imageUrl && (
+                    <img
+                      src={ann.imageUrl}
+                      alt={ann.title ? `صورة إعلان: ${ann.title}` : "صورة إعلان الكلية"}
+                      loading="lazy"
+                      className="max-h-72 w-full rounded-xl border border-black/5 object-cover sm:max-h-80"
+                    />
+                  )}
+                </m.div>
+              ))}
+            </div>
+          )}
+        </AnimatePresence>
 
         {/* Desktop Search Section */}
         <div className="hidden md:block w-full mb-8">
@@ -1011,7 +1025,7 @@ export default function Files() {
                   }}
                   className={`min-h-12 flex items-center justify-center gap-2 px-6 rounded-full text-base tracking-wide font-bold whitespace-nowrap transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 ${
                     activeTab === tab.id
-                      ? "text-white border-b-2 border-[var(--accent-primary)] shadow-[0_4px_15px_rgba(233,30,99,0.3)]"
+                      ? "text-primary-foreground border-b-2 border-[var(--accent-primary)]"
                       : "bg-transparent text-[var(--text-secondary)] opacity-80 hover:opacity-100 hover:bg-[var(--glass-white)] border-b-2 border-transparent"
                   }`}
                   style={
@@ -1141,7 +1155,7 @@ export default function Files() {
                   className={`size-12 min-h-12 min-w-12 flex items-center justify-center transition-colors ${
                     viewMode === "grid"
                       ? "bg-[var(--accent-primary)] text-white"
-                      : "bg-[var(--glass-white)] text-[var(--text-muted)] hover:text-white"
+                      : "bg-[var(--glass-white)] text-[var(--text-muted)] hover:text-foreground"
                   }`}
                 >
                   <LayoutGrid size={18} />
@@ -1153,7 +1167,7 @@ export default function Files() {
                   className={`size-12 min-h-12 min-w-12 flex items-center justify-center transition-colors ${
                     viewMode === "list"
                       ? "bg-[var(--accent-primary)] text-white"
-                      : "bg-[var(--glass-white)] text-[var(--text-muted)] hover:text-white"
+                      : "bg-[var(--glass-white)] text-[var(--text-muted)] hover:text-foreground"
                   }`}
                 >
                   <Menu size={18} />
@@ -1161,7 +1175,7 @@ export default function Files() {
               </div>
 
               <div className="flex items-center gap-4">
-                <div className="hidden sm:flex text-base font-medium items-center gap-1.5 text-gray-300 opacity-90">
+                <div className="hidden sm:flex text-base font-medium items-center gap-1.5 text-muted-foreground">
                   <Folder className="w-4 h-4" />
                   {filteredFiles.length} ملف متوفر
                 </div>
@@ -1300,17 +1314,17 @@ export default function Files() {
                   </div>
                 </div>
               </div>
-              <h2 className="text-2xl font-black text-white mb-2 tracking-tight">
+              <h2 className="text-2xl font-semibold text-foreground mb-2 tracking-tight">
                 لا توجد ملفات حالياً
               </h2>
-              <p className="text-base font-medium text-gray-300 mb-6 leading-relaxed">
+              <p className="text-base font-medium text-muted-foreground mb-6 leading-relaxed">
                 كن أول من يشارك في بناء هذا الأرشيف!
                 <br />
                 لا توجد ملفات مطابقة في هذا القسم بعد.
               </p>
               <Button
                 onClick={() => navigate("/upload")}
-                className="w-full h-14 bg-white text-[#1a101f] hover:bg-gray-200 rounded-full font-black text-base shadow-lg"
+                className="w-full h-12 rounded-xl font-semibold"
               >
                 رفع ملف الآن
               </Button>
@@ -1516,7 +1530,7 @@ export default function Files() {
                         <div
                           className="px-2.5 py-1 rounded-md flex items-center gap-1 text-xs font-bold whitespace-nowrap"
                           style={{
-                            backgroundColor: "rgba(233,30,99,0.12)",
+                            backgroundColor: "var(--bg-secondary)",
                             color: "var(--accent-secondary)",
                           }}
                         >
@@ -1538,19 +1552,19 @@ export default function Files() {
                         {file.fileName}
                       </p>
                       <div className="flex items-center gap-3.5 mt-3">
-                        <div className="flex items-center gap-1 text-xs text-gray-300">
+                        <div className="flex items-center gap-1 text-xs text-muted-foreground">
                           <Heart size={14} className="opacity-90" />
                           <span>{file.favoritesCount || 0}</span>
                         </div>
-                        <div className="flex items-center gap-1 text-xs text-gray-300">
+                        <div className="flex items-center gap-1 text-xs text-muted-foreground">
                           <Download size={14} className="opacity-90" />
                           <span>{file.downloads || 0}</span>
                         </div>
-                        <div className="flex items-center gap-1 text-xs text-gray-300">
+                        <div className="flex items-center gap-1 text-xs text-muted-foreground">
                           <Eye size={14} className="opacity-90" />
                           <span>{file.views || 0}</span>
                         </div>
-                        <div className="flex items-center gap-1 text-xs text-gray-300">
+                        <div className="flex items-center gap-1 text-xs text-muted-foreground">
                           <MessageCircle size={14} className="opacity-90" />
                           <span>{file.comments?.length || 0}</span>
                         </div>
@@ -1583,7 +1597,7 @@ export default function Files() {
                               <Download size={18} />
                             </button>
                           </TooltipTrigger>
-                          <TooltipContent className="bg-[#3d1530] text-white border-none shadow-xl text-xs">
+                          <TooltipContent className="border-border bg-popover text-popover-foreground shadow-md text-xs">
                             تحميل
                           </TooltipContent>
                         </Tooltip>
@@ -1600,21 +1614,27 @@ export default function Files() {
                                 backgroundColor: "var(--glass-white)",
                                 color: "var(--text-primary)",
                               }}
-                              onClick={(e) => {
+                              onClick={async (e) => {
                                 e.stopPropagation();
-                                const link = `${
-                                  window.location.origin
-                                }/files?q=${encodeURIComponent(file.fileName)}`;
-                                navigator.clipboard.writeText(link);
-                                toast.success(
-                                  "تم نسخ الرابط إلى الحافظة بنجاح"
-                                );
+                                const slug = file.fileName
+                                  .replace(/\.[^.]+$/, "")
+                                  .trim()
+                                  .replace(/[^\p{L}\p{N}]+/gu, "-")
+                                  .replace(/^-|-$/g, "")
+                                  .slice(0, 90) || "file";
+                                const link = `${window.location.origin}/files?file=${file.id}-${encodeURIComponent(slug)}`;
+                                try {
+                                  await navigator.clipboard.writeText(link);
+                                  toast.success("تم نسخ رابط الملف الخاص من المنصة");
+                                } catch {
+                                  toast.error("تعذّر نسخ الرابط. جرّب من موقع آمن أو انسخه من شريط العنوان.");
+                                }
                               }}
                             >
                               <Share2 size={18} />
                             </button>
                           </TooltipTrigger>
-                          <TooltipContent className="bg-[#3d1530] text-white border-none shadow-xl text-xs">
+                          <TooltipContent className="border-border bg-popover text-popover-foreground shadow-md text-xs">
                             مشاركة
                           </TooltipContent>
                         </Tooltip>
@@ -1625,7 +1645,7 @@ export default function Files() {
                           <TooltipTrigger asChild>
                             <button
                               type="button"
-                              aria-label="تفاصيل الملف"
+                              aria-label="التعليقات"
                               className="size-12 min-h-12 min-w-12 rounded-full flex items-center justify-center transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 shadow-[0_4px_10px_rgba(0,0,0,0.1)]"
                               style={{
                                 backgroundColor: "var(--glass-white)",
@@ -1633,14 +1653,15 @@ export default function Files() {
                               }}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setFileDetailsToShow(file);
+                                setPreviewFile(file);
+                                incrementViewsMutation.mutate({ fileId: file.id });
                               }}
                             >
                               <MessageCircle size={18} />
                             </button>
                           </TooltipTrigger>
-                          <TooltipContent className="bg-[#3d1530] text-white border-none shadow-xl text-xs">
-                            التفاصيل
+                          <TooltipContent className="border-border bg-popover text-popover-foreground shadow-md text-xs">
+                            التعليقات
                           </TooltipContent>
                         </Tooltip>
                       </TooltipProvider>
@@ -1730,7 +1751,7 @@ export default function Files() {
 
         <FilePreviewModal
           isOpen={!!previewFile}
-          onClose={() => setPreviewFile(null)}
+          onClose={closePreview}
           file={previewFile}
           onDownload={() => {
             if (previewFile) {
@@ -1750,7 +1771,7 @@ export default function Files() {
         <Button
           aria-label="رفع ملف جديد"
           onClick={() => navigate("/upload")}
-          className="w-14 h-14 rounded-full shadow-[0_8px_20px_rgba(233,30,99,0.4)] flex items-center justify-center"
+          className="w-14 h-14 rounded-full shadow-md flex items-center justify-center"
           style={{
             background: "var(--button-gradient)",
             color: "white",
@@ -1974,7 +1995,7 @@ export default function Files() {
                 })
               }
               disabled={editFileMutation.isPending}
-              className="w-full h-12 text-white font-black text-base rounded-xl shadow-[0_10px_30px_rgba(233,30,99,0.3)] border-none"
+              className="w-full h-12 text-white font-black text-base rounded-xl shadow-md border-none"
               style={{ background: "var(--button-gradient)", color: "white" }}
             >
               {editFileMutation.isPending ? (

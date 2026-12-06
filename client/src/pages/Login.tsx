@@ -6,13 +6,13 @@ import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
+import { getApiBaseUrl } from "@/lib/apiBase";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import {
   Loader2,
   ArrowRight,
   Lock,
-  Sparkles,
   Eye,
   EyeOff,
   GraduationCap,
@@ -28,7 +28,7 @@ import {
   validatePasswordAgainstPolicy,
 } from "@shared/authValidation";
 
-const API_BASE = ((import.meta as any).env?.VITE_API_URL || "").replace(/\/+$/, "");
+const API_BASE = getApiBaseUrl();
 
 const GOOGLE_ERROR_MESSAGES: Record<string, string> = {
   cancelled: "تم إلغاء تسجيل الدخول عبر Google",
@@ -242,7 +242,7 @@ export default function Login() {
 
   return (
     <div
-      className="min-h-screen transition-all duration-1000 flex flex-col items-center justify-center px-4 py-8 relative overflow-hidden"
+      className="min-h-screen flex flex-col items-center justify-center px-4 py-8 relative overflow-hidden"
       style={{ backgroundColor: "var(--bg-primary)", color: "var(--text-primary)" }}
       dir="rtl"
     >
@@ -255,36 +255,34 @@ export default function Login() {
           variant="outline"
           size="icon"
           onClick={() => navigate("/")}
-          className="bg-[var(--glass-white)] backdrop-blur-md rounded-xl w-10 h-10 transition-all hover:scale-110 shadow-[0_4px_15px_rgba(233,30,99,0.2)] border-[var(--border-pink)] text-[var(--accent-primary)]"
+          className="rounded-xl border-border bg-card text-foreground shadow-sm hover:bg-muted"
+          aria-label="العودة إلى الرئيسية"
         >
-          <ArrowRight className="h-5 w-5" />
+          <ArrowRight className="h-5 w-5" aria-hidden="true" />
         </Button>
       </div>
 
       <Card
-        className="w-full max-w-md relative z-10 backdrop-blur-3xl transition-all duration-1000 shadow-2xl rounded-[3rem] p-6 md:p-10 overflow-hidden border"
+        className="w-full max-w-md relative z-10 rounded-2xl border p-6 shadow-sm md:p-8"
         style={{
           backgroundColor: "var(--bg-cards)",
           borderColor: "var(--border-pink)",
-          boxShadow: "0 0 40px rgba(233,30,99,0.1)",
         }}
       >
         <div className="text-center mb-6">
           <div
-            className="w-16 h-16 mx-auto mb-4 rounded-2xl flex items-center justify-center shadow-[0_0_15px_rgba(233,30,99,0.3)] border"
+            className="w-14 h-14 mx-auto mb-4 rounded-2xl flex items-center justify-center border border-border bg-primary/10 text-primary"
             style={{
-              background: "var(--button-gradient)",
-              borderColor: "var(--accent-secondary)",
-              color: "white",
+              background: "hsl(var(--primary) / 0.10)",
             }}
           >
-            <Sparkles size={32} />
+            <GraduationCap size={27} aria-hidden="true" />
           </div>
-          <h1 className="text-3xl lg:text-4xl font-bold mb-1" style={{ color: "var(--text-primary)" }}>
+          <h1 className="text-2xl font-semibold mb-2" style={{ color: "var(--text-primary)" }}>
             {googleTicket ? "إكمال ربط حساب Google (للطلبة)" : t("login")}
           </h1>
-          <p className="text-[10px] font-black uppercase tracking-widest" style={{ color: "var(--text-muted)" }}>
-            بوابة الأرشيف الأكاديمي 🛡️
+          <p className="text-sm font-medium" style={{ color: "var(--text-muted)" }}>
+            بوابة الأرشيف الأكاديمي
           </p>
         </div>
 
@@ -300,6 +298,7 @@ export default function Login() {
               <button
                 type="button"
                 onClick={() => setGoogleAction("link")}
+                aria-pressed={googleAction === "link"}
                 className={`py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
                   googleAction === "link" ? "text-white" : "opacity-60"
                 }`}
@@ -310,6 +309,7 @@ export default function Login() {
               <button
                 type="button"
                 onClick={() => setGoogleAction("register")}
+                aria-pressed={googleAction === "register"}
                 className={`py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
                   googleAction === "register" ? "text-white" : "opacity-60"
                 }`}
@@ -399,8 +399,9 @@ export default function Login() {
               <button
                 type="button"
                 onClick={() => setLoginMode("student")}
-                className={`py-3 rounded-xl text-sm font-black flex items-center justify-center gap-2 transition-all ${
-                  loginMode === "student" ? "text-white shadow-md" : "opacity-60 hover:opacity-90"
+                aria-pressed={loginMode === "student"}
+                className={`py-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-all ${
+                  loginMode === "student" ? "text-primary-foreground" : "text-muted-foreground hover:bg-muted"
                 }`}
                 style={loginMode === "student" ? { background: "var(--button-gradient)" } : undefined}
               >
@@ -409,8 +410,9 @@ export default function Login() {
               <button
                 type="button"
                 onClick={() => setLoginMode("professor")}
-                className={`py-3 rounded-xl text-sm font-black flex items-center justify-center gap-2 transition-all ${
-                  loginMode === "professor" ? "text-white shadow-md" : "opacity-60 hover:opacity-90"
+                aria-pressed={loginMode === "professor"}
+                className={`py-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-all ${
+                  loginMode === "professor" ? "text-primary-foreground" : "text-muted-foreground hover:bg-muted"
                 }`}
                 style={loginMode === "professor" ? { background: "var(--button-gradient)" } : undefined}
               >
@@ -465,6 +467,8 @@ export default function Login() {
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"}
+                    aria-pressed={showPassword}
                     className="absolute left-5 top-1/2 -translate-y-1/2 transition-colors hover:text-[var(--accent-primary)] focus:outline-none"
                     style={{ color: "var(--text-muted)" }}
                   >
@@ -495,7 +499,7 @@ export default function Login() {
               <Button
                 type="submit"
                 disabled={isSubmitting}
-                className="w-full min-h-[56px] min-touch-target font-black text-lg rounded-[14px] shadow-[0_10px_30px_rgba(233,30,99,0.3)] transition-all hover:scale-[1.02] active:scale-95 border-none"
+                className="w-full min-h-[52px] min-touch-target rounded-xl font-semibold"
                 style={{ background: "var(--button-gradient)", color: "white" }}
               >
                 {isSubmitting ? <Loader2 className="animate-spin" /> : "تسجيل الدخول"}

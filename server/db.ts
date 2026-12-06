@@ -3,11 +3,12 @@ import { drizzle } from "drizzle-orm/mysql2";
 import * as schema from "../drizzle/schema";
 import {
   InsertUser, users,
+  colleges, DEFAULT_COLLEGE_ID, DEFAULT_COLLEGE_SEED,
   students, academicFiles, InsertAcademicFile,
-  comments, InsertComment, fileVotes,
+  comments, InsertComment, fileVotes, fileReports,
   Student, InsertStudent,
   favorites, notifications, InsertNotification,
-  adminAuthState
+  adminAuthState, appSettings, takedownRequests
 } from "../drizzle/schema";
 import { ENV } from './_core/env';
 import mysql from "mysql2/promise";
@@ -19,6 +20,17 @@ let _pool: mysql.Pool | null = null;
 let _initialized = false;
 
 const SCHEMA_SQL = [
+  `CREATE TABLE IF NOT EXISTS colleges (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    slug VARCHAR(64) NOT NULL UNIQUE,
+    code VARCHAR(32) NOT NULL UNIQUE,
+    nameAr VARCHAR(255) NOT NULL,
+    nameEn VARCHAR(255) NULL,
+    isActive BOOLEAN DEFAULT TRUE NOT NULL,
+    createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP NOT NULL
+  )`,
+  `INSERT IGNORE INTO colleges (id, slug, code, nameAr, nameEn, isActive) VALUES (1, 'it-gharyan', 'IT-GHARYAN', 'كلية تقنية المعلومات - غريان', 'Faculty of Information Technology - Gharyan', TRUE)`,
   `CREATE TABLE IF NOT EXISTS students (
     id INT AUTO_INCREMENT PRIMARY KEY,
     studentID VARCHAR(50) UNIQUE,
@@ -178,8 +190,61 @@ const SCHEMA_SQL = [
   `ALTER TABLE professorInviteCodes ADD COLUMN expiresAt TIMESTAMP NULL`,
   `ALTER TABLE professorInviteCodes ADD COLUMN createdByAdmin VARCHAR(64) NULL`,
   `ALTER TABLE professorInviteCodes ADD COLUMN revokedAt TIMESTAMP NULL`,
+  `ALTER TABLE students ADD COLUMN collegeId INT DEFAULT 1 NOT NULL`,
+  `ALTER TABLE academicFiles ADD COLUMN collegeId INT DEFAULT 1 NOT NULL`,
+  `ALTER TABLE userCourses ADD COLUMN collegeId INT DEFAULT 1 NOT NULL`,
+  `ALTER TABLE studentCourses ADD COLUMN collegeId INT DEFAULT 1 NOT NULL`,
+  `ALTER TABLE semesters ADD COLUMN collegeId INT DEFAULT 1 NOT NULL`,
+  `ALTER TABLE announcements ADD COLUMN collegeId INT DEFAULT 1 NOT NULL`,
+  `ALTER TABLE announcements ADD COLUMN tone ENUM('neutral', 'sage', 'sky', 'amber', 'rose') DEFAULT 'neutral' NOT NULL`,
+  `ALTER TABLE announcements ADD COLUMN sticker VARCHAR(16) NULL`,
+  `ALTER TABLE announcements ADD COLUMN imageKey VARCHAR(512) NULL`,
+  `ALTER TABLE professorInviteCodes ADD COLUMN collegeId INT DEFAULT 1 NOT NULL`,
+  `ALTER TABLE professorInviteCodes MODIFY COLUMN code VARCHAR(20) NULL`,
+  `ALTER TABLE academicFiles ADD COLUMN deletedBy INT NULL`,
+  `ALTER TABLE academicFiles ADD COLUMN deletedByRole ENUM('student', 'professor', 'moderator', 'admin') NULL`,
+  `ALTER TABLE academicFiles ADD COLUMN deletionReason VARCHAR(500) NULL`,
+  `CREATE TABLE IF NOT EXISTS fileReports (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    fileId INT NOT NULL,
+    studentId INT NOT NULL,
+    reason VARCHAR(500) NULL,
+    createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    UNIQUE KEY file_student_report_uq (fileId, studentId),
+    KEY file_reports_file_idx (fileId)
+  )`,
   `CREATE INDEX idx_academic_files_search ON academicFiles(subject, year, fileType)`,
   `CREATE INDEX idx_ai_jobs_status ON aiJobs(status)`,
+  `CREATE TABLE IF NOT EXISTS app_settings (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    collegeId INT NOT NULL DEFAULT 1,
+    currentAcademicYear VARCHAR(20) NOT NULL DEFAULT '2025-2026',
+    currentTerm VARCHAR(50) NOT NULL DEFAULT 'Spring',
+    allowCurrentTermExams BOOLEAN NOT NULL DEFAULT FALSE,
+    updatedBy VARCHAR(64) NULL,
+    createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP NOT NULL,
+    UNIQUE KEY app_settings_college_uq (collegeId)
+  )`,
+  `INSERT IGNORE INTO app_settings (collegeId, currentAcademicYear, currentTerm, allowCurrentTermExams) VALUES (1, '2025-2026', 'Spring', FALSE)`,
+  `CREATE TABLE IF NOT EXISTS takedown_requests (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    collegeId INT NOT NULL DEFAULT 1,
+    requesterName VARCHAR(150) NOT NULL,
+    requesterRole ENUM('professor', 'administration', 'rights_holder', 'student', 'other') NOT NULL,
+    targetReference VARCHAR(500) NOT NULL,
+    fileId INT NULL,
+    reason TEXT NOT NULL,
+    contactInfo VARCHAR(255) NOT NULL,
+    status ENUM('new', 'in_progress', 'resolved') NOT NULL DEFAULT 'new',
+    adminNotes VARCHAR(1000) NULL,
+    resolvedBy VARCHAR(64) NULL,
+    resolvedAt TIMESTAMP NULL,
+    createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP NOT NULL,
+    KEY takedown_college_status_created_idx (collegeId, status, createdAt),
+    KEY takedown_file_id_idx (fileId)
+  )`,
 ];
 
 export function shouldRunLegacySchemaSql(): boolean {
@@ -320,6 +385,32 @@ export async function getUserByOpenId(openId: string) {
   return result[0] ?? undefined;
 }
 
+// -------------------- Colleges (Multi-College Foundation) --------------------
+export async function ensureDefaultCollege() {
+  const db = await getDb();
+  if (!db) return null;
+  try {
+    await db
+      .insert(colleges)
+      .values({ ...DEFAULT_COLLEGE_SEED })
+      .onDuplicateKeyUpdate({ set: { nameAr: DEFAULT_COLLEGE_SEED.nameAr } });
+  } catch (err: any) {
+    console.warn("⚠️ [Colleges] ensureDefaultCollege skipped:", err?.message || err);
+  }
+  return DEFAULT_COLLEGE_SEED;
+}
+
+export async function getActiveColleges() {
+  const db = await getDb();
+  if (!db) return [DEFAULT_COLLEGE_SEED];
+  try {
+    const rows = await db.select().from(colleges).where(eq(colleges.isActive, true));
+    return rows.length > 0 ? rows : [DEFAULT_COLLEGE_SEED];
+  } catch {
+    return [DEFAULT_COLLEGE_SEED];
+  }
+}
+
 // -------------------- Student Queries (enhanced) --------------------
 export async function getStudentByEmail(email: string) {
   const db = await getDb();
@@ -351,14 +442,14 @@ export async function getStudentByTeacherUsername(teacherUsername: string) {
   return result[0] ?? undefined;
 }
 
-export async function getStudentByID(studentID: string) {
+export async function getStudentByID(studentID: string, collegeId: number = DEFAULT_COLLEGE_ID) {
   const db = await getDb();
   if (!db) throw new Error("Database connection unavailable");
   const result = await db.select().from(students)
-    .where(and(eq(students.studentID, studentID), isNull(students.deletedAt)))
+    .where(and(eq(students.studentID, studentID), eq(students.collegeId, collegeId), isNull(students.deletedAt)))
     .limit(1);
   if (result.length === 0) {
-    console.warn(`⚠️ [Auth] Active student not found in DB: ${studentID}`);
+    console.warn(`⚠️ [Auth] Active student not found in DB: ${studentID} (collegeId=${collegeId})`);
     return undefined;
   }
   return result[0];
@@ -426,6 +517,8 @@ export async function createAcademicFile(data: InsertAcademicFile) {
   if (!db) throw new Error("Database not available");
   return db.insert(academicFiles).values({
     ...data,
+    collegeId: data.collegeId ?? DEFAULT_COLLEGE_ID,
+    visibility: data.visibility ?? "public",
     reportsCount: 0,
     isApproved: data.isApproved ?? false,
   } as any);
@@ -441,18 +534,31 @@ export async function getAcademicFileById(id: number) {
 export async function getFileByHash(hash: string) {
   const db = await getDb();
   if (!db) return undefined;
-  const result = await db.select().from(academicFiles).where(eq(academicFiles.fileHash, hash)).limit(1);
+  const result = await db
+    .select()
+    .from(academicFiles)
+    .where(and(eq(academicFiles.fileHash, hash), isNull(academicFiles.deletedAt)))
+    .limit(1);
   return result[0] ?? undefined;
 }
 
-/** استعلام القائمة الرئيسية مع فلترة وترقيم */
+/** استعلام القائمة الرئيسية مع فلترة وترقيم وعزل الخصوصية والكلية */
 export async function getAllAcademicFiles(
   isAdmin = false,
   studentDbId?: number | string,
   limit = 20, offset = 0,
-  filters?: { search?: string; fileType?: string; year?: number; subject?: string; doctorName?: string; subjects?: string[]; }
+  filters?: {
+    search?: string;
+    fileType?: string;
+    year?: number;
+    subject?: string;
+    doctorName?: string;
+    subjects?: string[];
+    collegeId?: number;
+  }
 ) {
-  const cacheKey = `files_${isAdmin}_${studentDbId}_${limit}_${offset}_${JSON.stringify(filters || {})}`;
+  const effectiveCollegeId = filters?.collegeId ?? (!isAdmin ? DEFAULT_COLLEGE_ID : undefined);
+  const cacheKey = `files_${isAdmin}_${studentDbId}_${effectiveCollegeId ?? "all"}_${limit}_${offset}_${JSON.stringify(filters || {})}`;
   const cached = serverCache.get<any[]>(cacheKey);
   if (cached) return cached;
 
@@ -460,10 +566,18 @@ export async function getAllAcademicFiles(
   if (!db) return [];
 
   const whereConditions: any[] = [isNull(academicFiles.deletedAt)];
+  if (effectiveCollegeId !== undefined) {
+    whereConditions.push(eq(academicFiles.collegeId, effectiveCollegeId));
+  }
   if (!isAdmin) {
     whereConditions.push(lt(academicFiles.reportsCount, 11));
+    // Privacy invariant: private files are NEVER returned to other users, even when isApproved=true.
     whereConditions.push(or(
-      eq(academicFiles.isApproved, true),
+      and(
+        eq(academicFiles.isApproved, true),
+        eq(academicFiles.status, "approved"),
+        eq(academicFiles.visibility, "public")
+      ),
       studentDbId != null ? eq(academicFiles.uploadedByStudentID, Number(studentDbId)) : sql`0=1`
     ));
   }
@@ -488,8 +602,14 @@ export async function getAllAcademicFiles(
     if (filters.subject) whereConditions.push(like(academicFiles.subject, `%${filters.subject}%`));
     if (filters.doctorName) whereConditions.push(like(academicFiles.doctorName, `%${filters.doctorName}%`));
     if (filters.subjects && filters.subjects.length > 0) {
-      const subjectConditions = filters.subjects.map(s => like(academicFiles.subject, `%${s}%`));
-      whereConditions.push(or(...subjectConditions));
+      if (filters.subjects.includes("_NONE_")) {
+        whereConditions.push(sql`0 = 1`);
+      } else {
+        const subjectConditions = filters.subjects.map((s) =>
+          eq(sql`LOWER(TRIM(${academicFiles.subject}))`, s.trim().toLocaleLowerCase("ar"))
+        );
+        whereConditions.push(or(...subjectConditions));
+      }
     }
   }
 
@@ -499,7 +619,9 @@ export async function getAllAcademicFiles(
   }).from(fileVotes).groupBy(fileVotes.fileID).as('v');
 
   const result = await db.select({
-    id: academicFiles.id, fileName: academicFiles.fileName,
+    id: academicFiles.id,
+    collegeId: academicFiles.collegeId,
+    fileName: academicFiles.fileName,
     fileType: academicFiles.fileType, subject: academicFiles.subject,
     courseCode: academicFiles.courseCode, year: academicFiles.year,
     description: academicFiles.description, doctorName: academicFiles.doctorName,
@@ -510,6 +632,7 @@ export async function getAllAcademicFiles(
     views: academicFiles.views, downloads: academicFiles.downloads,
     isApproved: academicFiles.isApproved,
     status: academicFiles.status,
+    visibility: academicFiles.visibility,
     rejectionReason: academicFiles.rejectionReason,
     reportsCount: academicFiles.reportsCount, createdAt: academicFiles.createdAt,
     votes: sql<number>`IFNULL(${votesCount.totalVotes}, 0)`.as('votes'),
@@ -537,7 +660,9 @@ export async function getStudentFiles(studentID: number) {
   const votesCount = db.select({ fileID: fileVotes.fileID, totalVotes: sql<number>`SUM(${fileVotes.voteType})`.as("totalVotes") }).from(fileVotes).groupBy(fileVotes.fileID).as("v");
   
   return db.select({
-    id: academicFiles.id, fileName: academicFiles.fileName,
+    id: academicFiles.id,
+    collegeId: academicFiles.collegeId,
+    fileName: academicFiles.fileName,
     fileType: academicFiles.fileType, subject: academicFiles.subject,
     year: academicFiles.year, description: academicFiles.description,
     uploadedByStudentID: academicFiles.uploadedByStudentID,
@@ -545,6 +670,9 @@ export async function getStudentFiles(studentID: number) {
     uploaderPetals: students.petals,
     fileUrl: academicFiles.fileUrl, mimeType: academicFiles.mimeType,
     views: academicFiles.views, isApproved: academicFiles.isApproved,
+    status: academicFiles.status,
+    deletedAt: academicFiles.deletedAt,
+    visibility: academicFiles.visibility,
     createdAt: academicFiles.createdAt,
     votes: sql<number>`IFNULL(${votesCount.totalVotes}, 0)`.as('votes'),
   })
@@ -555,10 +683,25 @@ export async function getStudentFiles(studentID: number) {
     .orderBy(desc(academicFiles.createdAt));
 }
 
-export async function deleteAcademicFile(id: number) { // soft delete
+export type SoftDeleteMetadata = {
+  deletedBy?: number | null;
+  deletedByRole?: "student" | "professor" | "moderator" | "admin";
+  deletionReason?: string | null;
+};
+
+export async function deleteAcademicFile(id: number, meta?: SoftDeleteMetadata) { // soft delete
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  return db.update(academicFiles).set({ deletedAt: new Date() } as any).where(eq(academicFiles.id, id));
+  const deletedByVal = meta?.deletedBy && meta.deletedBy > 0 ? meta.deletedBy : null;
+  return db
+    .update(academicFiles)
+    .set({
+      deletedAt: new Date(),
+      deletedBy: deletedByVal,
+      deletedByRole: meta?.deletedByRole ?? null,
+      deletionReason: meta?.deletionReason ? meta.deletionReason.slice(0, 500) : null,
+    } as any)
+    .where(and(eq(academicFiles.id, id), isNull(academicFiles.deletedAt)));
 }
 
 export async function hardDeleteAcademicFile(id: number) {
@@ -570,7 +713,15 @@ export async function hardDeleteAcademicFile(id: number) {
 export async function restoreAcademicFile(id: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  return db.update(academicFiles).set({ deletedAt: null } as any).where(eq(academicFiles.id, id));
+  return db
+    .update(academicFiles)
+    .set({
+      deletedAt: null,
+      deletedBy: null,
+      deletedByRole: null,
+      deletionReason: null,
+    } as any)
+    .where(eq(academicFiles.id, id));
 }
 
 export async function updateAcademicFile(id: number, data: Partial<InsertAcademicFile>) {
@@ -583,10 +734,15 @@ export async function approveAcademicFile(id: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   const [file] = await db.select().from(academicFiles).where(eq(academicFiles.id, id)).limit(1);
-  if (!file) throw new Error("File not found");
+  if (!file || file.deletedAt) throw new Error("File not found");
 
-  await db.update(academicFiles).set({ isApproved: true } as any).where(eq(academicFiles.id, id));
-  if (file.uploadedByStudentID != null) {
+  // Privacy safeguard: approving a file NEVER changes its visibility (private stays private)
+  await db
+    .update(academicFiles)
+    .set({ isApproved: true, status: "approved", approvedAt: new Date() } as any)
+    .where(eq(academicFiles.id, id));
+
+  if (file.uploadedByStudentID != null && file.visibility !== "private") {
     await db.insert(notifications).values({
       studentId: file.uploadedByStudentID,
       type: 'file_approved',
@@ -604,10 +760,44 @@ export async function reportAcademicFile(id: number) {
   return db.update(academicFiles).set({ reportsCount: sql`${academicFiles.reportsCount} + 1` } as any).where(eq(academicFiles.id, id));
 }
 
+/**
+ * Deduplicated per-student file report:
+ * Uses single-statement `INSERT IGNORE` against UNIQUE `(fileId, studentId)` in `fileReports`
+ * (avoiding InnoDB S->X lock-upgrade deadlocks under concurrent duplicate submissions),
+ * incrementing `academicFiles.reportsCount` ONLY when `affectedRows === 1`.
+ */
+export async function reportAcademicFileByStudent(
+  fileId: number,
+  studentId: number,
+  reason?: string | null
+): Promise<{ reported: boolean; alreadyReported: boolean }> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const safeReason = reason ? reason.trim().slice(0, 500) : null;
+  const insertRes = await db.execute(
+    sql`INSERT IGNORE INTO \`fileReports\` (\`fileId\`, \`studentId\`, \`reason\`) VALUES (${fileId}, ${studentId}, ${safeReason})`
+  );
+  const affected = Number((insertRes as any)?.[0]?.affectedRows ?? (insertRes as any)?.affectedRows ?? 0);
+  if (affected === 0) {
+    return { reported: false, alreadyReported: true };
+  }
+
+  await db
+    .update(academicFiles)
+    .set({ reportsCount: sql`${academicFiles.reportsCount} + 1` } as any)
+    .where(eq(academicFiles.id, fileId));
+
+  return { reported: true, alreadyReported: false };
+}
+
 export async function resetAcademicFileReports(id: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  return db.update(academicFiles).set({ reportsCount: 0 } as any).where(eq(academicFiles.id, id));
+  return db.transaction(async (tx) => {
+    await tx.delete(fileReports).where(eq(fileReports.fileId, id));
+    await tx.update(academicFiles).set({ reportsCount: 0 } as any).where(eq(academicFiles.id, id));
+  });
 }
 
 // -------------------- Voting (with petal safeguard) --------------------
@@ -777,7 +967,11 @@ export async function getDeletedAcademicFiles() {
     studentID: students.studentID,
     uploadedByStudentID: academicFiles.uploadedByStudentID, source: academicFiles.source,
     isApproved: academicFiles.isApproved, reportsCount: academicFiles.reportsCount,
-    deletedAt: academicFiles.deletedAt, createdAt: academicFiles.createdAt,
+    deletedAt: academicFiles.deletedAt,
+    deletedBy: academicFiles.deletedBy,
+    deletedByRole: academicFiles.deletedByRole,
+    deletionReason: academicFiles.deletionReason,
+    createdAt: academicFiles.createdAt,
   }).from(academicFiles).leftJoin(students, eq(academicFiles.uploadedByStudentID, students.id))
     .where(isNotNull(academicFiles.deletedAt));
 }
@@ -789,28 +983,83 @@ export async function incrementPetals(studentId: number, points: number) {
   return db.update(students).set({ petals: sql`${students.petals} + ${points}` } as any).where(eq(students.id, studentId));
 }
 
-export async function getTopStudents(limit = 10) {
+export async function getTopStudents(limit = 10, collegeId = DEFAULT_COLLEGE_ID) {
   const db = await getDb();
   if (!db) return [];
-  return db.select({ id: students.id, studentID: students.studentID, fullName: students.fullName, petals: students.petals, avatarUrl: students.avatarUrl }).from(students).where(isNull(students.deletedAt)).orderBy(desc(students.petals)).limit(limit);
+  return db.select({
+    id: students.id,
+    fullName: students.fullName,
+    petals: students.petals,
+    avatarUrl: students.avatarUrl,
+  }).from(students).where(and(
+    eq(students.collegeId, collegeId),
+    eq(students.role, "student"),
+    eq(students.registrationStatus, "approved"),
+    eq(students.verificationStatus, "VERIFIED"),
+    isNull(students.deletedAt),
+  )).orderBy(desc(students.petals)).limit(limit);
 }
 
 export async function getAllStudents() {
   const db = await getDb();
-  return db?.select().from(students).where(isNull(students.deletedAt)) ?? [];
+  if (!db) return [];
+  // Admin UI/export needs account and academic fields, never credential material.
+  return db.select({
+    id: students.id,
+    collegeId: students.collegeId,
+    studentID: students.studentID,
+    teacherUsername: students.teacherUsername,
+    archivedStudentID: students.archivedStudentID,
+    archivedTeacherUsername: students.archivedTeacherUsername,
+    fullName: students.fullName,
+    role: students.role,
+    isModerator: students.isModerator,
+    moderatorPermissions: students.moderatorPermissions,
+    email: students.email,
+    avatarUrl: students.avatarUrl,
+    enrolledCourses: students.enrolledCourses,
+    coursesUpdatedAt: students.coursesUpdatedAt,
+    isAccountLocked: students.isAccountLocked,
+    petals: students.petals,
+    verificationStatus: students.verificationStatus,
+    registrationStatus: students.registrationStatus,
+    isApproved: students.isApproved,
+    approvedAt: students.approvedAt,
+    approvedBy: students.approvedBy,
+    rejectionReason: students.rejectionReason,
+    lastLoginAt: students.lastLoginAt,
+    onboardingCompleted: students.onboardingCompleted,
+    professorName: students.professorName,
+    professorSubjects: students.professorSubjects,
+    professorOnboardingCompleted: students.professorOnboardingCompleted,
+    createdAt: students.createdAt,
+    updatedAt: students.updatedAt,
+  }).from(students).where(isNull(students.deletedAt));
 }
 
 // -------------------- Course Reset --------------------
-export async function resetAllStudentsCourses() {
+export async function resetAllStudentsCourses(collegeId = DEFAULT_COLLEGE_ID) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  return db.update(students).set({ enrolledCourses: null, coursesUpdatedAt: new Date() } as any);
+  return db.transaction(async (tx) => {
+    await tx.update(students)
+      .set({ enrolledCourses: null, onboardingCompleted: false, coursesUpdatedAt: new Date() } as any)
+      .where(eq(students.collegeId, collegeId));
+    await tx.delete(schema.studentCourses).where(eq(schema.studentCourses.collegeId, collegeId));
+    return { success: true, collegeId };
+  });
 }
 
 export async function resetStudentCourses(id: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  return db.update(students).set({ enrolledCourses: null, coursesUpdatedAt: new Date() } as any).where(eq(students.id, id));
+  return db.transaction(async (tx) => {
+    await tx.update(students)
+      .set({ enrolledCourses: null, onboardingCompleted: false, coursesUpdatedAt: new Date() } as any)
+      .where(eq(students.id, id));
+    await tx.delete(schema.studentCourses).where(eq(schema.studentCourses.studentId, String(id)));
+    return { success: true, studentId: id };
+  });
 }
 
 // -------------------- Favorites --------------------
@@ -836,10 +1085,14 @@ export async function getStudentFavoritesFromDb(studentID: number) {
     fileType: academicFiles.fileType, subject: academicFiles.subject,
     year: academicFiles.year, description: academicFiles.description,
     uploadedByStudentID: academicFiles.uploadedByStudentID,
+    collegeId: academicFiles.collegeId,
+    visibility: academicFiles.visibility,
     uploadedBy: students.fullName,
     uploaderPetals: students.petals,
     fileUrl: academicFiles.fileUrl, mimeType: academicFiles.mimeType,
     views: academicFiles.views, isApproved: academicFiles.isApproved,
+    status: academicFiles.status,
+    deletedAt: academicFiles.deletedAt,
     createdAt: academicFiles.createdAt,
     votes: sql<number>`IFNULL(${votesCount.totalVotes},0)`.as("votes"),
   }).from(favorites).innerJoin(academicFiles, eq(favorites.fileID, academicFiles.id))
@@ -870,12 +1123,29 @@ export async function getExistingLectureNumbers(subject: string, doctorName: str
  */
 export async function archiveAndReleaseStudentIdentifiers(
   id: number,
-  extraSet: Partial<InsertStudent> = {}
+  extraSet: Partial<InsertStudent> = {},
+  expected?: {
+    role?: Student["role"];
+    registrationStatus?: Student["registrationStatus"];
+    isModerator?: Student["isModerator"];
+    activeOnly?: boolean;
+  }
 ) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
-  const [existing] = await db.select().from(students).where(eq(students.id, id)).limit(1);
+  const conditions = [eq(students.id, id)];
+  if (expected?.role) conditions.push(eq(students.role, expected.role));
+  if (expected?.registrationStatus) {
+    conditions.push(eq(students.registrationStatus, expected.registrationStatus));
+  }
+  if (expected?.isModerator !== undefined) {
+    conditions.push(eq(students.isModerator, expected.isModerator));
+  }
+  if (expected?.activeOnly) conditions.push(isNull(students.deletedAt));
+  const predicate = and(...conditions);
+
+  const [existing] = await db.select().from(students).where(predicate).limit(1);
   if (!existing) return null;
 
   return db
@@ -894,7 +1164,9 @@ export async function archiveAndReleaseStudentIdentifiers(
       resetTokenExpiry: null,
       ...extraSet,
     })
-    .where(eq(students.id, id));
+    // Repeat the expected state in the UPDATE so a concurrent approval/deletion
+    // cannot turn a stale read into a destructive account change.
+    .where(predicate);
 }
 
 export async function deleteStudentFromDb(id: number) {
@@ -946,27 +1218,40 @@ export async function getAdminLastAcceptedTotpTimeStep(): Promise<number> {
   return Number.isFinite(parsed) ? parsed : -1;
 }
 
-export async function setAdminLastAcceptedTotpTimeStep(timeStep: number): Promise<void> {
+/**
+ * Atomically claims a TOTP 30-second `timeStep` using compare-and-set (`CAST(stateValue AS SIGNED) < timeStep`).
+ * Returns `true` ONLY for the single winning request; concurrent or replayed requests receive `false`.
+ */
+export async function claimAdminTotpTimeStepAtomically(timeStep: number): Promise<boolean> {
   const db = await getDb();
   if (!db) throw new Error("Database not available for admin 2FA state");
-  const current = await getAdminLastAcceptedTotpTimeStep();
-  if (timeStep <= current) return;
-  const existing = await db
-    .select({ id: adminAuthState.id })
-    .from(adminAuthState)
-    .where(eq(adminAuthState.stateKey, ADMIN_TOTP_TIMESTEP_KEY))
-    .limit(1);
-  if (existing.length > 0) {
-    await db
-      .update(adminAuthState)
-      .set({ stateValue: String(timeStep), updatedAt: new Date() })
-      .where(eq(adminAuthState.stateKey, ADMIN_TOTP_TIMESTEP_KEY));
-  } else {
-    await db.insert(adminAuthState).values({
+
+  await db
+    .insert(adminAuthState)
+    .values({
       stateKey: ADMIN_TOTP_TIMESTEP_KEY,
-      stateValue: String(timeStep),
+      stateValue: "-1",
+    })
+    .onDuplicateKeyUpdate({
+      set: { stateKey: ADMIN_TOTP_TIMESTEP_KEY },
     });
-  }
+
+  const updateRes = await db
+    .update(adminAuthState)
+    .set({ stateValue: String(timeStep), updatedAt: new Date() })
+    .where(
+      and(
+        eq(adminAuthState.stateKey, ADMIN_TOTP_TIMESTEP_KEY),
+        sql`CAST(${adminAuthState.stateValue} AS SIGNED) < ${timeStep}`
+      )
+    );
+
+  const affected = Number((updateRes as any)?.[0]?.affectedRows ?? (updateRes as any)?.affectedRows ?? 0);
+  return affected === 1;
+}
+
+export async function setAdminLastAcceptedTotpTimeStep(timeStep: number): Promise<void> {
+  await claimAdminTotpTimeStepAtomically(timeStep);
 }
 
 export async function isAdminBackupCodeUsed(codeHash: string): Promise<boolean> {
@@ -985,18 +1270,274 @@ export async function markAdminBackupCodeUsed(codeHash: string): Promise<boolean
   const db = await getDb();
   if (!db) throw new Error("Database not available for admin 2FA state");
   const key = `${ADMIN_BACKUP_CODE_PREFIX}${codeHash.toLowerCase()}`;
-  const alreadyUsed = await isAdminBackupCodeUsed(codeHash);
-  if (alreadyUsed) return false;
   try {
-    await db.insert(adminAuthState).values({
+    const insertRes = await db.insert(adminAuthState).values({
       stateKey: key,
       stateValue: new Date().toISOString(),
     });
-    return true;
+    const affected = Number((insertRes as any)?.[0]?.affectedRows ?? (insertRes as any)?.affectedRows ?? 1);
+    return affected === 1;
   } catch (err: any) {
-    // Duplicate key means another concurrent request consumed this exact backup code first
+    // Unique constraint (`adminAuthState.stateKey`) guarantees only one concurrent request can insert
     const code = err?.code || err?.cause?.code || "";
-    if (code === "ER_DUP_ENTRY") return false;
+    const errno = err?.errno || err?.cause?.errno;
+    if (code === "ER_DUP_ENTRY" || errno === 1062) return false;
     throw err;
   }
+}
+
+/**
+ * Fast DB readiness check (`SELECT 1`) used by `GET /readyz`.
+ * Never throws; returns `true` if TiDB/MySQL responds within `timeoutMs`, otherwise `false`.
+ */
+export async function pingDatabase(timeoutMs: number = 3000): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const checkPromise = (async () => {
+      const db = await getDb();
+      if (!db || !_pool) return false;
+      await _pool.query("SELECT 1");
+      return true;
+    })();
+    const timeoutPromise = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), timeoutMs);
+    });
+    return await Promise.race([checkPromise, timeoutPromise]);
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+// -------------------- Phase 0: App Settings & Takedown Requests --------------------
+
+export async function getAppSettingsForCollege(collegeId: number = DEFAULT_COLLEGE_ID) {
+  const safeCollegeId = Number.isInteger(collegeId) && collegeId > 0 ? collegeId : DEFAULT_COLLEGE_ID;
+  const fallback = {
+    collegeId: safeCollegeId,
+    currentAcademicYear: "2025-2026",
+    currentTerm: "Spring",
+    allowCurrentTermExams: false,
+    updatedBy: null as string | null,
+    updatedAt: null as Date | null,
+  };
+
+  try {
+    const db = await getDb();
+    if (!db) return fallback;
+    const rows = await db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.collegeId, safeCollegeId))
+      .limit(1);
+    if (rows.length === 0) return fallback;
+    return {
+      collegeId: rows[0].collegeId,
+      currentAcademicYear: rows[0].currentAcademicYear,
+      currentTerm: rows[0].currentTerm,
+      allowCurrentTermExams: Boolean(rows[0].allowCurrentTermExams),
+      updatedBy: rows[0].updatedBy ?? null,
+      updatedAt: rows[0].updatedAt ?? null,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export async function upsertAppSettingsForCollege(
+  collegeId: number,
+  updates: {
+    currentAcademicYear: string;
+    currentTerm: string;
+    allowCurrentTermExams: boolean;
+    updatedBy?: string | null;
+  }
+) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const safeCollegeId = Number.isInteger(collegeId) && collegeId > 0 ? collegeId : DEFAULT_COLLEGE_ID;
+
+  await db
+    .insert(appSettings)
+    .values({
+      collegeId: safeCollegeId,
+      currentAcademicYear: updates.currentAcademicYear,
+      currentTerm: updates.currentTerm,
+      allowCurrentTermExams: updates.allowCurrentTermExams,
+      updatedBy: updates.updatedBy ?? null,
+    })
+    .onDuplicateKeyUpdate({
+      set: {
+        currentAcademicYear: updates.currentAcademicYear,
+        currentTerm: updates.currentTerm,
+        allowCurrentTermExams: updates.allowCurrentTermExams,
+        updatedBy: updates.updatedBy ?? null,
+        updatedAt: new Date(),
+      },
+    });
+
+  serverCache.clear();
+  return await getAppSettingsForCollege(safeCollegeId);
+}
+
+export async function createTakedownRequestRecord(input: {
+  collegeId: number;
+  requesterName: string;
+  requesterRole: "professor" | "administration" | "rights_holder" | "student" | "other";
+  targetReference: string;
+  fileId?: number | null;
+  reason: string;
+  contactInfo: string;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  let verifiedCollegeId = DEFAULT_COLLEGE_ID;
+  if (Number.isInteger(input.collegeId) && input.collegeId > 0) {
+    const colRows = await db
+      .select({ id: colleges.id })
+      .from(colleges)
+      .where(eq(colleges.id, input.collegeId))
+      .limit(1);
+    if (colRows.length > 0) {
+      verifiedCollegeId = colRows[0].id;
+    }
+  }
+
+  let verifiedFileId: number | null = null;
+  if (typeof input.fileId === "number" && Number.isInteger(input.fileId) && input.fileId > 0) {
+    const fileRows = await db
+      .select({ id: academicFiles.id, collegeId: academicFiles.collegeId })
+      .from(academicFiles)
+      .where(eq(academicFiles.id, input.fileId))
+      .limit(1);
+    if (fileRows.length > 0 && fileRows[0].collegeId === verifiedCollegeId) {
+      verifiedFileId = fileRows[0].id;
+    }
+  }
+
+  const [ins] = await db.insert(takedownRequests).values({
+    collegeId: verifiedCollegeId,
+    requesterName: input.requesterName,
+    requesterRole: input.requesterRole,
+    targetReference: input.targetReference,
+    fileId: verifiedFileId,
+    reason: input.reason,
+    contactInfo: input.contactInfo,
+    status: "new",
+  });
+
+  const insertedId = Number((ins as any)?.insertId ?? 0);
+
+  await db
+    .insert(schema.adminNotifications)
+    .values({
+      type: "SYSTEM_ERROR",
+      title: "طلب إزالة محتوى جديد",
+      message: `ورد طلب إزالة جديد من "${input.requesterName}" بخصوص: ${input.targetReference.slice(0, 140)}`,
+      referenceId: insertedId ? String(insertedId) : "takedown",
+    })
+    .catch(() => {});
+
+  return { id: insertedId, collegeId: verifiedCollegeId };
+}
+
+export async function listTakedownRequestsRecords(params: {
+  collegeId?: number;
+  status?: "new" | "in_progress" | "resolved";
+  limit: number;
+  offset: number;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const conditions = [];
+  if (typeof params.collegeId === "number" && params.collegeId > 0) {
+    conditions.push(eq(takedownRequests.collegeId, params.collegeId));
+  }
+  if (params.status) {
+    conditions.push(eq(takedownRequests.status, params.status));
+  }
+
+  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+  const [countRow] = whereClause
+    ? await db
+        .select({ count: sql<number>`count(*)` })
+        .from(takedownRequests)
+        .where(whereClause)
+    : await db.select({ count: sql<number>`count(*)` }).from(takedownRequests);
+
+  const items = whereClause
+    ? await db
+        .select()
+        .from(takedownRequests)
+        .where(whereClause)
+        .orderBy(desc(takedownRequests.createdAt), desc(takedownRequests.id))
+        .limit(params.limit)
+        .offset(params.offset)
+    : await db
+        .select()
+        .from(takedownRequests)
+        .orderBy(desc(takedownRequests.createdAt), desc(takedownRequests.id))
+        .limit(params.limit)
+        .offset(params.offset);
+
+  return {
+    items,
+    total: Number(countRow?.count ?? 0),
+  };
+}
+
+export async function updateTakedownRequestStatusRecord(params: {
+  id: number;
+  collegeId?: number;
+  status: "new" | "in_progress" | "resolved";
+  adminNotes?: string | null;
+  resolvedBy: string;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const existingRows = await db
+    .select()
+    .from(takedownRequests)
+    .where(eq(takedownRequests.id, params.id))
+    .limit(1);
+
+  if (existingRows.length === 0) {
+    return null;
+  }
+
+  if (
+    typeof params.collegeId === "number" &&
+    params.collegeId > 0 &&
+    existingRows[0].collegeId !== params.collegeId
+  ) {
+    return "FORBIDDEN_COLLEGE" as const;
+  }
+
+  const nextResolvedAt = params.status === "resolved" ? new Date() : null;
+  const nextResolvedBy = params.status === "resolved" ? params.resolvedBy : null;
+
+  await db
+    .update(takedownRequests)
+    .set({
+      status: params.status,
+      ...(params.adminNotes !== undefined ? { adminNotes: params.adminNotes } : {}),
+      resolvedAt: nextResolvedAt,
+      resolvedBy: nextResolvedBy,
+      updatedAt: new Date(),
+    })
+    .where(eq(takedownRequests.id, params.id));
+
+  const [updated] = await db
+    .select()
+    .from(takedownRequests)
+    .where(eq(takedownRequests.id, params.id))
+    .limit(1);
+
+  return updated ?? null;
 }

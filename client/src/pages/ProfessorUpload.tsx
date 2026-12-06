@@ -7,11 +7,18 @@ import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { ArrowRight, Upload as UploadIcon, Loader2, FileIcon, X } from "lucide-react";
+import { ArrowRight, Upload as UploadIcon, Loader2, FileIcon, X, AlertCircle } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import axios from "axios";
 import { cn } from "@/lib/utils";
+import {
+  evaluateExamUploadPolicy,
+  formatAcademicTermAr,
+  isCurrentTermExamMatch,
+  isExamFileType,
+  PAST_EXAM_CONFIRMATION_TEXT,
+} from "@shared/examPolicy";
 
 export default function ProfessorUpload() {
   const [, navigate] = useLocation();
@@ -28,6 +35,7 @@ export default function ProfessorUpload() {
   const [academicYear, setAcademicYear] = useState("2024-2025");
   const [lectureNumber, setLectureNumber] = useState("");
   const [description, setDescription] = useState("");
+  const [confirmPastExam, setConfirmPastExam] = useState(false);
 
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -48,6 +56,7 @@ export default function ProfessorUpload() {
     { subject, doctorName: user?.professorName || "", academicYear },
     { enabled: !!subject && !!user?.professorName && !!academicYear }
   );
+  const examPolicyQuery = trpc.settings.getExamPolicy.useQuery();
 
   const mySubjects = user?.professorSubjects || [];
 
@@ -69,6 +78,24 @@ export default function ProfessorUpload() {
     if (!year) return toast.error("يرجى تحديد السنة");
     if (!semester) return toast.error("يرجى تحديد الفصل الدراسي");
 
+    if (isExamFileType(fileType)) {
+      const policy = examPolicyQuery.data ?? {
+        currentAcademicYear: "2025-2026",
+        currentTerm: "Spring",
+        allowCurrentTermExams: false,
+      };
+      const policyCheck = evaluateExamUploadPolicy({
+        fileType,
+        academicYear,
+        semester,
+        confirmPastExam,
+        policy,
+      });
+      if (!policyCheck.allowed) {
+        return toast.error(policyCheck.message);
+      }
+    }
+
     setIsUploading(true);
 
     try {
@@ -81,7 +108,11 @@ export default function ProfessorUpload() {
         fileName: selectedFile.name,
         mimeType: selectedFile.type,
         fileHash,
-        fileSize: selectedFile.size
+        fileSize: selectedFile.size,
+        fileType,
+        academicYear,
+        semester,
+        confirmPastExam: isExamFileType(fileType) ? confirmPastExam : undefined,
       });
 
       await axios.put(intent.uploadUrl, selectedFile, {
@@ -106,6 +137,7 @@ export default function ProfessorUpload() {
         fileSize: selectedFile.size,
         description,
         lectureNumber: lectureNumber ? parseInt(lectureNumber) : null,
+        confirmPastExam: isExamFileType(fileType) ? confirmPastExam : undefined,
       });
 
     } catch (error: any) {
@@ -219,18 +251,19 @@ export default function ProfessorUpload() {
 
               <div className="space-y-2">
                 <label className="font-bold">الفصل الدراسي</label>
-                <div className="flex gap-4">
-                  {['Spring', 'Fall'].map(s => (
+                <div className="flex gap-3">
+                  {(['Spring', 'Fall', 'Summer'] as const).map(s => (
                     <button
+                      type="button"
                       key={s}
                       disabled={isUploading}
                       onClick={() => setSemester(s)}
                       className={cn(
-                        "flex-1 min-h-[60px] rounded-xl font-black text-lg transition-all",
+                        "flex-1 min-h-[60px] rounded-xl font-black text-base md:text-lg transition-all",
                         semester === s ? "bg-primary text-white" : "bg-[var(--glass-white)] border border-[var(--border-pink)]"
                       )}
                     >
-                      {s === 'Spring' ? 'ربيع' : 'خريف'}
+                      {s === 'Spring' ? 'ربيع' : s === 'Fall' ? 'خريف' : 'صيف'}
                     </button>
                   ))}
                 </div>
@@ -246,6 +279,7 @@ export default function ProfessorUpload() {
                     <SelectItem value="2023-2024">2023-2024</SelectItem>
                     <SelectItem value="2024-2025">2024-2025</SelectItem>
                     <SelectItem value="2025-2026">2025-2026</SelectItem>
+                    <SelectItem value="2026-2027">2026-2027</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -265,6 +299,47 @@ export default function ProfessorUpload() {
                 </Select>
               </div>
             </div>
+
+            {isExamFileType(fileType) && (
+              <div className="space-y-3">
+                {examPolicyQuery.data && !examPolicyQuery.data.allowCurrentTermExams && (
+                  <div
+                    className={cn(
+                      "p-4 rounded-xl border text-sm font-bold flex items-start gap-2.5",
+                      isCurrentTermExamMatch(academicYear, semester, examPolicyQuery.data)
+                        ? "border-red-500/50 bg-red-500/10 text-red-400"
+                        : "border-[var(--border-pink)] bg-[var(--bg-secondary)] text-[var(--text-muted)]"
+                    )}
+                  >
+                    <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+                    <span>
+                      رفع امتحانات الفصل الحالي ({formatAcademicTermAr(examPolicyQuery.data.currentTerm)}{" "}
+                      {examPolicyQuery.data.currentAcademicYear}) مغلق حالياً حتى انتهاء الامتحانات.
+                    </span>
+                  </div>
+                )}
+
+                <label
+                  className={cn(
+                    "p-4 rounded-xl border-2 transition-all cursor-pointer flex items-center gap-3.5",
+                    confirmPastExam
+                      ? "border-primary bg-primary/10"
+                      : "border-[var(--border-pink)] bg-[var(--glass-white)]"
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={isUploading}
+                    checked={confirmPastExam}
+                    onChange={(e) => setConfirmPastExam(e.target.checked)}
+                    className="w-5 h-5 accent-[var(--accent-primary)] rounded shrink-0 cursor-pointer"
+                  />
+                  <span className="font-black text-sm md:text-base">
+                    {PAST_EXAM_CONFIRMATION_TEXT}
+                  </span>
+                </label>
+              </div>
+            )}
 
             <div className="space-y-2">
               <label className="font-bold">تفاصيل إضافية (اختياري)</label>

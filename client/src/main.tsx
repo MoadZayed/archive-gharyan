@@ -1,4 +1,5 @@
 import { trpc, safeTrpcFetch } from "@/lib/trpc";
+import { buildApiUrl } from "@/lib/apiBase";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpBatchLink } from "@trpc/client";
 import { createRoot } from "react-dom/client";
@@ -59,14 +60,7 @@ queryClient.getMutationCache().subscribe((event) => {
   }
 });
 
-const getTrpcUrl = () => {
-  if (import.meta.env.PROD && import.meta.env.VITE_API_URL) {
-    return `${import.meta.env.VITE_API_URL}/api/trpc`;
-  }
-  return '/api/trpc';
-};
-
-const trpcUrl = getTrpcUrl();
+const trpcUrl = buildApiUrl("/api/trpc");
 
 const trpcClient = trpc.createClient({
   links: [

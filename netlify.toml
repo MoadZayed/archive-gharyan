@@ -1,0 +1,196 @@
+# Netlify Configuration — GITA Academic Archive (Static Frontend Only)
+#
+# Architecture Note:
+# - Netlify hosts ONLY the static Vite/React SPA built into `dist/public`.
+# - Express API, tRPC, WebSockets (`server/ws.ts`), and the background AI worker (`server/worker.ts`)
+#   remain on the persistent Node.js backend host (Render / university VPS / container host).
+#   Do NOT migrate Express, WebSockets, or background workers to Netlify Functions.
+#
+# Environment Variables (configure in Netlify Dashboard -> Site configuration -> Environment variables):
+# - Production context ONLY:
+#     VITE_API_URL          = https://<YOUR_PRODUCTION_BACKEND_HOST>   (no trailing slash)
+#     VITE_GOOGLE_CLIENT_ID = <YOUR_GOOGLE_OAUTH_CLIENT_ID>            (public OAuth client ID only)
+# - Deploy Preview / Branch Deploy context ONLY (isolated staging backend!):
+#     VITE_API_URL          = https://<YOUR_STAGING_BACKEND_HOST>
+#     VITE_GOOGLE_CLIENT_ID = <YOUR_STAGING_GOOGLE_OAUTH_CLIENT_ID>
+#
+# NEVER store DATABASE_URL, JWT_SECRET, ADMIN_*, B2_*, BREVO_API_KEY, or GOOGLE_CLIENT_SECRET
+# in any `VITE_*` variable — all `VITE_*` values are embedded into the browser bundle.
+
+[build]
+  command = "npm run build"
+  publish = "dist/public"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# ---------------------------------------------------------------------------
+# Optional Same-Origin API Reverse Proxy (Recommended ONLY after filling in
+# your verified backend origin — do NOT guess a Render or Railway URL):
+#
+# If you prefer same-origin `/api/*` requests (and leave `VITE_API_URL` empty),
+# uncomment the two blocks below and replace `<VERIFIED_BACKEND_ORIGIN>` with
+# your real backend HTTPS origin (e.g. `https://api.it-gharyan.edu.ly`).
+# Keep these rules ABOVE the `/* -> /index.html` SPA fallback.
+# ---------------------------------------------------------------------------
+# [[redirects]]
+#   from = "/api/*"
+#   to = "https://<VERIFIED_BACKEND_ORIGIN>/api/:splat"
+#   status = 200
+#   force = true
+#
+# [[redirects]]
+#   from = "/trpc/*"
+#   to = "https://<VERIFIED_BACKEND_ORIGIN>/api/trpc/:splat"
+#   status = 200
+#   force = true
+
+# SPA Fallback (required for wouter client-side routes such as /login, /files, /admin)
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+# Security headers for all routes
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+
+# Explicit indexing allowlist: ONLY `/` and `/privacy` are indexable
+[[headers]]
+  for = "/"
+  [headers.values]
+    X-Robots-Tag = "index, follow"
+
+[[headers]]
+  for = "/privacy"
+  [headers.values]
+    X-Robots-Tag = "index, follow"
+
+# Prevent search-engine indexing on all application, auth, takedown, admin, API, and asset routes
+[[headers]]
+  for = "/login*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/register*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/forgot-password*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/reset-password*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/files*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/library*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/subject/*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/exams*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/upload*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/profile*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/my-subjects*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/leaderboard*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/collections*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/notifications*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/takedown*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/onboarding*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/admin*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/moderator*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/professor*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/api/*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/trpc/*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+# Long-lived immutable caching for hashed Vite assets
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+    X-Robots-Tag = "noindex, nofollow"
+
+# Prevent stale app shell / service worker caching on deploy or rollback
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"

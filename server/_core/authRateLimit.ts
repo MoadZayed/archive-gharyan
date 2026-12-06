@@ -49,6 +49,8 @@ export const FORGOT_PASSWORD_EMAIL_HOURLY_MAX = 3;
 export const DEFAULT_MAIL_DAILY_LIMIT = 200;
 export const AUTH_ACTION_IP_MAX = 10;
 export const UPLOAD_INTENT_USER_MAX = 30;
+export const REPORT_FILE_USER_MAX = 15;
+export const TAKEDOWN_SUBMIT_IP_MAX = 5;
 
 // Registration procedures (60 / 15 min per IP); legacy `auth.register` shares the exact same key as `auth.registerStudent`
 const REGISTER_IP_PROCEDURES = new Map<string, string>([
@@ -337,6 +339,27 @@ export function enforceProcedureRateLimit(
     const key = `uploadIntent:user:${userKey}`;
     const bucket = incrementBucket(buckets, key, now);
     if (bucket.count > UPLOAD_INTENT_USER_MAX) {
+      throwRateLimitError(bucket.resetAt, now);
+    }
+    return;
+  }
+
+  if (path === "files.report") {
+    const userKey = extractAuthenticatedUserKey(req, fallbackUserId);
+    const ip = getClientIp(req);
+    const key = userKey ? `fileReport:user:${userKey}` : `fileReport:ip:${ip}`;
+    const bucket = incrementBucket(buckets, key, now);
+    if (bucket.count > REPORT_FILE_USER_MAX) {
+      throwRateLimitError(bucket.resetAt, now);
+    }
+    return;
+  }
+
+  if (path === "takedown.submit") {
+    const ip = getClientIp(req);
+    const key = `takedownSubmit:ip:${ip}`;
+    const bucket = incrementBucket(buckets, key, now);
+    if (bucket.count > TAKEDOWN_SUBMIT_IP_MAX) {
       throwRateLimitError(bucket.resetAt, now);
     }
   }

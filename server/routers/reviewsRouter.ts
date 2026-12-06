@@ -4,7 +4,7 @@ import { TRPCError } from "@trpc/server";
 import { getDb } from "../db";
 import { reviews, academicFiles, students } from "../../drizzle/schema";
 import { eq, desc, and } from "drizzle-orm";
-import { studentProcedure } from "../_core/procedures";
+import { studentProcedure, evaluateFileAccess } from "../_core/procedures";
 
 export const reviewsRouter = router({
   create: studentProcedure
@@ -15,6 +15,10 @@ export const reviewsRouter = router({
 
       const [file] = await db.select().from(academicFiles).where(eq(academicFiles.id, input.fileId));
       if (!file) throw new TRPCError({ code: "NOT_FOUND", message: "الملف غير موجود" });
+      const access = evaluateFileAccess(file, ctx.student);
+      if (!access.allowed) {
+        throw new TRPCError({ code: access.code, message: access.message });
+      }
 
       // Check if user already reviewed
       const [existing] = await db.select().from(reviews).where(
@@ -51,9 +55,16 @@ export const reviewsRouter = router({
 
   listByFile: studentProcedure
     .input(z.object({ fileId: z.number() }))
-    .query(async ({ input }) => {
+    .query(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+
+      const [file] = await db.select().from(academicFiles).where(eq(academicFiles.id, input.fileId));
+      if (!file) throw new TRPCError({ code: "NOT_FOUND", message: "الملف غير موجود" });
+      const access = evaluateFileAccess(file, ctx.student);
+      if (!access.allowed) {
+        throw new TRPCError({ code: access.code, message: access.message });
+      }
 
       const revs = await db.select({
         id: reviews.id,

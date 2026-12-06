@@ -1,10 +1,11 @@
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useLocation } from "wouter";
 import { useEffect, ReactNode } from "react";
-import { Loader2, Clock, ShieldX } from "lucide-react";
+import { Loader2, Clock, ShieldX, RefreshCw } from "lucide-react";
+import { SERVER_WAKEUP_MESSAGE } from "@/lib/serverWakeup";
 
 export default function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { user, loading: isLoading, error } = useAuth();
+  const { user, loading: isLoading, error, refresh } = useAuth();
   const [location, navigate] = useLocation();
 
   useEffect(() => {
@@ -60,7 +61,7 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
         }
 
         // Prevent accessing onboarding if already completed
-        if (user.onboardingCompleted && (location === "/onboarding" || location === "/my-subjects")) {
+        if (user.onboardingCompleted && location === "/onboarding") {
           navigate("/files", { replace: true });
           return;
         }
@@ -78,8 +79,42 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
 
   // Only block if it's an actual auth failure
   if (error && (error.data?.code === "UNAUTHORIZED" || error.data?.httpStatus === 401)) return null;
-  // If no user and no error, we might be in an edge case (e.g. offline). We let ErrorBoundary or Skeleton handle it.
-  if (!user && !error && !isLoading) return null;
+
+  // Transient cold-start or network error: show calm wakeup/retry screen instead of blank page or crashing child
+  if (!user && !isLoading) {
+    return (
+      <div
+        className="min-h-screen flex items-center justify-center p-6"
+        style={{ backgroundColor: "var(--bg-primary)", color: "var(--text-primary)" }}
+        dir="rtl"
+      >
+        <div
+          className="max-w-md w-full text-center space-y-5 p-8 rounded-3xl border backdrop-blur-2xl shadow-xl"
+          style={{ backgroundColor: "var(--bg-cards)", borderColor: "var(--border-pink)" }}
+        >
+          <div
+            className="w-16 h-16 mx-auto rounded-2xl flex items-center justify-center text-white shadow-lg"
+            style={{ background: "var(--button-gradient)" }}
+          >
+            <Loader2 className="w-8 h-8 animate-spin" />
+          </div>
+          <h2 className="text-xl font-black">{SERVER_WAKEUP_MESSAGE}</h2>
+          <p className="text-sm font-bold leading-relaxed" style={{ color: "var(--text-muted)" }}>
+            قد يستغرق استيقاظ الخادم بضع لحظات بعد السكون. يمكنك الانتظار أو إعادة المحاولة الآن.
+          </p>
+          <button
+            type="button"
+            onClick={() => refresh()}
+            className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-2xl font-black text-sm text-white shadow-md transition-transform active:scale-95"
+            style={{ background: "var(--button-gradient)" }}
+          >
+            <RefreshCw className="w-4 h-4" />
+            إعادة المحاولة الآن
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // Block admin from student pages
   if (user?.isAdmin) return null;
@@ -127,7 +162,7 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
 
   // Prevent rendering children if redirecting from onboarding or forcing onboarding
   if (user?.role !== "professor") {
-    if (user?.onboardingCompleted && (location === "/onboarding" || location === "/my-subjects")) {
+    if (user?.onboardingCompleted && location === "/onboarding") {
       return null;
     }
     if (!user?.onboardingCompleted && location !== "/onboarding" && location !== "/my-subjects") {

@@ -22,13 +22,31 @@ export const ALLOWED_UPLOAD_MIME_TYPES = [
 export const MAX_UPLOAD_SIZE_BYTES = 50 * 1024 * 1024; // 50MB general limit
 export const MAX_OFFICE_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15MB strict limit for full-file Office inspection
 export const MAX_CONCURRENT_OFFICE_INSPECTIONS = 2; // Cap simultaneous full Office buffer reads to protect RAM
+export const MAX_CONCURRENT_STREAM_INSPECTIONS = 4; // Cap simultaneous streaming hash/header inspections
 
 let activeOfficeInspections = 0;
 const officeInspectionWaiters: Array<() => void> = [];
 
+let activeStreamInspections = 0;
+const streamInspectionWaiters: Array<() => void> = [];
+
+export async function withStreamInspectionSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (activeStreamInspections >= MAX_CONCURRENT_STREAM_INSPECTIONS) {
+    await new Promise<void>((resolve) => streamInspectionWaiters.push(resolve));
+  }
+  activeStreamInspections += 1;
+  try {
+    return await task();
+  } finally {
+    activeStreamInspections -= 1;
+    const next = streamInspectionWaiters.shift();
+    if (next) next();
+  }
+}
+
 /**
- * Concurrency semaphore for full-file Office inspections (docx/xlsx/pptx):
- * Allows at most 2 concurrent full-buffer reads/inspections; additional callers wait in FIFO queue.
+ * Concurrency semaphore for full-file upload inspection and hashing.
+ * Allows at most 2 full-object buffers at once; additional callers wait in FIFO order.
  */
 export async function withOfficeInspectionSlot<T>(task: () => Promise<T>): Promise<T> {
   if (activeOfficeInspections >= MAX_CONCURRENT_OFFICE_INSPECTIONS) {
@@ -94,26 +112,43 @@ export async function storagePut(key: string, body: Buffer, mime: string) {
   };
 }
 
-export async function storageGet(key: string) {
+export async function storageGet(key: string, expiresIn = 3600) {
+  const safeTtl = Math.max(60, Math.min(86400, Math.floor(expiresIn)));
   const url = await getSignedUrl(s3, new GetObjectCommand({
     Bucket: process.env.B2_BUCKET_NAME,
     Key: key,
-  }), { expiresIn: 3600 });
+  }), { expiresIn: safeTtl });
   return { key, url };
 }
 
-export async function storageDelete(key: string): Promise<boolean> {
+export async function storageDeleteStrict(
+  key: string
+): Promise<{ deleted: boolean; alreadyMissing?: boolean; error?: string }> {
+  if (!process.env.B2_BUCKET_NAME || !process.env.B2_ENDPOINT) {
+    return { deleted: false, error: "إعدادات تخزين Backblaze B2 غير مكتملة على الخادم" };
+  }
   try {
     await s3.send(new DeleteObjectCommand({
       Bucket: process.env.B2_BUCKET_NAME,
       Key: key,
     }));
     console.log(`🗑️ [Storage] Permanently deleted file from B2: ${key}`);
-    return true;
-  } catch (error) {
-    console.error(`❌ [Storage Delete Error] for ${key}:`, error);
-    return false;
+    return { deleted: true };
+  } catch (error: any) {
+    const code = error?.name || error?.Code || "";
+    const status = error?.$metadata?.httpStatusCode;
+    if (code === "NoSuchKey" || code === "NotFound" || status === 404) {
+      return { deleted: true, alreadyMissing: true };
+    }
+    const msg = error?.message || String(error);
+    console.error(`❌ [Storage Delete Error] for ${key}:`, msg);
+    return { deleted: false, error: msg };
   }
+}
+
+export async function storageDelete(key: string): Promise<boolean> {
+  const res = await storageDeleteStrict(key);
+  return res.deleted;
 }
 
 export async function storageHeadObject(key: string) {
@@ -189,8 +224,112 @@ export async function verifyMagicBytes(
   };
 }
 
-export async function storageGetSignedUrl(key: string, _expiresIn = 3600): Promise<string> {
-  const { url } = await storageGet(key);
+/**
+ * Consumes a byte stream incrementally to compute SHA-256 and capture only the leading header bytes
+ * (`headerBytes`, default 4100) for magic-byte verification — avoiding full-file RAM buffering
+ * for PDFs and images up to 50MB. Immediately aborts if `totalBytes` exceeds `maxBytes`.
+ */
+export async function consumeStreamForHashAndHeader(
+  body: any,
+  maxBytes: number = MAX_UPLOAD_SIZE_BYTES,
+  headerBytes: number = 4100
+): Promise<{ firstBytes: Buffer; sha256Hex: string; totalBytes: number }> {
+  if (!body) {
+    return {
+      firstBytes: Buffer.alloc(0),
+      sha256Hex: crypto.createHash("sha256").digest("hex"),
+      totalBytes: 0,
+    };
+  }
+
+  const hash = crypto.createHash("sha256");
+  const headerChunks: Buffer[] = [];
+  let collectedHeader = 0;
+  let totalBytes = 0;
+
+  const processChunk = (rawChunk: Uint8Array | Buffer) => {
+    const buf = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk.buffer, rawChunk.byteOffset, rawChunk.byteLength);
+    totalBytes += buf.length;
+    if (totalBytes > maxBytes) {
+      const err: any = new Error(`Stream exceeded maximum allowed size (${maxBytes} bytes)`);
+      err.code = "FILE_SIZE_EXCEEDED";
+      throw err;
+    }
+    hash.update(buf);
+    if (collectedHeader < headerBytes) {
+      const needed = headerBytes - collectedHeader;
+      const slice = buf.length <= needed ? buf : buf.subarray(0, needed);
+      headerChunks.push(Buffer.from(slice));
+      collectedHeader += slice.length;
+    }
+  };
+
+  try {
+    if (typeof body[Symbol.asyncIterator] === "function") {
+      for await (const chunk of body as AsyncIterable<Uint8Array | Buffer>) {
+        processChunk(chunk);
+      }
+    } else if (typeof body.transformToWebStream === "function" || typeof body.getReader === "function") {
+      const webStream = typeof body.transformToWebStream === "function" ? body.transformToWebStream() : body;
+      const reader = webStream.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) processChunk(value);
+        }
+      } finally {
+        try { await reader.cancel(); } catch {}
+      }
+    } else if (typeof body.transformToByteArray === "function") {
+      const bytes = await body.transformToByteArray();
+      processChunk(bytes);
+    } else {
+      throw new Error("Unsupported S3 response body stream type");
+    }
+  } catch (err) {
+    if (typeof body?.destroy === "function") {
+      try { body.destroy(); } catch {}
+    }
+    throw err;
+  }
+
+  return {
+    firstBytes: headerChunks.length === 1 ? headerChunks[0] : Buffer.concat(headerChunks, collectedHeader),
+    sha256Hex: hash.digest("hex"),
+    totalBytes,
+  };
+}
+
+/**
+ * Streams an S3/B2 object to compute SHA-256 and inspect leading magic bytes without loading the full object into memory.
+ */
+export async function storageInspectObjectStream(
+  key: string,
+  maxBytes: number = MAX_UPLOAD_SIZE_BYTES,
+  timeoutMs: number = 60_000
+): Promise<{ firstBytes: Buffer; sha256Hex: string; totalBytes: number }> {
+  return withStreamInspectionSlot(async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    timer.unref?.();
+    try {
+      const response = await s3.send(
+        new GetObjectCommand({
+          Bucket: process.env.B2_BUCKET_NAME,
+          Key: key,
+        }),
+        { abortSignal: controller.signal }
+      );
+      return await consumeStreamForHashAndHeader(response.Body, maxBytes, 4100);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+}
+
+export async function storageGetSignedUrl(key: string, expiresIn = 3600): Promise<string> {
+  const { url } = await storageGet(key, expiresIn);
   return url;
 }
 

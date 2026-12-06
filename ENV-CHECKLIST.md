@@ -18,13 +18,19 @@
 | `ADMIN_PASSWORD_HASH` | تجزئة كلمة مرور المدير العام (Bcrypt بتكلفة عالية `12` مولّدة عبر `scripts/hash-admin-password.mjs`). |
 | `ADMIN_TOTP_SECRET` | السر الخاص بالمصادقة الثنائية (TOTP Base32) للمدير العام المولّد عبر `scripts/setup-admin-totp.mjs`. |
 | `ADMIN_BACKUP_CODE_HASHES` | قائمة تجزئات SHA-256 للرموز الاحتياطية الثمانية الخاصة بالمدير العام (مفصولة بفواصل). |
-| `FRONTEND_URL` | الرابط الكامل للواجهة الأمامية على Vercel لبناء روابط استعادة كلمة المرور وCORS. |
+| `FRONTEND_URL` | الرابط الكامل للواجهة الأمامية على **Netlify** (الإنتاج فقط، بدون `/` في النهاية) لبناء روابط استعادة كلمة المرور وGoogle OAuth وCORS. |
+| `ALLOWED_ORIGINS` | اختياري: قائمة نطاقات إنتاجية إضافية مسموح لها بـ CORS مفصولة بفواصل (مثال: النطاق المخصص للكلية + نطاق Netlify الإنتاجي). |
+| `BACKEND_URL` | الرابط العام للخادم الخلفي (بدون `/` في النهاية) لبناء `GOOGLE_REDIRECT_URI` عند عدم تعيينه صراحةً. |
+| `ALLOW_NETLIFY_PREVIEWS` | يُضبط على `false` في الإنتاج؛ ويُفعّل (`true`) فقط في بيئة الاختبار (Staging) مع `NETLIFY_SITE_NAME` للسماح بمعاينات Netlify بشكل مقيد. |
+| `NETLIFY_SITE_NAME` | (لبيئة الاختبار فقط عند تفعيل `ALLOW_NETLIFY_PREVIEWS=true`) اسم موقع Netlify للسماح بمعاينات `https://<branch>--<site>.netlify.app` حصراً. |
 | `B2_ENDPOINT` | رابط نقطة النهاية المتوافقة مع S3 في Backblaze B2 لـ bucket الملفات الأكاديمية. |
 | `B2_REGION` | اسم المنطقة الخاصة بـ bucket الملفات الأكاديمية في Backblaze B2. |
 | `B2_BUCKET_NAME` | اسم الـ bucket المخصص لرفع وتحميل الملفات الأكاديمية في Backblaze B2. |
 | `B2_APPLICATION_KEY_ID` | معرّف مفتاح التطبيق (Key ID) المقيّد بـ bucket الملفات الأكاديمية في Backblaze B2. |
 | `B2_APPLICATION_KEY` | المفتاح السري للتطبيق (Application Key) الخاص بـ bucket الملفات الأكاديمية في Backblaze B2. |
-| `GEMINI_API_KEY` | مفتاح واجهة Google Gemini لتحليل وتلخيص الملفات الأكاديمية في الـ Worker. |
+| `B2_STORAGE_LIMIT_GB` | اختياري: سقف التنبيه لمراقبة مساحة B2 بالجيجابايت (الافتراضي `10`، تنبيه عند 70% وحرج عند 85%). |
+| `BUILT_IN_FORGE_API_URL` | (اختياري) رابط نقطة نهاية واجهة الذكاء الاصطناعي المستخدمة في `server/_core/llm.ts`. |
+| `BUILT_IN_FORGE_API_KEY` | (اختياري) مفتاح واجهة الذكاء الاصطناعي المستخدمة في `server/_core/llm.ts` لتحليل وتلخيص الملفات في الـ Worker. |
 | `BREVO_API_KEY` | مفتاح واجهة Brevo Transactional Email HTTP API (عبر HTTPS المنفذ `443`) لإرسال رسائل استعادة كلمة المرور. |
 | `MAIL_FROM` | عنوان المرسِل الموثّق في Brevo لرسائل استعادة كلمة المرور (مثل `noreply@domain.com` أو `"GITA Platform" <noreply@domain.com>`). |
 | `MAIL_DAILY_LIMIT` | اختياري: السقف اليومي العام لعدد رسائل البريد الصادرة في اليوم (الافتراضي `200`). |
@@ -39,13 +45,17 @@
 
 ---
 
-## 2. Vercel (الواجهة الأمامية — Frontend)
+## 2. Netlify (الواجهة الأمامية الثابتة — Static SPA Frontend)
 
-| اسم المتغير | الوصف |
-|---|---|
-| `VITE_API_URL` | الرابط الكامل لخدمة الخادم الخلفي على Render (بدون `/` في النهاية). |
-| `VITE_GOOGLE_CLIENT_ID` | معرّف عميل Google OAuth للواجهة الأمامية. |
-| `VITE_OAUTH_SERVER_URL` | رابط خادم المصادقة الخلفي على Render. |
+> [!CAUTION]
+> **أي متغير يبدأ بـ `VITE_` يُدمج داخل حزمة المتصفح ويكون مرئياً للجميع.**
+> يُمنع تماماً وضع أي سر (`DATABASE_URL`، `JWT_SECRET`، `ADMIN_*`، `B2_*`، `BREVO_API_KEY`، `GOOGLE_CLIENT_SECRET`) داخل Netlify أو ضمن `VITE_*`.
+> افصل متغيرات سياق **Production** عن سياق **Deploy Previews / Branch Deploys** بحيث تتصل المعاينات بخادم وقاعدة بيانات اختبارية منفصلة.
+
+| اسم المتغير | السياق | الوصف |
+|---|---|---|
+| `VITE_API_URL` | Production / Preview (قيم منفصلة) | الرابط الكامل لخادم الـ API الفعلي (بدون `/` في النهاية). اتركه فارغاً فقط إذا فعّلت قواعد البروكسي `/api/*` داخل `netlify.toml`. |
+| `VITE_GOOGLE_CLIENT_ID` | Production / Preview | معرّف عميل Google OAuth العام (Client ID فقط، ليس Client Secret). |
 
 ---
 

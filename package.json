@@ -17,7 +17,9 @@
     "logs": "pm2 logs gita-server",
     "clean:orphans": "tsx server/jobs/cleanOrphans.ts",
     "clean:orphans:dry": "cross-env DRY_RUN=true tsx server/jobs/cleanOrphans.ts",
-    "b2:cors": "node --env-file=.env scripts/set-b2-cors.mjs"
+    "b2:cors": "node --env-file=.env scripts/set-b2-cors.mjs",
+    "db:backup": "node --env-file=.env scripts/backup-db.mjs",
+    "db:restore:staging": "node --env-file=.env scripts/restore-db.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.712.0",

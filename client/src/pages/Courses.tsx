@@ -78,7 +78,7 @@ export default function Courses() {
         <div className="flex gap-3 w-full md:w-auto">
           <Button 
             onClick={() => setIsDialogOpen(true)}
-            className="rounded-[14px] min-h-[56px] min-touch-target px-6 font-black gap-2 shadow-[0_10px_30px_rgba(233,30,99,0.2)] flex-1 md:flex-none border-none"
+            className="rounded-[14px] min-h-[56px] min-touch-target px-6 font-black gap-2 shadow-[0_10px_30px_rgba(66,109,114,0.2)] flex-1 md:flex-none border-none"
             style={{ background: 'var(--button-gradient)', color: 'white' }}
           >
             <Plus size={24} />
@@ -88,7 +88,7 @@ export default function Courses() {
       </div>
 
       {/* Section 5: My Saved Subjects */}
-      <div className="border rounded-[2rem] p-6 shadow-[0_10px_30px_rgba(233,30,99,0.05)]" style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}>
+      <div className="border rounded-[2rem] p-6 shadow-[0_10px_30px_rgba(66,109,114,0.05)]" style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}>
         <h2 className="text-lg font-black mb-4 flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
           <CheckCircle className="h-5 w-5 text-green-500" />
           موادي المحفوظة
@@ -131,10 +131,10 @@ export default function Courses() {
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
               >
-                <Card className="p-6 rounded-[2rem] border shadow-[0_10px_30px_rgba(233,30,99,0.1)] flex flex-col justify-between h-full transition-all" style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}>
+                <Card className="p-6 rounded-[2rem] border shadow-[0_10px_30px_rgba(66,109,114,0.1)] flex flex-col justify-between h-full transition-all" style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}>
                   <div>
                     <div className="flex justify-between items-start mb-4">
-                      <div className="p-3 rounded-2xl" style={{ backgroundColor: 'rgba(233,30,99,0.1)', color: 'var(--accent-primary)' }}>
+                      <div className="p-3 rounded-2xl" style={{ backgroundColor: 'rgba(66,109,114,0.1)', color: 'var(--accent-primary)' }}>
                         <BookOpen size={20} />
                       </div>
                       <Button
@@ -157,7 +157,7 @@ export default function Courses() {
       </div>
       
       <div className="border p-6 rounded-[2rem] flex items-start gap-4" style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)' }}>
-        <div className="p-3 rounded-[14px]" style={{ backgroundColor: 'rgba(233,30,99,0.1)', color: 'var(--accent-primary)' }}>
+        <div className="p-3 rounded-[14px]" style={{ backgroundColor: 'rgba(66,109,114,0.1)', color: 'var(--accent-primary)' }}>
           <Info size={24} />
         </div>
         <div>
@@ -200,7 +200,7 @@ export default function Courses() {
           </div>
           
           <DialogFooter className="mt-4">
-            <Button variant="ghost" onClick={() => setIsDialogOpen(false)} className="w-full min-h-[56px] min-touch-target rounded-[14px] font-black hover:bg-[rgba(233,30,99,0.1)] hover:text-[var(--accent-primary)] text-base">
+            <Button variant="ghost" onClick={() => setIsDialogOpen(false)} className="w-full min-h-[56px] min-touch-target rounded-[14px] font-black hover:bg-[rgba(66,109,114,0.1)] hover:text-[var(--accent-primary)] text-base">
               إلغاء
             </Button>
           </DialogFooter>

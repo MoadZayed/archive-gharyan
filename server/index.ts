@@ -14,6 +14,10 @@ import { setupVite, serveStatic } from "./_core/vite";
 import * as db from "./db";
 import { startAIWorker } from "./worker";
 import { storageGetSignedUrl, storageHeadObject } from "./storage";
+import { isOriginAllowed } from "./_core/cors";
+import { resolveRequestActor, evaluateFileAccessForRequest } from "./_core/procedures";
+import { buildHealthzPayload, evaluateReadyz } from "./_core/health";
+import { getRobotsDirectiveForPath } from "../shared/robotsPolicy";
 
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
@@ -26,22 +30,9 @@ const __dirname = path.dirname(__filename);
 
 const IS_PROD = process.env.NODE_ENV === "production";
 
-const ALLOWED_ORIGINS = [
-  ...(IS_PROD
-    ? []
-    : [
-        "http://localhost:5173",
-        "http://localhost:5174",
-        "http://localhost:5175",
-        "http://localhost:4001",
-        "http://127.0.0.1:5173",
-        "http://127.0.0.1:5174",
-        "http://127.0.0.1:5175",
-        "http://127.0.0.1:4001",
-      ]),
-  process.env.FRONTEND_URL,
-  "https://archiveitgharyan-moadzayeds-projects.vercel.app"
-].filter(Boolean) as string[];
+function escapeCdata(value: string): string {
+  return value.replace(/]]>/g, "]]]]><![CDATA[>");
+}
 
 async function startServer() {
   try {
@@ -59,6 +50,26 @@ async function startServer() {
       crossOriginResourcePolicy: false, // Allow serving images/files cross-origin if needed
     }));
 
+    // ✅ Search-Engine Indexing Control: X-Robots-Tag noindex, nofollow for all routes except `/` and `/privacy`
+    app.use((req, res, next) => {
+      res.setHeader("X-Robots-Tag", getRobotsDirectiveForPath(req.path));
+      next();
+    });
+
+    // ✅ Liveness Probe (`GET /healthz`): responds 200 immediately with ZERO database calls (UptimeRobot every 14m)
+    const healthHandler = (_req: express.Request, res: express.Response) => {
+      res.status(200).json(buildHealthzPayload());
+    };
+    app.get("/healthz", healthHandler);
+    app.get("/health", healthHandler);
+
+    // ✅ Readiness Probe (`GET /readyz`): verifies active TiDB/MySQL connectivity via `SELECT 1`
+    const readyzHandler = async (_req: express.Request, res: express.Response) => {
+      const result = await evaluateReadyz(() => db.pingDatabase(3000), 3500);
+      res.status(result.statusCode).json(result.body);
+    };
+    app.get("/readyz", readyzHandler);
+
     // ✅ General API Rate Limiting (per IP)
     const apiLimiter = rateLimit({
       windowMs: 15 * 60 * 1000, // 15 minutes
@@ -69,19 +80,10 @@ async function startServer() {
     });
     app.use("/api/", apiLimiter);
 
-    // ✅ Standard CORS Middleware
+    // ✅ Strict CORS Middleware (explicit production origins; no wildcard hosting domains)
     app.use(cors({
       origin: (origin, callback) => {
-        if (!origin) return callback(null, true);
-        
-        // Allow predefined origins, Vercel deployments, Railway deployments, and local LAN IPs for mobile testing
-        const isAllowedOrigin = ALLOWED_ORIGINS.indexOf(origin) !== -1;
-        const isVercel = origin.endsWith('.vercel.app');
-        const isRailway = origin.endsWith('.railway.app');
-        const isRender = origin.endsWith('.onrender.com');
-        const isLocalLAN = !IS_PROD && (origin.startsWith('http://192.168.') || origin.startsWith('http://10.'));
-        
-        if (isAllowedOrigin || isVercel || isRailway || isRender || isLocalLAN) {
+        if (isOriginAllowed(origin)) {
           callback(null, true);
         } else {
           console.warn(`⚠️ [CORS] Origin ${origin} blocked.`);
@@ -98,72 +100,67 @@ async function startServer() {
     app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 
-    // ✅ Issue 2 & 3: Serve Static Files and Ensure Directory Existence
+    // ✅ Stateless Production Enforcement:
+    // On Render, local disk is ephemeral. Never create or serve local `uploads/` in production;
+    // all production uploads and downloads go through Backblaze B2 presigned URLs.
     const isRailway = !!process.env.RAILWAY_ENVIRONMENT || !!process.env.RAILWAY_STATIC_URL;
     const UPLOAD_DIR = isRailway
       ? path.join("/tmp", "uploads")
       : path.join(process.cwd(), "uploads");
 
-    if (!fs.existsSync(UPLOAD_DIR)) {
-      fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-      console.log(`📁 [Storage] Created uploads directory: ${UPLOAD_DIR}`);
+    if (!IS_PROD) {
+      if (!fs.existsSync(UPLOAD_DIR)) {
+        fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+        console.log(`📁 [Storage] Created dev uploads directory: ${UPLOAD_DIR}`);
+      }
+      app.use('/uploads', express.static(UPLOAD_DIR, {
+        setHeaders: (res) => {
+          res.set("Cross-Origin-Resource-Policy", "cross-origin");
+          res.set("Cache-Control", "private, max-age=3600");
+        },
+      }));
+      console.log(`📂 [Static] Dev mode serving uploads from: ${UPLOAD_DIR}`);
+    } else {
+      console.log("☁️ [Storage] Production stateless mode active (Backblaze B2 only; no local disk writes).");
     }
-
-    app.use('/uploads', express.static(UPLOAD_DIR, {
-      setHeaders: (res) => {
-        res.set("Access-Control-Allow-Origin", "*");
-        res.set("Cross-Origin-Resource-Policy", "cross-origin");
-        res.set("Cache-Control", "public, max-age=86400");
-      },
-    }));
-    console.log(`📂 [Static] Serving uploads from: ${UPLOAD_DIR}`);
 
     const cookieParser = require("cookie-parser");
     app.use(cookieParser());
 
-    // ✅ Direct HTTP download route — avoids tRPC overhead and CORS issues
+    // ✅ Direct HTTP download route — enforces private/pending/college auth BEFORE incrementing downloads
     app.get("/api/files/download/:fileId", async (req, res) => {
+      const sendDownloadError = (status: number, message: string) => {
+        if ((req.get("accept") || "").includes("text/html")) {
+          const safeMessage = message.replace(/[&<>\"']/g, (character) => ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            "\"": "&quot;",
+            "'": "&#39;",
+          })[character] || character);
+          res.status(status).type("html").send(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>تعذر تنزيل الملف</title><body style="margin:0;padding:32px;background:#f7f8fa;color:#20272d;font:16px/1.8 system-ui,sans-serif"><main style="max-width:560px;margin:10vh auto;padding:28px;border:1px solid #dfe5e8;border-radius:16px;background:#fff"><h1 style="font-size:22px">تعذر تنزيل الملف</h1><p>${safeMessage}</p><p style="color:#68747c">يمكنك الرجوع إلى الأرشيف والمحاولة لاحقاً، أو إبلاغ إدارة الكلية.</p></main></body></html>`);
+          return;
+        }
+        res.status(status).json({ error: message });
+      };
       try {
         const fileId = parseInt(req.params.fileId, 10);
         if (isNaN(fileId)) {
-          res.status(400).json({ error: "معرّف الملف غير صالح" });
+          sendDownloadError(400, "معرّف الملف غير صالح");
           return;
         }
         const file = await db.getAcademicFileById(fileId);
         if (!file || file.deletedAt) {
-          res.status(404).json({ error: "الملف غير موجود أو تم حذفه" });
+          sendDownloadError(404, "الملف غير موجود أو تم حذفه");
           return;
         }
 
-        // Increment download counter (fire-and-forget)
-        db.incrementFileDownloads(fileId).catch(() => {});
-
-        // Visibility & Pending Status Check (pending files are restricted to owner or admin/moderator)
-        const isPendingOrUnapproved = !file.isApproved || file.status !== "approved";
-        if ((file as any).visibility === "private" || isPendingOrUnapproved) {
-           const token =
-             req.headers.authorization?.replace("Bearer ", "") ||
-             req.cookies?.auth_token;
-           if (!token) {
-             res.status(403).json({ error: isPendingOrUnapproved ? "غير مصرح بتحميل ملف قيد المراجعة" : "هذا الملف خاص، يرجى تسجيل الدخول" });
-             return;
-           }
-           const { verifyToken } = require("./auth");
-           const decoded = verifyToken(token);
-           if (!decoded) {
-             res.status(403).json({ error: "جلسة غير صالحة أو غير مصرح بالوصول" });
-             return;
-           }
-           const isModeratorOrAdmin = decoded.role === "admin" || decoded.role === "moderator" || decoded.isModerator || decoded.studentDbId === -1 || decoded.studentDbId === "super-admin";
-           const isOwner = decoded.studentDbId === file.uploadedByStudentID;
-           if ((file as any).visibility === "private" && decoded.role !== "admin" && decoded.studentDbId !== -1 && decoded.studentDbId !== "super-admin" && !isOwner) {
-             res.status(403).json({ error: "هذا الملف خاص بصاحبه فقط" });
-             return;
-           }
-           if (isPendingOrUnapproved && !isModeratorOrAdmin && !isOwner) {
-             res.status(403).json({ error: "غير مصرح بتحميل ملف قيد المراجعة" });
-             return;
-           }
+        // Strict centralized access control (Admin + Student/Moderator DB-verified session + privacy + college isolation)
+        const actor = await resolveRequestActor(req);
+        const access = evaluateFileAccessForRequest(file, actor);
+        if (!access.allowed) {
+          sendDownloadError(access.status, access.message);
+          return;
         }
 
         // Try B2 Cloud first if fileKey exists
@@ -171,6 +168,7 @@ async function startServer() {
            try {
               const head = await storageHeadObject(file.fileKey);
               if (head.exists) {
+                 db.incrementFileDownloads(fileId).catch(() => {});
                  const signedUrl = await storageGetSignedUrl(file.fileKey);
                  res.redirect(302, signedUrl);
                  return;
@@ -180,68 +178,82 @@ async function startServer() {
            }
         }
 
-        // Fallback for older local files
+        // Fallback for older local files (guarded against path traversal)
         let filePath: string;
         if (file.fileUrl.startsWith("/uploads/")) {
           const key = file.fileUrl.replace("/uploads/", "");
-          filePath = path.join(UPLOAD_DIR, key);
+          filePath = path.resolve(UPLOAD_DIR, key);
         } else if (file.fileKey && !file.fileKey.startsWith("http")) {
-          filePath = path.join(UPLOAD_DIR, file.fileKey);
+          filePath = path.resolve(UPLOAD_DIR, file.fileKey);
         } else {
-          // External URL — redirect
+          db.incrementFileDownloads(fileId).catch(() => {});
           res.redirect(302, file.fileUrl);
+          return;
+        }
+
+        const resolvedUploadRoot = path.resolve(UPLOAD_DIR);
+        if (!filePath.startsWith(resolvedUploadRoot + path.sep) && filePath !== resolvedUploadRoot) {
+          sendDownloadError(400, "مسار الملف غير صالح");
           return;
         }
 
         if (!fs.existsSync(filePath)) {
           console.error(`❌ [Download] File not on disk: ${filePath} (fileId=${fileId})`);
-          res.status(404).json({ error: "الملف غير موجود على الخادم. يرجى التواصل مع الإدارة." });
+          sendDownloadError(404, "نسخة الملف غير متاحة حالياً على الخادم.");
           return;
         }
 
-        // Force download by setting headers explicitly
-        res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(file.fileName)}"`);
-        res.setHeader('Content-Type', 'application/octet-stream');
+        db.incrementFileDownloads(fileId).catch(() => {});
 
         // Serve file directly from local storage
         res.download(filePath, file.fileName, (err) => {
           if (err) {
             console.error("❌ [Download Error]:", err);
             if (!res.headersSent) {
-              res.status(500).json({ error: "فشل في تحميل الملف" });
+              sendDownloadError(500, "فشل تحميل الملف. حاول مرة أخرى لاحقاً.");
             }
           }
         });
       } catch (err) {
         console.error("❌ [Download Route Error]:", err);
-        res.status(500).json({ error: "خطأ داخلي في السيرفر" });
+        sendDownloadError(500, "حدث خطأ مؤقت أثناء تجهيز الملف.");
       }
     });
 
-    // ✅ RSS Feed Route
+    // ✅ RSS Feed Route (strictly public + approved + non-deleted files only)
     app.get("/api/rss/public-files", async (req, res) => {
       try {
         const { academicFiles } = require("../drizzle/schema");
-        const { desc, eq, and } = require("drizzle-orm");
+        const { desc, eq, and, isNull } = require("drizzle-orm");
         const dbInstance = await db.getDb();
+        if (!dbInstance) {
+          res.status(503).send("Service Unavailable");
+          return;
+        }
         const files = await dbInstance.select().from(academicFiles)
-          .where(and(eq(academicFiles.status, "approved"), eq((academicFiles as any).visibility, "public")))
+          .where(and(
+            eq(academicFiles.status, "approved"),
+            eq(academicFiles.isApproved, true),
+            eq(academicFiles.visibility, "public"),
+            isNull(academicFiles.deletedAt)
+          ))
           .orderBy(desc(academicFiles.createdAt))
           .limit(20);
 
+        const baseUrl = (process.env.FRONTEND_URL || "https://gita.example.com").replace(/\/+$/, "");
         let rss = `<?xml version="1.0" encoding="UTF-8" ?>
 <rss version="2.0">
 <channel>
   <title>GITA Academic Archive - أحدث الملفات</title>
-  <link>${process.env.FRONTEND_URL || "https://gita.example.com"}</link>
+  <link>${baseUrl}</link>
   <description>أحدث الملفات الأكاديمية المضافة إلى الأرشيف</description>`;
         
         files.forEach((f: any) => {
           rss += `
   <item>
-    <title><![CDATA[${f.title || f.fileName}]]></title>
-    <link>${process.env.FRONTEND_URL || "https://gita.example.com"}/files/${f.id}</link>
-    <description><![CDATA[${f.abstract || f.description || ""}]]></description>
+    <title><![CDATA[${escapeCdata(String(f.title || f.fileName || ""))}]]></title>
+    <link>${baseUrl}/files/${f.id}</link>
+    <description><![CDATA[${escapeCdata(String(f.abstract || f.description || ""))}]]></description>
     <pubDate>${new Date(f.createdAt).toUTCString()}</pubDate>
     <guid>${f.id}</guid>
   </item>`;
@@ -259,16 +271,10 @@ async function startServer() {
       }
     });
 
-    // ✅ Health check (Render & API readiness — before tRPC so it's always reachable)
-    const healthHandler = (_req: express.Request, res: express.Response) => {
-      res.json({
-        status: "ok",
-        timestamp: new Date().toISOString(),
-        uptime: process.uptime(),
-      });
-    };
-    app.get("/health", healthHandler);
+    // ✅ API Health & Readiness aliases (kept under /api/* for client/proxy checks)
     app.get("/api/health", healthHandler);
+    app.get("/api/healthz", healthHandler);
+    app.get("/api/readyz", readyzHandler);
 
     // ✅ IP Debug Endpoint — strictly disabled by default unless DEBUG_IP=1
     app.get("/debug/ip", (req: express.Request, res: express.Response) => {
@@ -359,22 +365,24 @@ async function startServer() {
       console.warn("⚠️ [DB] Initial database check failed (HTTP server will still listen and return JSON errors):", dbErr?.message || dbErr);
     }
 
-    // ✅ Static/Vite: API-only in production (frontend is on Vercel), Vite dev server in development
+    // ✅ Static/Vite: API-only in production (frontend is on Netlify), Vite dev server in development
     if (process.env.NODE_ENV !== "production") {
       await setupVite(app, server);
     } else {
-      console.log("🚀 [Production] Running as API-only backend. Static serving is handled by Vercel.");
+      console.log("🚀 [Production] Running as API-only backend. Static serving is handled by Netlify.");
     }
 
-    // ✅ Swagger UI
-    const swaggerUi = require('swagger-ui-express');
-    const { readFileSync } = require('fs');
-    try {
-      const swaggerDocument = JSON.parse(readFileSync('./server/swagger.json', 'utf8'));
-      app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
-      console.log("📝 [Docs] Swagger UI ready at /api/docs");
-    } catch (err) {
-      console.log("⚠️ [Docs] swagger.json not found, skipping Swagger UI.");
+    // ✅ Swagger UI (non-production only)
+    if (!IS_PROD) {
+      const swaggerUi = require('swagger-ui-express');
+      const { readFileSync } = require('fs');
+      try {
+        const swaggerDocument = JSON.parse(readFileSync(path.join(__dirname, 'swagger.json'), 'utf8'));
+        app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
+        console.log("📝 [Docs] Swagger UI ready at /api/docs");
+      } catch (err) {
+        console.log("⚠️ [Docs] swagger.json not found, skipping Swagger UI.");
+      }
     }
 
     // ✅ 404 Handler
@@ -382,10 +390,12 @@ async function startServer() {
       res.status(404).json({ error: "المسار غير موجود (404 Not Found)" });
     });
 
-    // ✅ Global Error Handler
+    // ✅ Global Error Handler (never leak internal error details in production)
     app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
       console.error("🔥 [Global Error Handler]:", err);
-      res.status(err.status || 500).json({ error: err.message || "حدث خطأ داخلي في الخادم" });
+      const status = typeof err?.status === "number" && err.status >= 400 && err.status < 600 ? err.status : 500;
+      const clientMessage = status < 500 && err?.message ? err.message : "حدث خطأ داخلي في الخادم";
+      res.status(status).json({ error: clientMessage });
     });
 
     // ✅ Bind strictly to IPv4 on port 4001
@@ -411,7 +421,8 @@ async function startServer() {
     server.listen({ port: PORT, host: "0.0.0.0" }, () => {
       console.log(`✨ [Ready] Backend → http://0.0.0.0:${PORT}`);
       console.log(`🔗 [API]   tRPC    → http://0.0.0.0:${PORT}/api/trpc`);
-      console.log(`💊 [API]   Health  → http://0.0.0.0:${PORT}/api/health`);
+      console.log(`💊 [Probe] Healthz → http://0.0.0.0:${PORT}/healthz`);
+      console.log(`🗄️ [Probe] Readyz  → http://0.0.0.0:${PORT}/readyz`);
     });
   } catch (err) {
     console.error("💥 [Critical Startup Failure]:", err);

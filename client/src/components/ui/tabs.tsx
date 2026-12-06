@@ -43,10 +43,10 @@ function TabsTrigger({
         "inline-flex h-[calc(100%-1px)] flex-1 items-center justify-center gap-1.5 rounded-md px-4 py-2 text-sm font-black whitespace-nowrap transition-all duration-300 disabled:pointer-events-none disabled:opacity-50",
         "text-muted-foreground hover:text-foreground dark:text-muted-foreground",
         // Strict Pink Theme Contrast Override
-        "group-data-[gender=female]:text-pink-950/70 group-data-[gender=female]:hover:text-pink-950",
+        "group-data-[gender=female]:text-primary group-data-[gender=female]:hover:text-primary",
         "data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-lg data-[state=active]:scale-[1.02]",
         // Explicit white text for active pink tabs
-        "group-data-[gender=female]:data-[state=active]:bg-pink-600 group-data-[gender=female]:data-[state=active]:text-white",
+        "group-data-[gender=female]:data-[state=active]:bg-primary group-data-[gender=female]:data-[state=active]:text-white",
         className
       )}
       {...props}

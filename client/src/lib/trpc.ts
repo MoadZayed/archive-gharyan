@@ -1,5 +1,6 @@
 import { createTRPCReact } from "@trpc/react-query";
 import type { AppRouter } from "../../../server/routers";
+import { fetchWithColdStartWakeup } from "./serverWakeup";
 
 export const trpc = createTRPCReact<AppRouter>();
 
@@ -31,7 +32,7 @@ export async function safeTrpcFetch(
 ): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(input, init);
+    response = await fetchWithColdStartWakeup(input, init);
   } catch {
     throw new Error(SERVER_UNREACHABLE_MSG);
   }

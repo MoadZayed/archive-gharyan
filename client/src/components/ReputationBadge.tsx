@@ -7,8 +7,8 @@ export function getBadgeData(points: number) {
     return {
       tier: "legendary" as BadgeTier,
       label: "مساهم أسطوري",
-      icon: <Crown className="h-4 w-4 text-purple-500 animate-pulse fill-purple-500/20" />,
-      color: "bg-purple-500/10 text-purple-700 border-purple-200 shadow-[0_0_15px_rgba(168,85,247,0.2)]",
+      icon: <Crown className="h-4 w-4 text-primary animate-pulse fill-primary" />,
+      color: "bg-primary text-primary border-border shadow-[0_0_15px_rgba(168,85,247,0.2)]",
       hasCrown: true
     };
   }

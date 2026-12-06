@@ -1,8 +1,9 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, lazy, Suspense } from "react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { buildApiUrl } from "@/lib/apiBase";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useTranslation } from "react-i18next";
@@ -76,14 +77,23 @@ import {
   PieChart as PieChartIcon, 
   ArrowUpRight,
   HardDrive,
-  Clock
+  Clock,
+  Megaphone,
+  EyeOff
 } from "lucide-react";
 import PendingStudentsList from "@/components/PendingStudentsList";
 import PendingStudentsTab from "@/components/admin/PendingStudentsTab";
 import PendingFilesTab from "@/components/admin/PendingFilesTab";
 import ModeratorManagementTab from "@/components/admin/ModeratorManagementTab";
 import AdminInvitesTab from "@/components/admin/AdminInvitesTab";
+import AnnouncementsManager from "@/components/admin/AnnouncementsManager";
+import PermanentDeleteDialog from "@/components/admin/PermanentDeleteDialog";
+import PersonHardDeleteDialog from "@/components/admin/PersonHardDeleteDialog";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { FileWarning, Settings2 } from "lucide-react";
+
+const ExamSettingsTab = lazy(() => import("@/components/admin/ExamSettingsTab"));
+const TakedownRequestsTab = lazy(() => import("@/components/admin/TakedownRequestsTab"));
 import {
   Dialog,
   DialogContent,
@@ -101,10 +111,14 @@ export default function Admin() {
 
   useDocumentTitle("لوحة الإدارة");
   const [searchTerm, setSearchTerm] = useState("");
-  const [activeTab, setActiveTab] = useState<"analytics" | "files" | "students" | "seeding" | "pendingStudents" | "pendingFiles" | "moderators" | "invites">("analytics");
+  const [activeTab, setActiveTab] = useState<"analytics" | "files" | "students" | "seeding" | "pendingStudents" | "pendingFiles" | "moderators" | "invites" | "announcements" | "examSettings" | "takedowns">("analytics");
   const [fileFilter, setFileFilter] = useState<"all" | "active" | "trash" | "admin" | "professor">("active");
+  const [personFilter, setPersonFilter] = useState<"all" | "active" | "disabled">("all");
   const [isResetAllOpen, setIsResetAllOpen] = useState(false);
   const [focusedItemId, setFocusedItemId] = useState<number | undefined>();
+  const [hardDeleteFileTarget, setHardDeleteFileTarget] = useState<{ id: number; fileName: string } | null>(null);
+  const [hardDeleteFileError, setHardDeleteFileError] = useState<string | null>(null);
+  const [hardDeletePersonTarget, setHardDeletePersonTarget] = useState<{ id: number; fullName: string; role?: string } | null>(null);
 
   const SUBJECTS = COURSES.map(c => `${c.code} - ${c.name}`);
   const DOCTORS = PROFESSORS;
@@ -147,8 +161,9 @@ export default function Admin() {
     onSuccess: () => {
       allFilesQuery.refetch();
       statsQuery.refetch();
-      toast.success("تم حذف الملف نهائياً");
+      toast.success("تم إخفاء الملف مؤقتاً ويمكن استعادته من سلة المحذوفات");
     },
+    onError: (err) => toast.error(err.message || "تعذّر إخفاء الملف مؤقتاً"),
   });
 
   const restoreFileMutation = trpc.admin.restoreFile.useMutation({
@@ -162,25 +177,30 @@ export default function Admin() {
   const restoreDeletedMutation = trpc.admin.restoreDeletedFile.useMutation({
     onSuccess: () => {
       allFilesQuery.refetch();
-      toast.success("تم استعادة الملف من سلة المهملات بنجاح");
+      statsQuery.refetch();
+      toast.success("تمت استعادة الملف بنجاح");
     },
     onError: (err) => toast.error(err.message)
   });
 
   const hardDeleteMutation = trpc.admin.hardDeleteFile.useMutation({
     onSuccess: () => {
+      setHardDeleteFileError(null);
+      setHardDeleteFileTarget(null);
       allFilesQuery.refetch();
       statsQuery.refetch();
-      toast.success("تم إعدام الملف نهائياً من السيرفر");
+      toast.success("تم حذف الملف ونسخته المخزّنة نهائياً");
     },
-    onError: (err) => toast.error(err.message)
+    onError: (err) => {
+      setHardDeleteFileError(err.message || "تعذّر حذف الملف نهائياً من التخزين، يرجى المحاولة مرة أخرى.");
+    }
   });
 
   const resetAllMutation = trpc.admin.resetAllStudentsCourses.useMutation({
     onSuccess: () => {
       allStudentsQuery.refetch();
       setIsResetAllOpen(false);
-      toast.success("تم تصفير مواد جميع الطلاب بنجاح! سيبدأ الجميع فصلاً جديداً.");
+      toast.success("تم تصفير مواد طلاب هذه الكلية وبدء فصل جديد لهم.");
     },
   });
 
@@ -250,15 +270,19 @@ export default function Admin() {
     }
   });
 
-  const deleteStudentMutation = trpc.admin.deleteStudent.useMutation({
-    onSuccess: () => {
+  const setPersonDisabledMutation = trpc.admin.setPersonDisabled.useMutation({
+    onSuccess: (res) => {
       allStudentsQuery.refetch();
       statsQuery.refetch();
-      toast.success("تم حذف الطالب وكافة بياناته نهائياً");
+      toast.success(
+        res.isDisabled
+          ? "تم تعطيل وإخفاء الحساب مؤقتاً وإلغاء جلساته النشطة"
+          : "تمت استعادة الحساب وتفعيله بنجاح"
+      );
     },
     onError: (err) => {
-      toast.error(err.message || "فشل حذف الطالب");
-    }
+      toast.error(err.message || "تعذّر تحديث حالة الحساب");
+    },
   });
 
   const updateModeratorMutation = trpc.admin.updateModeratorStatus.useMutation({
@@ -321,16 +345,17 @@ export default function Admin() {
     return matchesSearch;
   }) || [];
 
-  const filteredStudents = allStudentsQuery.data?.filter(student =>
-    student.fullName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    student.studentID?.toLowerCase().includes(searchTerm.toLowerCase())
-  ) || [];
-
-  const handleDeleteStudent = (studentId: number, studentName: string) => {
-    if (window.confirm(`هل أنت متأكد من حذف الطالب "${studentName}" نهائياً؟\nسيتم حذف كافة ملفاته وتعليقاته وتصويتاته أيضاً. لا يمكن التراجع عن هذا الإجراء.`)) {
-      deleteStudentMutation.mutate({ studentDbId: studentId });
-    }
-  };
+  const filteredStudents = allStudentsQuery.data?.filter(student => {
+    const q = searchTerm.toLowerCase();
+    const matchesSearch =
+      student.fullName.toLowerCase().includes(q) ||
+      (student.studentID?.toLowerCase().includes(q) ?? false) ||
+      ((student as any).teacherUsername?.toLowerCase().includes(q) ?? false);
+    const isDisabled = Boolean(student.isAccountLocked || student.registrationStatus === "suspended");
+    if (personFilter === "active") return matchesSearch && !isDisabled;
+    if (personFilter === "disabled") return matchesSearch && isDisabled;
+    return matchesSearch;
+  }) || [];
 
   // Redirect non-admin users — must be in useEffect to avoid React render error
   useEffect(() => {
@@ -355,22 +380,13 @@ export default function Admin() {
   if (!user.isAdmin) return null;
 
   return (
-    <div className="min-h-screen font-sans transition-colors duration-500 pb-20" style={{ backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
-      {/* Background Orbs */}
-      <div 
-        className="fixed top-[-10%] left-[-10%] w-[50vw] h-[50vw] rounded-full blur-[120px] pointer-events-none opacity-10"
-        style={{ backgroundColor: 'var(--accent-primary)' }}
-      />
-      <div 
-        className="fixed bottom-[-10%] right-[-10%] w-[50vw] h-[50vw] rounded-full blur-[120px] pointer-events-none opacity-10"
-        style={{ backgroundColor: 'var(--accent-secondary)' }}
-      />
+    <div className="min-h-screen font-sans pb-20" style={{ backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
 
       {/* Navigation */}
       <nav className="sticky top-0 z-50 backdrop-blur-2xl border-b px-6 py-4" style={{ backgroundColor: 'var(--navbar-bg)', borderColor: 'var(--border-pink)' }}>
         <div className="w-full px-4 md:px-10 mx-auto flex items-center justify-between">
           <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl flex items-center justify-center shadow-[0_10px_30px_rgba(233,30,99,0.3)]" style={{ background: 'var(--button-gradient)' }}>
+            <div className="w-12 h-12 rounded-2xl flex items-center justify-center shadow-[0_10px_30px_rgba(66,109,114,0.3)]" style={{ background: 'var(--button-gradient)' }}>
               <ShieldCheck className="h-6 w-6 text-white" />
             </div>
             <div>
@@ -381,7 +397,7 @@ export default function Admin() {
           <div className="flex items-center gap-3">
             <Popover>
               <PopoverTrigger asChild>
-                <Button variant="outline" size="icon" className="relative bg-card/50 border-border rounded-xl">
+                <Button variant="outline" size="icon" aria-label="الإشعارات الإدارية" className="relative bg-card/50 border-border rounded-xl">
                   <Bell className="h-5 w-5 dark:text-white" />
                   {notificationsQuery.data && notificationsQuery.data.length > 0 && (
                     <span className="absolute -top-2 -right-2 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-[10px] font-black text-white shadow-[0_0_10px_rgba(239,68,68,0.5)]">
@@ -418,6 +434,7 @@ export default function Admin() {
                           <Button
                             variant="ghost"
                             size="icon"
+                            aria-label="وضع الإشعار كمقروء"
                             className="absolute top-2 left-2 z-10 min-h-[32px] min-w-[32px] opacity-0 group-hover:opacity-100 transition-opacity"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -459,10 +476,10 @@ export default function Admin() {
               </PopoverContent>
             </Popover>
 
-            <Button variant="outline" size="icon" onClick={() => i18n.changeLanguage(i18n.language === 'ar' ? 'en' : 'ar')} className="bg-card/50 border-border rounded-xl">
+            <Button variant="outline" size="icon" aria-label={i18n.language === "ar" ? "التبديل إلى الإنجليزية" : "التبديل إلى العربية"} onClick={() => i18n.changeLanguage(i18n.language === 'ar' ? 'en' : 'ar')} className="bg-card/50 border-border rounded-xl">
               <Languages className="h-5 w-5 dark:text-white" />
             </Button>
-            <Button variant="outline" size="icon" onClick={toggleTheme} className="bg-card/50 border-border rounded-xl">
+            <Button variant="outline" size="icon" aria-label={theme === "dark" ? "تفعيل الوضع الفاتح" : "تفعيل الوضع الداكن"} onClick={toggleTheme} className="bg-card/50 border-border rounded-xl">
               {theme === "dark" ? <Sun className="h-5 w-5 dark:text-white" /> : <Moon className="h-5 w-5 dark:text-white" />}
             </Button>
             <Button variant="ghost" onClick={handleLogout} className="text-destructive dark:text-red-400 font-bold flex items-center gap-2 hover:bg-destructive/10 rounded-xl px-4">
@@ -527,6 +544,9 @@ export default function Admin() {
             { id: "files", label: "إدارة الملفات", icon: <Files size={18} /> },
             { id: "students", label: "إدارة الطلاب", icon: <Users size={18} /> },
             { id: "moderators", label: "إدارة المشرفين", icon: <ShieldCheck size={18} /> },
+            { id: "announcements", label: "الإعلانات", icon: <Megaphone size={18} /> },
+            { id: "examSettings", label: "سياسة الامتحانات", icon: <Settings2 size={18} /> },
+            { id: "takedowns", label: "طلبات الإزالة", icon: <FileWarning size={18} /> },
             { id: "invites", label: "دعوات الأساتذة", icon: <UserMinus size={18} /> },
             { id: "seeding", label: "الرفع المكثف (Seeding)", icon: <Database size={18} /> }
           ].map(tab => (
@@ -568,7 +588,7 @@ export default function Admin() {
                     value: systemStatsQuery.data?.topSubjects[0]?.subject.split('-')[1]?.trim() || "---", 
                     icon: <Activity />, 
                     trend: `${systemStatsQuery.data?.topSubjects[0]?.count || 0} مساهمة`,
-                    color: "text-[var(--accent-primary)] bg-[rgba(233,30,99,0.1)]" 
+                    color: "text-[var(--accent-primary)] bg-[rgba(66,109,114,0.1)]"
                   },
                   { 
                     label: "كفاءة التوزيع", 
@@ -883,7 +903,7 @@ export default function Admin() {
                               <FileText className="text-primary flex-shrink-0" size={18} />
                               <span className="text-xs font-bold truncate dark:text-white">{f.name}</span>
                             </div>
-                            <button onClick={() => setSeedFiles(seedFiles.filter((_, i) => i !== idx))} className="p-2 text-muted-foreground hover:text-destructive transition-colors">
+                            <button type="button" aria-label={`إزالة الملف ${f.name}`} onClick={() => setSeedFiles(seedFiles.filter((_, i) => i !== idx))} className="p-2 text-muted-foreground hover:text-destructive transition-colors">
                               <X size={16} />
                             </button>
                           </div>
@@ -921,9 +941,25 @@ export default function Admin() {
             <motion.div key="moderators" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
               <ModeratorManagementTab />
             </motion.div>
+          ) : activeTab === "announcements" ? (
+            <motion.div key="announcements" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
+              <AnnouncementsManager />
+            </motion.div>
           ) : activeTab === "invites" ? (
             <motion.div key="invites" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
               <AdminInvitesTab />
+            </motion.div>
+          ) : activeTab === "examSettings" ? (
+            <motion.div key="examSettings" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
+              <Suspense fallback={<div className="p-12 flex justify-center"><Loader2 className="animate-spin text-primary" /></div>}>
+                <ExamSettingsTab />
+              </Suspense>
+            </motion.div>
+          ) : activeTab === "takedowns" ? (
+            <motion.div key="takedowns" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
+              <Suspense fallback={<div className="p-12 flex justify-center"><Loader2 className="animate-spin text-primary" /></div>}>
+                <TakedownRequestsTab />
+              </Suspense>
             </motion.div>
           ) : (
             <motion.div key="data-table" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }}>
@@ -960,7 +996,26 @@ export default function Admin() {
                       <button 
                         onClick={() => setFileFilter("trash")}
                         className={`px-4 py-2 rounded-lg text-[10px] font-black transition-all ${fileFilter === "trash" ? "btn-rgb shadow-lg scale-105" : "text-muted-foreground hover:bg-white/5"}`}
-                      >سلة المهملات</button>
+                      >المخفية مؤقتاً</button>
+                    </div>
+                  )}
+                  {activeTab === "students" && (
+                    <div className="flex bg-background/50 p-1 rounded-xl border border-border">
+                      <button
+                        type="button"
+                        onClick={() => setPersonFilter("all")}
+                        className={`px-3 py-2 rounded-lg text-xs font-semibold transition-all ${personFilter === "all" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                      >الكل</button>
+                      <button
+                        type="button"
+                        onClick={() => setPersonFilter("active")}
+                        className={`px-3 py-2 rounded-lg text-xs font-semibold transition-all ${personFilter === "active" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                      >النشطون</button>
+                      <button
+                        type="button"
+                        onClick={() => setPersonFilter("disabled")}
+                        className={`px-3 py-2 rounded-lg text-xs font-semibold transition-all ${personFilter === "disabled" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                      >المعطلون مؤقتاً</button>
                     </div>
                   )}
                 </div>
@@ -1049,11 +1104,10 @@ export default function Admin() {
                                     size="sm" 
                                     variant="outline" 
                                     onClick={() => {
-                                      const rawBackendUrl = import.meta.env.VITE_API_URL || "http://localhost:4001";
-                                      const backendUrl = rawBackendUrl.replace(/\/+$/, "");
-                                      const cleanUrl = file.fileUrl.startsWith('/') ? file.fileUrl : `/${file.fileUrl}`;
-                                      const absoluteUrl = file.fileUrl.startsWith('http') ? file.fileUrl : `${backendUrl}${cleanUrl}`;
-                                      window.open(absoluteUrl, '_blank');
+                                      const absoluteUrl = file.fileUrl.startsWith("http")
+                                        ? file.fileUrl
+                                        : buildApiUrl(file.fileUrl);
+                                      window.open(absoluteUrl, "_blank");
                                     }} 
                                     className="h-8 border-primary/20 text-primary hover:bg-primary hover:text-white rounded-lg px-3"
                                     title="معاينة الملف"
@@ -1076,34 +1130,58 @@ export default function Admin() {
                                     <>
                                       <Button 
                                         size="sm" 
+                                        variant="outline"
+                                        disabled={restoreDeletedMutation.isPending}
                                         onClick={() => restoreDeletedMutation.mutate({ fileId: file.id })} 
-                                        className="h-8 bg-green-600 hover:bg-green-700 text-white rounded-lg px-3"
-                                        title="استعادة من المحذوفات"
+                                        className="h-8 rounded-lg gap-1.5 px-3 text-emerald-700 dark:text-emerald-300"
+                                        aria-label={`استعادة الملف ${file.fileName}`}
                                       >
-                                        <RotateCcw className="h-4 w-4" />
+                                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                                        <span>استعادة</span>
                                       </Button>
-                                      <Button 
-                                        size="sm" 
-                                        variant="outline" 
+                                      <Button
+                                        size="sm"
+                                        variant="destructive"
                                         onClick={() => {
-                                          if (window.confirm("تحذير: هذا الحذف نهائي ولا يمكن التراجع عنه. هل أنت متأكد من إعدام الملف؟")) {
-                                            hardDeleteMutation.mutate({ fileId: file.id });
-                                          }
-                                        }} 
-                                        className="h-8 border-red-600 text-red-600 hover:bg-red-600 hover:text-white rounded-lg px-3"
-                                        title="إعدام نهائي"
+                                          setHardDeleteFileError(null);
+                                          setHardDeleteFileTarget({ id: file.id, fileName: file.fileName });
+                                        }}
+                                        className="h-8 rounded-lg gap-1.5 px-3"
+                                        aria-label={`حذف نهائي للملف ${file.fileName}`}
                                       >
-                                        <Bomb className="h-4 w-4" />
+                                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                        <span>حذف نهائي</span>
                                       </Button>
                                     </>
                                   ) : (
                                     <>
                                       {!file.isApproved && (
-                                        <Button size="sm" onClick={() => approveFileMutation.mutate({ fileId: file.id })} className="h-8 bg-green-600 hover:bg-green-700 text-white rounded-lg px-4 text-[10px] font-black">موافقة</Button>
+                                        <Button size="sm" onClick={() => approveFileMutation.mutate({ fileId: file.id })} className="h-8 bg-green-600 hover:bg-green-700 text-white rounded-lg px-3 text-xs font-semibold">موافقة</Button>
                                       )}
                                       
-                                      <Button size="sm" variant="outline" onClick={() => deleteFileMutation.mutate({ fileId: file.id })} className="h-8 border-destructive/20 text-destructive hover:bg-destructive hover:text-white rounded-lg px-3">
-                                        <Trash2 className="h-4 w-4" />
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={deleteFileMutation.isPending}
+                                        onClick={() => deleteFileMutation.mutate({ fileId: file.id })}
+                                        className="h-8 rounded-lg gap-1.5 px-3"
+                                        aria-label={`إخفاء مؤقتاً للملف ${file.fileName}`}
+                                      >
+                                        <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                                        <span>إخفاء مؤقتاً</span>
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="destructive"
+                                        onClick={() => {
+                                          setHardDeleteFileError(null);
+                                          setHardDeleteFileTarget({ id: file.id, fileName: file.fileName });
+                                        }}
+                                        className="h-8 rounded-lg gap-1.5 px-3"
+                                        aria-label={`حذف نهائي للملف ${file.fileName}`}
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                        <span>حذف نهائي</span>
                                       </Button>
                                     </>
                                   )}
@@ -1184,14 +1262,40 @@ export default function Admin() {
                                       اعتماد (VERIFIED)
                                     </Button>
                                   )}
-                                  <Button 
-                                    variant="outline" 
-                                    size="sm" 
-                                    onClick={() => handleDeleteStudent(student.id, student.fullName)}
-                                    className="h-8 border-destructive/20 text-destructive hover:bg-destructive hover:text-white flex gap-2 rounded-lg text-[10px] font-black"
+                                  {Boolean(student.isAccountLocked || student.registrationStatus === "suspended") ? (
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={setPersonDisabledMutation.isPending}
+                                      onClick={() => setPersonDisabledMutation.mutate({ personId: student.id, disabled: false })}
+                                      className="h-8 rounded-lg gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+                                      aria-label={`استعادة حساب ${student.fullName}`}
+                                    >
+                                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                                      <span>استعادة</span>
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={setPersonDisabledMutation.isPending}
+                                      onClick={() => setPersonDisabledMutation.mutate({ personId: student.id, disabled: true })}
+                                      className="h-8 rounded-lg gap-1.5 text-xs font-semibold"
+                                      aria-label={`إخفاء وتعطيل مؤقتاً لحساب ${student.fullName}`}
+                                    >
+                                      <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                                      <span>إخفاء مؤقتاً</span>
+                                    </Button>
+                                  )}
+                                  <Button
+                                    variant="destructive"
+                                    size="sm"
+                                    onClick={() => setHardDeletePersonTarget({ id: student.id, fullName: student.fullName, role: student.role })}
+                                    className="h-8 rounded-lg gap-1.5 text-xs font-semibold"
+                                    aria-label={`حذف نهائي لحساب ${student.fullName}`}
                                   >
-                                    <Trash2 className="h-3 w-3" />
-                                    حذف الطالب
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>حذف نهائي</span>
                                   </Button>
                                   <Button 
                                     variant="outline" 
@@ -1229,7 +1333,7 @@ export default function Admin() {
                                     variant="outline" 
                                     size="sm" 
                                     onClick={() => updateModeratorMutation.mutate({ studentDbId: student.id, isModerator: !student.isModerator })}
-                                    className={`h-8 border-transparent text-white flex gap-2 rounded-lg text-[10px] font-black ${student.isModerator ? 'bg-pink-600 hover:bg-pink-700' : 'bg-indigo-600 hover:bg-indigo-700'}`}
+                                    className={`h-8 border-transparent text-white flex gap-2 rounded-lg text-[10px] font-black ${student.isModerator ? 'bg-primary hover:bg-muted' : 'bg-indigo-600 hover:bg-indigo-700'}`}
                                   >
                                     {student.isModerator ? <ShieldOff className="h-3 w-3" /> : <ShieldCheck className="h-3 w-3" />}
                                     {student.isModerator ? 'سحب الإشراف' : 'ترقية لمشرف'}
@@ -1296,7 +1400,7 @@ export default function Admin() {
               تنبيه هام جداً
             </DialogTitle>
             <DialogDescription className="text-center font-bold text-muted-foreground leading-relaxed">
-              أنت على وشك مسح جميع المواد المسجلة لكل الطلاب في المنصة. سيتم إجبار الجميع على إعادة اختيار موادهم عند تسجيل الدخول التالي.
+              أنت على وشك مسح المواد المسجلة لطلاب الكلية الحالية فقط. سيُطلب منهم اختيار مواد الفصل الجديد عند دخولهم مرة أخرى، ويمكنهم اختيار مادة سبق أن درسوها.
               <br /><br />
               <span className="text-destructive font-black">هذا الإجراء لا يمكن التراجع عنه. هل أنت متأكد؟</span>
             </DialogDescription>
@@ -1309,11 +1413,44 @@ export default function Admin() {
               disabled={resetAllMutation.isPending}
               className="flex-[2] h-14 bg-destructive text-white rounded-2xl font-black text-lg shadow-xl shadow-destructive/20"
             >
-              {resetAllMutation.isPending ? <Loader2 className="animate-spin" /> : "نعم، تصفير للكل"}
+              {resetAllMutation.isPending ? <Loader2 className="animate-spin" /> : "نعم، تصفير مواد الكلية"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <PermanentDeleteDialog
+        open={Boolean(hardDeleteFileTarget)}
+        onOpenChange={(o) => {
+          if (!o) {
+            setHardDeleteFileTarget(null);
+            setHardDeleteFileError(null);
+          }
+        }}
+        title="تأكيد الحذف النهائي للملف"
+        itemName={hardDeleteFileTarget?.fileName || ""}
+        impactItems={[
+          "سيُحذف سجل الملف نهائياً مع التعليقات والتقييمات والتصويتات والمفضلات والروابط التابعة له.",
+          "ستُحذف النسخة الفعلية من Backblaze B2 أو التخزين المحلي حسب مكان حفظها.",
+          "إذا فشل حذف النسخة الفعلية من التخزين فلن يُحذف السجل ولن يُعلن نجاح العملية.",
+        ]}
+        isSubmitting={hardDeleteMutation.isPending}
+        errorMessage={hardDeleteFileError}
+        onConfirm={() => {
+          if (!hardDeleteFileTarget) return;
+          setHardDeleteFileError(null);
+          hardDeleteMutation.mutate({ fileId: hardDeleteFileTarget.id });
+        }}
+      />
+
+      <PersonHardDeleteDialog
+        person={hardDeletePersonTarget}
+        onClose={() => setHardDeletePersonTarget(null)}
+        onDeleted={() => {
+          allStudentsQuery.refetch();
+          allFilesQuery.refetch();
+          statsQuery.refetch();
+        }}
+      />
     </div>
   );
 }

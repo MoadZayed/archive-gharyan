@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import FilePreviewModal from "@/components/FilePreviewModal";
+import { buildApiUrl } from "@/lib/apiBase";
 
 export default function PendingFilesTab({ focusedFileId }: { focusedFileId?: number }) {
   const { data: files, isLoading, refetch } = trpc.admin.getPendingFiles.useQuery();
@@ -23,7 +24,7 @@ export default function PendingFilesTab({ focusedFileId }: { focusedFileId?: num
       toast.success("تم قبول الملف ونشره للطلاب ✓");
       refetch();
     },
-    onError: () => toast.error("حدث خطأ، يرجى المحاولة مرة أخرى")
+    onError: (err) => toast.error(err.message || "حدث خطأ، يرجى المحاولة مرة أخرى")
   });
 
   const rejectMutation = trpc.admin.rejectFile.useMutation({
@@ -34,7 +35,7 @@ export default function PendingFilesTab({ focusedFileId }: { focusedFileId?: num
       setSelectedFile(null);
       refetch();
     },
-    onError: () => toast.error("حدث خطأ، يرجى المحاولة مرة أخرى")
+    onError: (err) => toast.error(err.message || "حدث خطأ، يرجى المحاولة مرة أخرى")
   });
 
   const handleReject = () => {
@@ -72,9 +73,9 @@ export default function PendingFilesTab({ focusedFileId }: { focusedFileId?: num
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
       {files.map((file) => (
-        <Card 
-          key={file.id} 
-          className={`p-5 flex flex-col justify-between gap-4 rounded-2xl transition-all duration-1000 ${focusedFileId === file.id ? 'ring-4 ring-pink-500 shadow-[0_0_20px_rgba(233,30,99,0.5)] scale-[1.02]' : ''}`} 
+        <Card
+          key={file.id}
+          className={`p-5 flex flex-col justify-between gap-4 rounded-2xl transition-all duration-1000 ${focusedFileId === file.id ? 'ring-4 ring-primary shadow-[0_0_20px_rgba(66,109,114,0.5)] scale-[1.02]' : ''}`}
           style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}
         >
           <div className="text-right">
@@ -146,7 +147,11 @@ export default function PendingFilesTab({ focusedFileId }: { focusedFileId?: num
         isOpen={previewModalOpen}
         onClose={() => setPreviewModalOpen(false)}
         file={previewFile}
-        onDownload={() => {}}
+        onDownload={() => {
+          if (previewFile) {
+            window.open(buildApiUrl(`/api/files/download/${previewFile.id}`), "_blank");
+          }
+        }}
       />
     </div>
   );

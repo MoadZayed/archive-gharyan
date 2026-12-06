@@ -63,9 +63,9 @@ export default function PendingStudentsTab({ focusedStudentId }: { focusedStuden
   return (
     <div className="space-y-4">
       {students.map((student) => (
-        <Card 
-          key={student.id} 
-          className={`p-4 flex flex-col md:flex-row items-center justify-between gap-4 rounded-2xl transition-all duration-1000 ${focusedStudentId === student.id ? 'ring-4 ring-pink-500 shadow-[0_0_20px_rgba(233,30,99,0.5)] scale-[1.02]' : ''}`} 
+        <Card
+          key={student.id}
+          className={`p-4 flex flex-col md:flex-row items-center justify-between gap-4 rounded-2xl transition-all duration-1000 ${focusedStudentId === student.id ? 'ring-4 ring-primary shadow-[0_0_20px_rgba(66,109,114,0.5)] scale-[1.02]' : ''}`}
           style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}
         >
           <div className="flex-1 text-right w-full">

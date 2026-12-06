@@ -89,7 +89,7 @@ export default function ResetPassword() {
             initial={{ rotate: 10 }}
             animate={{ rotate: 0 }}
             className="w-20 h-20 rounded-[2rem] flex items-center justify-center mb-6 border"
-            style={{ backgroundColor: 'rgba(233,30,99,0.1)', color: 'var(--accent-primary)', borderColor: 'var(--border-pink)' }}
+            style={{ backgroundColor: 'rgba(66,109,114,0.1)', color: 'var(--accent-primary)', borderColor: 'var(--border-pink)' }}
           >
             <ShieldCheck size={40} />
           </motion.div>

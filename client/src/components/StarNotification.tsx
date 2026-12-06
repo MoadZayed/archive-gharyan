@@ -38,7 +38,7 @@ export default function StarNotification({
             style={{
               backgroundColor: "var(--bg-cards)",
               borderColor: "var(--border-pink)",
-              boxShadow: "0 20px 50px rgba(233,30,99,0.28)",
+              boxShadow: "0 20px 50px rgba(66,109,114,0.28)",
             }}
           >
             <button
@@ -76,7 +76,7 @@ export default function StarNotification({
             <div
               className="mt-1 px-5 py-2 rounded-full font-black text-sm"
               style={{
-                backgroundColor: "rgba(233,30,99,0.12)",
+                backgroundColor: "rgba(66,109,114,0.12)",
                 color: "var(--accent-primary)",
               }}
             >

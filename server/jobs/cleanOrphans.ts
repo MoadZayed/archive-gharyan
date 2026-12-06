@@ -1,3 +1,4 @@
+import "dotenv/config";
 import { ListObjectsV2Command, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { s3Client } from "../storage";
 import { getDb } from "../db";
@@ -5,6 +6,36 @@ import { academicFiles } from "../../drizzle/schema";
 
 const BUCKET_NAME = process.env.B2_BUCKET_NAME!;
 const DRY_RUN = process.env.DRY_RUN === "true";
+const STORAGE_LIMIT_GB = Number(process.env.B2_STORAGE_LIMIT_GB || 10);
+const WARN_THRESHOLD_PCT = 70;
+const CRITICAL_THRESHOLD_PCT = 85;
+const ALLOWED_ORPHAN_PREFIX = "uploads/";
+
+async function checkBucketStorageQuota() {
+  let totalBytes = 0;
+  let totalObjects = 0;
+  let token: string | undefined = undefined;
+  do {
+    const resp: any = await s3Client.send(new ListObjectsV2Command({
+      Bucket: BUCKET_NAME,
+      ContinuationToken: token,
+    }));
+    for (const obj of resp.Contents || []) {
+      totalBytes += Number(obj.Size || 0);
+      totalObjects += 1;
+    }
+    token = resp.NextContinuationToken;
+  } while (token);
+
+  const usedGb = totalBytes / (1024 ** 3);
+  const pct = STORAGE_LIMIT_GB > 0 ? (usedGb / STORAGE_LIMIT_GB) * 100 : 0;
+  console.log(`📊 [B2 Quota] Objects: ${totalObjects} | Used: ${usedGb.toFixed(3)} GB / ${STORAGE_LIMIT_GB} GB (${pct.toFixed(1)}%)`);
+  if (pct >= CRITICAL_THRESHOLD_PCT) {
+    console.error(`🚨 [B2 Quota CRITICAL] Bucket usage reached ${pct.toFixed(1)}% (>= ${CRITICAL_THRESHOLD_PCT}%). Expand storage plan or prune old versions/orphans immediately!`);
+  } else if (pct >= WARN_THRESHOLD_PCT) {
+    console.warn(`⚠️ [B2 Quota WARNING] Bucket usage reached ${pct.toFixed(1)}% (>= ${WARN_THRESHOLD_PCT}%). Monitor uploads, versions, and backups.`);
+  }
+}
 
 async function main() {
   console.log(`[${new Date().toISOString()}] 🧹 Starting Orphan Files Cleanup Job...`);
@@ -44,19 +75,23 @@ async function main() {
 
   console.log("✅ Safety checks passed.");
 
+  // Check overall bucket usage against B2 quota before cleanup
+  await checkBucketStorageQuota();
+
   // ==========================
-  // 2) Fetch files from B2
+  // 2) Fetch files from B2 (STRICTLY scoped to `uploads/` prefix ONLY)
   // ==========================
-  console.log(`[${new Date().toISOString()}] 📥 Fetching objects from B2...`);
-  const b2Objects = [];
+  console.log(`[${new Date().toISOString()}] 📥 Fetching objects under "${ALLOWED_ORPHAN_PREFIX}" from B2...`);
+  const b2Objects: string[] = [];
   let continuationToken: string | undefined = undefined;
 
-  // 24 hours ago
+  // 24 hours ago (never delete in-flight uploads)
   const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
   do {
     const response: any = await s3Client.send(new ListObjectsV2Command({
       Bucket: BUCKET_NAME,
+      Prefix: ALLOWED_ORPHAN_PREFIX,
       ContinuationToken: continuationToken,
     }));
 
@@ -64,13 +99,10 @@ async function main() {
       for (const obj of response.Contents) {
         if (!obj.Key || !obj.LastModified) continue;
         
-        // Ignore admin-seed/
-        if (obj.Key.startsWith("admin-seed/")) continue;
+        // Hard safety invariant: NEVER touch anything outside `uploads/` (e.g. backups/, admin-seed/)
+        if (!obj.Key.startsWith(ALLOWED_ORPHAN_PREFIX)) continue;
+        if (obj.Key.startsWith("admin-seed/") || obj.Key.startsWith("backups/")) continue;
         
-        // Filter by uploads/ prefix and older than 24 hours
-        // If there's no specific prefix, we just check age
-        // The prompt asked for "uploads/" prefix, but let's check if they use it.
-        // If not, we just check age to be safe. We will enforce age constraint strictly.
         if (obj.LastModified < twentyFourHoursAgo) {
           b2Objects.push(obj.Key);
         }
@@ -79,7 +111,7 @@ async function main() {
     continuationToken = response.NextContinuationToken;
   } while (continuationToken);
 
-  console.log(`Found ${b2Objects.length} objects in B2 older than 24 hours.`);
+  console.log(`Found ${b2Objects.length} objects in B2 under "${ALLOWED_ORPHAN_PREFIX}" older than 24 hours.`);
 
   if (b2Objects.length === 0) {
     console.log("No old objects found. Exiting gracefully.");
@@ -87,10 +119,14 @@ async function main() {
   }
 
   // ==========================
-  // 3) Compare with DB
+  // 3) Compare with DB (NEVER delete if DB unexpectedly appears empty)
   // ==========================
   console.log(`[${new Date().toISOString()}] 🔍 Fetching academicFiles from Database...`);
   const dbFiles = await db.select({ fileKey: academicFiles.fileKey }).from(academicFiles);
+  if (dbFiles.length === 0 && process.env.ALLOW_EMPTY_DB_CLEANUP !== "true") {
+    console.error("🚫 Safety abort: academicFiles table returned 0 rows while B2 has objects. Refusing to delete without ALLOW_EMPTY_DB_CLEANUP=true.");
+    process.exit(1);
+  }
   const dbKeysSet = new Set(dbFiles.map(f => f.fileKey));
 
   const orphanKeys: string[] = [];

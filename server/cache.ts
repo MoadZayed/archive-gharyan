@@ -5,18 +5,21 @@ type CacheItem<T> = {
 
 class MemoryCache {
   private cache = new Map<string, CacheItem<any>>();
+  private readonly maxEntries = 500;
 
   /**
    * Sets a value in the cache with a Time-to-Live (TTL) in seconds.
    */
   set<T>(key: string, value: T, ttlSeconds: number): void {
     const expiry = Date.now() + ttlSeconds * 1000;
+    this.removeExpired();
+    this.cache.delete(key);
+    while (this.cache.size >= this.maxEntries) {
+      const oldestKey = this.cache.keys().next().value as string | undefined;
+      if (oldestKey === undefined) break;
+      this.cache.delete(oldestKey);
+    }
     this.cache.set(key, { value, expiry });
-    
-    // Auto-cleanup after expiry
-    setTimeout(() => {
-      this.deleteIfExpired(key);
-    }, ttlSeconds * 1000);
   }
 
   /**
@@ -26,7 +29,7 @@ class MemoryCache {
     const item = this.cache.get(key);
     if (!item) return null;
 
-    if (Date.now() > item.expiry) {
+    if (Date.now() >= item.expiry) {
       this.cache.delete(key);
       return null;
     }
@@ -48,13 +51,12 @@ class MemoryCache {
     this.cache.delete(key);
   }
 
-  /**
-   * Deletes a key only if it has expired.
-   */
-  private deleteIfExpired(key: string): void {
-    const item = this.cache.get(key);
-    if (item && Date.now() > item.expiry) {
-      this.cache.delete(key);
+  private removeExpired(): void {
+    const now = Date.now();
+    for (const [key, item] of this.cache) {
+      if (now >= item.expiry) {
+        this.cache.delete(key);
+      }
     }
   }
 

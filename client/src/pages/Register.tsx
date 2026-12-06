@@ -4,7 +4,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { trpc } from "@/lib/trpc";
+import { getApiBaseUrl } from "@/lib/apiBase";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
@@ -14,7 +16,6 @@ import {
   UserCircle,
   ArrowRight,
   Shield,
-  Sparkles,
   Mail,
   Eye,
   EyeOff,
@@ -31,7 +32,7 @@ import {
   optionalEmailSchema,
 } from "@shared/authValidation";
 
-const API_BASE = ((import.meta as any).env?.VITE_API_URL || "").replace(/\/+$/, "");
+const API_BASE = getApiBaseUrl();
 
 export default function Register() {
   const [, navigate] = useLocation();
@@ -171,7 +172,7 @@ export default function Register() {
 
   return (
     <div
-      className="min-h-screen transition-all duration-1000 flex flex-col items-center justify-center px-4 py-8 relative overflow-hidden"
+      className="min-h-screen flex flex-col items-center justify-center px-4 py-8 relative overflow-hidden"
       style={{ backgroundColor: "var(--bg-primary)", color: "var(--text-primary)" }}
       dir="rtl"
     >
@@ -179,44 +180,44 @@ export default function Register() {
         className="flex items-center gap-4 absolute left-4 z-50"
         style={{ top: "calc(1rem + env(safe-area-inset-top))" }}
       >
+        <ThemeToggle />
         <Button
           variant="outline"
           size="icon"
           onClick={() => navigate("/")}
-          className="bg-[var(--glass-white)] backdrop-blur-md rounded-xl w-10 h-10 transition-all hover:scale-110 shadow-[0_4px_15px_rgba(233,30,99,0.2)] border-[var(--border-pink)] text-[var(--accent-primary)]"
+          className="rounded-xl border-border bg-card text-foreground shadow-sm hover:bg-muted"
+          aria-label="العودة إلى الرئيسية"
         >
-          <ArrowRight className="h-5 w-5" />
+          <ArrowRight className="h-5 w-5" aria-hidden="true" />
         </Button>
       </div>
 
       <Card
-        className="w-full max-w-2xl relative z-10 rounded-[2rem] border border-white/8 shadow-[0_24px_80px_rgba(0,0,0,0.8)] p-6 md:p-10 my-12"
-        style={{ backgroundColor: "#0d0d0f" }}
+        className="w-full max-w-2xl relative z-10 my-12 rounded-2xl border border-border bg-card p-6 shadow-sm md:p-10"
       >
         <div className="text-center mb-6">
           <div
-            className="w-16 h-16 mx-auto mb-4 rounded-2xl flex items-center justify-center shadow-[0_0_15px_rgba(233,30,99,0.3)] border"
+            className="w-14 h-14 mx-auto mb-4 rounded-2xl flex items-center justify-center border border-border bg-primary/10 text-primary"
             style={{
-              background: "var(--button-gradient)",
-              borderColor: "var(--accent-secondary)",
-              color: "white",
+              background: "hsl(var(--primary) / 0.10)",
             }}
           >
-            <Sparkles size={32} />
+            <GraduationCap size={27} aria-hidden="true" />
           </div>
-          <h1 className="text-3xl md:text-4xl font-bold mb-1 text-white">{t("register")}</h1>
-          <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">
-            انضم لعائلة الأرشيف الأكاديمي 🛡️
+          <h1 className="text-2xl font-semibold mb-2 text-foreground">{t("register")}</h1>
+          <p className="text-sm font-medium text-muted-foreground">
+            إنشاء حساب في الأرشيف الأكاديمي
           </p>
         </div>
 
         {/* Role Switcher */}
-        <div className="grid grid-cols-2 gap-3 p-1.5 rounded-2xl bg-slate-900/70 border border-slate-800 mb-6">
+        <div className="grid grid-cols-2 gap-2 rounded-xl bg-muted p-1.5 border border-border mb-6">
           <button
             type="button"
             onClick={() => setRole("student")}
+            aria-pressed={role === "student"}
             className={`py-3 rounded-xl text-sm font-black flex items-center justify-center gap-2 transition-all ${
-              role === "student" ? "text-white bg-pink-600 shadow-lg" : "text-slate-400 hover:text-white"
+              role === "student" ? "text-primary-foreground bg-primary" : "text-muted-foreground hover:text-foreground hover:bg-background"
             }`}
           >
             <GraduationCap className="h-4 w-4" /> تسجيل طالب
@@ -224,8 +225,9 @@ export default function Register() {
           <button
             type="button"
             onClick={() => setRole("professor")}
+            aria-pressed={role === "professor"}
             className={`py-3 rounded-xl text-sm font-black flex items-center justify-center gap-2 transition-all ${
-              role === "professor" ? "text-white bg-pink-600 shadow-lg" : "text-slate-400 hover:text-white"
+              role === "professor" ? "text-primary-foreground bg-primary" : "text-muted-foreground hover:text-foreground hover:bg-background"
             }`}
           >
             <BookOpen className="h-4 w-4" /> تسجيل أستاذ (بكود دعوة)
@@ -234,14 +236,14 @@ export default function Register() {
 
         <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="space-y-1.5">
-            <label className="block text-sm font-black px-4 text-slate-400">{t("full_name")}</label>
+            <label className="block text-sm font-medium px-1 text-muted-foreground">{t("full_name")}</label>
             <div className="relative">
-              <UserCircle className="absolute right-5 top-1/2 -translate-y-1/2 h-6 w-6 text-slate-500" />
+              <UserCircle className="absolute right-5 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" aria-hidden="true" />
               <Input
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder={role === "professor" ? "الاسم الكامل للأستاذ" : t("full_name")}
-                className="min-h-[56px] text-base pr-12 rounded-xl font-bold bg-slate-900/60 border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-pink-500 focus:ring-2 focus:ring-pink-500/30 transition-all text-right"
+                className="min-h-[52px] text-base pr-12 rounded-xl border-border bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring text-right"
                 required
               />
             </div>
@@ -249,11 +251,11 @@ export default function Register() {
 
           {role === "student" ? (
             <div className="space-y-1.5">
-              <label className="block text-sm font-black px-4 text-slate-400">
+              <label className="block text-sm font-medium px-1 text-muted-foreground">
                 رقم القيد (8 أرقام بالضبط)
               </label>
               <div className="relative">
-                <User className="absolute right-5 top-1/2 -translate-y-1/2 h-6 w-6 text-slate-500" />
+                <User className="absolute right-5 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" aria-hidden="true" />
                 <Input
                   value={studentID}
                   onChange={(e) => setStudentID(normalizeStudentIdInput(e.target.value))}
@@ -262,7 +264,7 @@ export default function Register() {
                   pattern="\d{8}"
                   title="رقم القيد يجب أن يتكون من 8 أرقام بالضبط"
                   placeholder="01234567"
-                  className="min-h-[56px] text-base pr-12 rounded-xl font-bold bg-slate-900/60 border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-pink-500 focus:ring-2 focus:ring-pink-500/30 transition-all text-right"
+                  className="min-h-[52px] text-base pr-12 rounded-xl border-border bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring text-right"
                   required
                 />
               </div>
@@ -270,34 +272,34 @@ export default function Register() {
           ) : (
             <>
               <div className="space-y-1.5">
-                <label className="block text-sm font-black px-4 text-slate-400">
+                <label className="block text-sm font-medium px-1 text-muted-foreground">
                   معرّف الأستاذ (للدخول لاحقاً)
                 </label>
                 <div className="relative">
-                  <User className="absolute right-5 top-1/2 -translate-y-1/2 h-6 w-6 text-slate-500" />
+                  <User className="absolute right-5 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" aria-hidden="true" />
                   <Input
                     value={teacherUsername}
                     onChange={(e) => setTeacherUsername(e.target.value)}
                     placeholder="مثال: dr.ahmed"
                     dir="ltr"
-                    className="min-h-[56px] text-base px-4 rounded-xl font-bold bg-slate-900/60 border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-pink-500 focus:ring-2 focus:ring-pink-500/30 transition-all text-left"
+                    className="min-h-[52px] text-base px-4 rounded-xl border-border bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring text-left"
                     required
                   />
                 </div>
               </div>
 
               <div className="space-y-1.5 md:col-span-2">
-                <label className="block text-sm font-black px-4 text-slate-400">
+                <label className="block text-sm font-medium px-1 text-muted-foreground">
                   كود الدعوة من الإدارة (مطلوب لمرة واحدة عند التسجيل)
                 </label>
                 <div className="relative">
-                  <Shield className="absolute right-5 top-1/2 -translate-y-1/2 h-6 w-6 text-slate-500" />
+                  <Shield className="absolute right-5 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" aria-hidden="true" />
                   <Input
                     value={inviteCode}
                     onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
                     placeholder="PROF-XXXXX-XXXXX-XXXXX-XXXXX"
                     dir="ltr"
-                    className="min-h-[56px] text-base px-4 font-mono rounded-xl font-bold bg-slate-900/60 border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-pink-500 focus:ring-2 focus:ring-pink-500/30 transition-all text-left"
+                    className="min-h-[52px] text-base px-4 font-mono rounded-xl border-border bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring text-left"
                     required
                   />
                 </div>
@@ -306,29 +308,31 @@ export default function Register() {
           )}
 
           <div className="space-y-1.5">
-            <label className="block text-sm font-black px-4 text-slate-400">
+            <label className="block text-sm font-medium px-1 text-muted-foreground">
               {role === "professor" ? "البريد الإلكتروني (اختياري)" : "البريد الإلكتروني (لاستعادة كلمة المرور)"}
             </label>
             <div className="relative">
-              <Mail className="absolute right-5 top-1/2 -translate-y-1/2 h-6 w-6 text-slate-500" />
+              <Mail className="absolute right-5 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" aria-hidden="true" />
               <Input
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="example@gu.edu.ly"
-                className="min-h-[56px] text-base pr-12 rounded-xl font-bold bg-slate-900/60 border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-pink-500 focus:ring-2 focus:ring-pink-500/30 transition-all text-right"
+                className="min-h-[52px] text-base pr-12 rounded-xl border-border bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring text-right"
               />
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-sm font-black px-4 text-slate-400">{t("password")}</label>
+            <label className="block text-sm font-medium px-1 text-muted-foreground">{t("password")}</label>
             <div className="relative">
-              <Lock className="absolute right-5 top-1/2 -translate-y-1/2 h-6 w-6 text-slate-500" />
+              <Lock className="absolute right-5 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" aria-hidden="true" />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-pink-500 transition-colors focus:outline-none"
+                aria-label={showPassword ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"}
+                aria-pressed={showPassword}
+                className="absolute left-5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {showPassword ? <EyeOff className="h-6 w-6" /> : <Eye className="h-6 w-6" />}
               </button>
@@ -338,7 +342,7 @@ export default function Register() {
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="8 أحرف على الأقل"
                 minLength={8}
-                className="min-h-[56px] text-base pr-14 pl-14 rounded-xl font-bold bg-slate-900/60 border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-pink-500 focus:ring-2 focus:ring-pink-500/30 transition-all text-right"
+                className="min-h-[52px] text-base pr-14 pl-14 rounded-xl border-border bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring text-right"
                 required
               />
             </div>
@@ -347,7 +351,7 @@ export default function Register() {
           <button
             type="submit"
             disabled={isPending}
-            className="md:col-span-2 w-full min-h-[56px] min-touch-target mt-2 rounded-xl text-lg font-semibold text-white bg-pink-600 hover:bg-pink-500 shadow-[0_0_20px_rgba(219,39,119,0.35)] transition-all duration-200 disabled:opacity-50"
+            className="md:col-span-2 w-full min-h-[52px] min-touch-target mt-2 rounded-xl font-semibold text-primary-foreground bg-primary hover:bg-primary/90 disabled:opacity-50"
           >
             {isPending ? (
               <Loader2 className="animate-spin mx-auto" />
@@ -367,7 +371,7 @@ export default function Register() {
                 onClick={() => {
                   window.location.href = `${API_BASE}/api/auth/google/start?mode=register`;
                 }}
-                className="w-full min-h-[52px] rounded-xl font-bold bg-slate-900/70 border-slate-700 text-slate-100 hover:bg-slate-800"
+                className="w-full min-h-[52px] rounded-xl border-border bg-background font-medium text-foreground hover:bg-muted"
               >
                 التسجيل بحساب Google (للطلبة فقط)
               </Button>
@@ -375,11 +379,11 @@ export default function Register() {
           )}
 
           <div className="md:col-span-2 text-center pt-6 border-t border-white/5 mt-2">
-            <p className="text-sm mb-3 font-medium text-slate-400">لديك حساب بالفعل؟</p>
+            <p className="text-sm mb-3 font-medium text-muted-foreground">لديك حساب بالفعل؟</p>
             <Button
               variant="link"
               onClick={() => navigate(role === "professor" ? "/login?mode=professor" : "/login")}
-              className="font-bold hover:underline min-touch-target inline-flex items-center justify-center p-0 h-auto text-lg text-pink-500"
+              className="font-bold hover:underline min-touch-target inline-flex items-center justify-center p-0 h-auto text-lg text-primary"
             >
               تسجيل الدخول
             </Button>

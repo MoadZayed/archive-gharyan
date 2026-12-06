@@ -81,7 +81,7 @@ export default function FilePreviewModal({ isOpen, onClose, file, onDownload }: 
         <ShadcnDialogHeader className="p-6 border-b shrink-0">
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-4 overflow-hidden">
-              <div className="p-3 rounded-2xl shrink-0" style={{ backgroundColor: 'rgba(233,30,99,0.1)', color: 'var(--accent-primary)' }}>
+              <div className="p-3 rounded-2xl shrink-0 bg-muted text-primary">
                 <Eye size={24} />
               </div>
               <ShadcnDialogTitle className="text-xl font-black truncate">

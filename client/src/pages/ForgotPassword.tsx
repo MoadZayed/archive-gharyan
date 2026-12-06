@@ -79,12 +79,12 @@ export default function ForgotPassword() {
         </div>
 
         <Card
-          className="backdrop-blur-3xl border shadow-[0_20px_50px_rgba(233,30,99,0.15)] rounded-[3rem] overflow-hidden"
+          className="backdrop-blur-3xl border shadow-[0_20px_50px_rgba(66,109,114,0.15)] rounded-[3rem] overflow-hidden"
           style={{ backgroundColor: "var(--bg-cards)", borderColor: "var(--border-pink)" }}
         >
           <CardHeader className="p-8 text-center pb-2">
             <div
-              className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center mb-4 shadow-[0_10px_30px_rgba(233,30,99,0.3)]"
+              className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center mb-4 shadow-[0_10px_30px_rgba(66,109,114,0.3)]"
               style={{ background: "var(--button-gradient)", color: "white" }}
             >
               <KeyRound size={28} />
@@ -181,7 +181,7 @@ export default function ForgotPassword() {
                   <Button
                     type="submit"
                     disabled={isPending}
-                    className="w-full h-14 rounded-2xl font-black text-lg gap-3 transition-all border-none shadow-[0_10px_30px_rgba(233,30,99,0.3)]"
+                    className="w-full h-14 rounded-2xl font-black text-lg gap-3 transition-all border-none shadow-[0_10px_30px_rgba(66,109,114,0.3)]"
                     style={{ background: "var(--button-gradient)", color: "white" }}
                   >
                     {isPending ? (

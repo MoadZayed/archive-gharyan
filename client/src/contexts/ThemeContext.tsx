@@ -14,6 +14,7 @@ interface ThemeContextType {
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
+const MODE_STORAGE_KEY = "gita-mode-v2";
 
 interface ThemeProviderProps {
   children: React.ReactNode;
@@ -23,7 +24,7 @@ interface ThemeProviderProps {
 
 export const ThemeProvider: React.FC<ThemeProviderProps> = ({
   children,
-  defaultTheme = "dark",
+  defaultTheme = "light",
 }) => {
   const [gender, setGenderState] = useState<GenderTheme>(() => {
     const saved = localStorage.getItem("gita-gender");
@@ -32,7 +33,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
   });
 
   const [mode, setModeState] = useState<ModeTheme>(() => {
-    const saved = localStorage.getItem("gita-mode");
+    const saved = localStorage.getItem(MODE_STORAGE_KEY);
     if (saved === "dark" || saved === "light") return saved;
     return defaultTheme;
   });
@@ -43,8 +44,9 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
   }, [gender]);
 
   useEffect(() => {
-    localStorage.setItem("gita-mode", mode);
+    localStorage.setItem(MODE_STORAGE_KEY, mode);
     document.documentElement.setAttribute("data-mode", mode);
+    document.documentElement.style.colorScheme = mode;
   }, [mode]);
 
   const setGender = (newGender: GenderTheme) => {

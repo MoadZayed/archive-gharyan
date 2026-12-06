@@ -25,6 +25,7 @@ export const DUMMY_BCRYPT_HASH = bcryptjs.hashSync("gita-dummy-timing-equalizer-
 export interface Admin2FAStateStore {
   getLastAcceptedTimeStep: () => Promise<number>;
   setLastAcceptedTimeStep: (timeStep: number) => Promise<void>;
+  claimTimeStep?: (timeStep: number) => Promise<boolean>;
   isBackupCodeUsed: (codeHash: string) => Promise<boolean>;
   markBackupCodeUsed: (codeHash: string) => Promise<boolean>;
 }
@@ -34,6 +35,7 @@ async function getDefaultAdmin2FAStateStore(): Promise<Admin2FAStateStore> {
   return {
     getLastAcceptedTimeStep: db.getAdminLastAcceptedTotpTimeStep,
     setLastAcceptedTimeStep: db.setAdminLastAcceptedTotpTimeStep,
+    claimTimeStep: db.claimAdminTotpTimeStepAtomically,
     isBackupCodeUsed: db.isAdminBackupCodeUsed,
     markBackupCodeUsed: db.markAdminBackupCodeUsed,
   };
@@ -276,8 +278,17 @@ export async function verifyAdminTotpOrBackupCode(
   }
 
   if (totpMatched) {
-    if (shouldCommit && matchedTimeStep > lastAcceptedTimeStep) {
-      await store.setLastAcceptedTimeStep(matchedTimeStep);
+    if (shouldCommit) {
+      if (store.claimTimeStep) {
+        const claimed = await store.claimTimeStep(matchedTimeStep);
+        if (!claimed) {
+          return false;
+        }
+      } else if (matchedTimeStep > lastAcceptedTimeStep) {
+        await store.setLastAcceptedTimeStep(matchedTimeStep);
+      } else {
+        return false;
+      }
     }
     return true;
   }

@@ -17,8 +17,8 @@ export default function Logo({ className = "", style }: { className?: string; st
     >
       <div className="relative">
         <Hexagon
-          className="w-10 h-10 text-pink-500 fill-pink-500/20 drop-shadow-[0_0_8px_rgba(236,72,153,0.3)]"
-          style={{ color: "var(--accent-primary)", fill: "rgba(233,30,99,0.2)" }}
+          className="w-10 h-10 text-primary fill-primary drop-shadow-[0_0_4px_rgba(66,109,114,0.12)]"
+          style={{ color: "var(--accent-primary)", fill: "rgba(66,109,114,0.2)" }}
         />
         <span className="absolute -top-1 -right-1" style={{ color: "var(--accent-secondary)" }}>
           <Sparkles size={12} />

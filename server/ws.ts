@@ -1,69 +1,99 @@
 import { createRequire } from "node:module";
-const require = createRequire(import.meta.url);
-const { WebSocketServer } = require('ws');
-import { verifyToken } from './auth';
+import { resolveRequestActor } from "./_core/procedures";
+import { isOriginAllowed } from "./_core/cors";
 
-const clients = new Map<number, any>();
+const require = createRequire(import.meta.url);
+const { WebSocketServer } = require("ws");
+
+const MAX_WS_PAYLOAD_BYTES = 64 * 1024; // 64 KB
+const MAX_SOCKETS_PER_USER = 5;
+
+type ClientEntry = { ws: any; collegeId: number };
+const clients = new Map<number, Set<ClientEntry>>();
 
 export function setupWebSocket(server: any) {
-  const wss = new WebSocketServer({ server });
+  const wss = new WebSocketServer({ server, maxPayload: MAX_WS_PAYLOAD_BYTES });
 
-  wss.on('connection', (ws: any, req: any) => {
-    // Extract token from cookie or header
-    let token = '';
-    const cookieHeader = req.headers.cookie;
-    if (cookieHeader) {
-      const match = cookieHeader.match(/(?:^|;\s*)auth_token=([^;]*)/);
-      if (match) token = match[1];
-    }
-    
-    if (!token && req.url?.includes('token=')) {
-      const params = new URLSearchParams(req.url.split('?')[1]);
-      token = params.get('token') || '';
-    }
+  wss.on("connection", async (ws: any, req: any) => {
+    try {
+      const origin = req.headers?.origin;
+      if (origin && !isOriginAllowed(origin)) {
+        ws.close(1008, "Origin not allowed");
+        return;
+      }
 
-    if (!token) {
+      // Allow token via Authorization header, auth_token cookie, or ?token= fallback
+      if (!req.headers?.authorization && !req.headers?.cookie?.includes("auth_token=") && req.url?.includes("token=")) {
+        const params = new URLSearchParams(req.url.split("?")[1]);
+        const queryToken = params.get("token");
+        if (queryToken) {
+          req.headers = { ...req.headers, authorization: `Bearer ${queryToken}` };
+        }
+      }
+
+      const actor = await resolveRequestActor(req);
+      if (!actor || typeof actor.studentDbId !== "number" || actor.studentDbId <= 0) {
+        ws.close(1008, "Unauthorized");
+        return;
+      }
+
+      const studentId = actor.studentDbId;
+      let sockets = clients.get(studentId);
+      if (!sockets) {
+        sockets = new Set();
+        clients.set(studentId, sockets);
+      }
+      if (sockets.size >= MAX_SOCKETS_PER_USER) {
+        const oldest = sockets.values().next().value;
+        if (oldest) {
+          sockets.delete(oldest);
+          try { oldest.ws.close(1000, "Connection limit exceeded"); } catch {}
+        }
+      }
+      const entry: ClientEntry = { ws, collegeId: actor.collegeId };
+      sockets.add(entry);
+
+      ws.on("close", () => {
+        const set = clients.get(studentId);
+        if (set) {
+          set.delete(entry);
+          if (set.size === 0) clients.delete(studentId);
+        }
+      });
+
+      // Ping/Pong
+      ws.on("message", (msg: any) => {
+        if (msg.toString() === "ping") {
+          ws.send("pong");
+        }
+      });
+    } catch {
       ws.close(1008, "Unauthorized");
-      return;
     }
-
-    const decoded = verifyToken(token);
-    if (!decoded || typeof decoded.studentDbId !== 'number') {
-      ws.close(1008, "Invalid Token");
-      return;
-    }
-
-    const studentId = decoded.studentDbId;
-    clients.set(studentId, ws);
-
-    ws.on('close', () => {
-      if (clients.get(studentId) === ws) {
-        clients.delete(studentId);
-      }
-    });
-
-    // Ping/Pong
-    ws.on('message', (msg: any) => {
-      if (msg.toString() === 'ping') {
-        ws.send('pong');
-      }
-    });
   });
 
   return {
     sendNotification: (studentId: number, data: any) => {
-      const ws = clients.get(studentId);
-      if (ws && ws.readyState === 1) { // 1 is WebSocket.OPEN
-        ws.send(JSON.stringify(data));
+      const sockets = clients.get(studentId);
+      if (!sockets) return;
+      const payload = JSON.stringify(data);
+      for (const entry of sockets) {
+        if (entry.ws.readyState === 1) {
+          entry.ws.send(payload);
+        }
       }
     },
-    broadcast: (data: any) => {
-      clients.forEach(ws => {
-        if (ws.readyState === 1) { // 1 is WebSocket.OPEN
-          ws.send(JSON.stringify(data));
+    broadcast: (data: any, collegeId?: number) => {
+      const payload = JSON.stringify(data);
+      clients.forEach((sockets) => {
+        for (const entry of sockets) {
+          if (collegeId !== undefined && entry.collegeId !== collegeId) continue;
+          if (entry.ws.readyState === 1) {
+            entry.ws.send(payload);
+          }
         }
       });
-    }
+    },
   };
 }
 

@@ -1,5 +1,6 @@
 import { router } from "../_core/trpc";
-import { studentProcedure } from "../_core/procedures";
+import { studentProcedure, evaluateFileRestorePolicy } from "../_core/procedures";
+import { getDb, deleteAcademicFile, restoreAcademicFile } from "../db";
 
 const professorProcedure = studentProcedure.use(async ({ ctx, next }) => {
   if (ctx.student.role !== 'professor') {
@@ -9,9 +10,11 @@ const professorProcedure = studentProcedure.use(async ({ ctx, next }) => {
 });
 import { z } from "zod";
 import { students, academicFiles } from "../../drizzle/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, isNull } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { PROFESSORS } from "../../client/src/constants/academicData";
+import { permanentlyDeleteAcademicFile } from "../_core/fileStorageCleanup";
+import { serverCache } from "../cache";
 
 export const professorRouter = router({
   completeOnboarding: professorProcedure
@@ -84,12 +87,15 @@ export const professorRouter = router({
 
   getStats: professorProcedure
     .query(async ({ ctx }) => {
-      const files = await ctx.db.query.academicFiles.findMany({
-        where: and(
+      const db = ctx.db ?? (await getDb());
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const files = await db.select({ status: academicFiles.status })
+        .from(academicFiles)
+        .where(and(
           eq(academicFiles.uploadedByStudentID, ctx.student.studentDbId),
-          eq(academicFiles.source, 'professor')
-        )
-      });
+          eq(academicFiles.source, 'professor'),
+          isNull(academicFiles.deletedAt)
+        ));
 
       const total = files.length;
       const pending = files.filter(f => f.status === 'pending').length;
@@ -100,9 +106,11 @@ export const professorRouter = router({
     }),
 
   deleteMyFile: professorProcedure
-    .input(z.object({ fileId: z.number() }))
+    .input(z.object({ fileId: z.number().int().positive() }))
     .mutation(async ({ ctx, input }) => {
-      const file = await ctx.db.query.academicFiles.findFirst({
+      const db = ctx.db ?? (await getDb());
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const file = await db.query.academicFiles.findFirst({
         where: and(
           eq(academicFiles.id, input.fileId),
           eq(academicFiles.uploadedByStudentID, ctx.student.studentDbId),
@@ -112,11 +120,75 @@ export const professorRouter = router({
 
       if (!file) throw new TRPCError({ code: "NOT_FOUND", message: "الملف غير موجود" });
 
-      // Soft delete using status (or deletedAt if we use deletedAt)
-      await ctx.db.update(academicFiles)
-        .set({ deletedAt: new Date(), status: 'rejected' }) // marking rejected or handled by admin
-        .where(eq(academicFiles.id, input.fileId));
+      // Never allow overwriting admin/moderator/legacy soft-delete provenance
+      if (file.deletedAt) {
+        if (file.deletedByRole !== "professor") {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "هذا الملف تم إخفاؤه من قبل الإدارة أو المشرفين ولا يمكن تعديل حالة إخفائه",
+          });
+        }
+        return { success: true };
+      }
+
+      await deleteAcademicFile(input.fileId, {
+        deletedBy: ctx.student.studentDbId,
+        deletedByRole: "professor",
+      });
+      serverCache.clear();
 
       return { success: true };
-    })
+    }),
+
+  restoreMyFile: professorProcedure
+    .input(z.object({ fileId: z.number().int().positive() }))
+    .mutation(async ({ ctx, input }) => {
+      const db = ctx.db ?? (await getDb());
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const file = await db.query.academicFiles.findFirst({
+        where: and(
+          eq(academicFiles.id, input.fileId),
+          eq(academicFiles.uploadedByStudentID, ctx.student.studentDbId),
+          eq(academicFiles.source, 'professor')
+        )
+      });
+
+      if (!file) throw new TRPCError({ code: "NOT_FOUND", message: "الملف غير موجود" });
+
+      const policy = evaluateFileRestorePolicy(file, ctx.student);
+      if (!policy.allowed) {
+        throw new TRPCError({ code: policy.code, message: policy.message });
+      }
+
+      await restoreAcademicFile(input.fileId);
+      serverCache.clear();
+
+      return { success: true };
+    }),
+
+  hardDeleteMyFile: professorProcedure
+    .input(z.object({ fileId: z.number().int().positive() }))
+    .mutation(async ({ ctx, input }) => {
+      const db = ctx.db ?? (await getDb());
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const file = await db.query.academicFiles.findFirst({
+        where: and(
+          eq(academicFiles.id, input.fileId),
+          eq(academicFiles.uploadedByStudentID, ctx.student.studentDbId),
+          eq(academicFiles.source, 'professor')
+        )
+      });
+
+      if (!file) return { success: true, alreadyDeleted: true };
+
+      const result = await permanentlyDeleteAcademicFile(db, input.fileId);
+      if (!result.success) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: result.error || "تعذّر حذف الملف نهائياً من التخزين، يرجى المحاولة مرة أخرى.",
+        });
+      }
+
+      return { success: true, alreadyDeleted: Boolean(result.alreadyDeleted) };
+    }),
 });
