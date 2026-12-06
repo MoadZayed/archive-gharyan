@@ -4,10 +4,15 @@ import { TRPCError } from "@trpc/server";
 import { getDb } from "../db";
 import { collections, collectionItems, academicFiles, students } from "../../drizzle/schema";
 import { eq, and, desc, isNull } from "drizzle-orm";
-import { studentProcedure, evaluateFileAccess } from "../_core/procedures";
+import { studentProcedure, evaluateFileAccess, assertNotProfessorRole } from "../_core/procedures";
+
+const nonProfStudentProcedure = studentProcedure.use(async ({ ctx, next }) => {
+  assertNotProfessorRole(ctx.student);
+  return next();
+});
 
 export const collectionsRouter = router({
-  create: studentProcedure
+  create: nonProfStudentProcedure
     .input(z.object({ name: z.string().min(1), description: z.string().optional(), isPublic: z.boolean().default(false) }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -21,7 +26,7 @@ export const collectionsRouter = router({
       return { success: true, collectionId: result.insertId };
     }),
 
-  update: studentProcedure
+  update: nonProfStudentProcedure
     .input(z.object({ id: z.number(), name: z.string().optional(), description: z.string().optional(), isPublic: z.boolean().optional() }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -42,7 +47,7 @@ export const collectionsRouter = router({
       return { success: true };
     }),
 
-  delete: studentProcedure
+  delete: nonProfStudentProcedure
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -56,7 +61,7 @@ export const collectionsRouter = router({
       return { success: true };
     }),
 
-  addFile: studentProcedure
+  addFile: nonProfStudentProcedure
     .input(z.object({ collectionId: z.number(), fileId: z.number() }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -84,7 +89,7 @@ export const collectionsRouter = router({
       return { success: true };
     }),
 
-  removeFile: studentProcedure
+  removeFile: nonProfStudentProcedure
     .input(z.object({ collectionId: z.number(), fileId: z.number() }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -100,7 +105,7 @@ export const collectionsRouter = router({
       return { success: true };
     }),
 
-  list: studentProcedure.query(async ({ ctx }) => {
+  list: nonProfStudentProcedure.query(async ({ ctx }) => {
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
     const cols = await db.select().from(collections)
@@ -109,7 +114,7 @@ export const collectionsRouter = router({
     return cols;
   }),
 
-  getById: studentProcedure
+  getById: nonProfStudentProcedure
     .input(z.object({ id: z.number() }))
     .query(async ({ input, ctx }) => {
       const db = await getDb();

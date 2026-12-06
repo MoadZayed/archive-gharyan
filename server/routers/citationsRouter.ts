@@ -4,7 +4,12 @@ import { TRPCError } from "@trpc/server";
 import { getDb } from "../db";
 import { citations, academicFiles } from "../../drizzle/schema";
 import { eq, desc, and } from "drizzle-orm";
-import { verifiedProcedure, evaluateFileAccess } from "../_core/procedures";
+import { verifiedProcedure, evaluateFileAccess, assertNotProfessorRole } from "../_core/procedures";
+
+const nonProfVerifiedProcedure = verifiedProcedure.use(async ({ ctx, next }) => {
+  assertNotProfessorRole(ctx.student);
+  return next();
+});
 
 const citationFileInput = z.object({
   citingFileId: z.number().int().positive(),
@@ -34,7 +39,7 @@ const safeFileColumns = {
 };
 
 export const citationsRouter = router({
-  add: verifiedProcedure
+  add: nonProfVerifiedProcedure
     .input(citationFileInput)
     .mutation(async ({ input, ctx }) => {
       if (input.citingFileId === input.citedFileId) {
@@ -89,7 +94,7 @@ export const citationsRouter = router({
       return { success: true };
     }),
 
-  listByFile: verifiedProcedure
+  listByFile: nonProfVerifiedProcedure
     .input(z.object({
       fileId: z.number().int().positive(),
       type: z.enum(["citing", "cited"]).default("cited"),

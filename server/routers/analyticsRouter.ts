@@ -4,12 +4,13 @@ import { TRPCError } from "@trpc/server";
 import { getDb } from "../db";
 import { academicFiles, students, reviews, citations } from "../../drizzle/schema";
 import { eq, sql, and, isNull } from "drizzle-orm";
-import { studentProcedure, evaluateFileAccess } from "../_core/procedures";
+import { studentProcedure, evaluateFileAccess, assertNotProfessorRole } from "../_core/procedures";
 
 export const analyticsRouter = router({
   getFileStats: studentProcedure
     .input(z.object({ fileId: z.number() }))
     .query(async ({ ctx, input }) => {
+      assertNotProfessorRole(ctx.student);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 

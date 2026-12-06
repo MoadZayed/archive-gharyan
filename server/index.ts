@@ -15,7 +15,11 @@ import * as db from "./db";
 import { startAIWorker } from "./worker";
 import { storageGetSignedUrl, storageHeadObject } from "./storage";
 import { isOriginAllowed } from "./_core/cors";
-import { resolveRequestActor, evaluateFileAccessForRequest } from "./_core/procedures";
+import {
+  resolveRequestActor,
+  evaluateFileAccessForRequest,
+  evaluatePublicFilesRssAccess,
+} from "./_core/procedures";
 import { buildHealthzPayload, evaluateReadyz } from "./_core/health";
 import { getRobotsDirectiveForPath } from "../shared/robotsPolicy";
 
@@ -163,12 +167,24 @@ async function startServer() {
           return;
         }
 
+        if ((file as any).kind === "video") {
+          sendDownloadError(400, "هذا المحتوى عبارة عن محاضرة مرئية يُشاهد من داخل المنصة.");
+          return;
+        }
+
+        const recordDownloadActivity = () => {
+          db.incrementFileDownloads(fileId).catch(() => {});
+          if (actor && typeof actor.studentDbId === "number" && actor.studentDbId > 0 && actor.role !== "professor") {
+            db.recordUserFileDownload(actor.studentDbId, fileId).catch(() => {});
+          }
+        };
+
         // Try B2 Cloud first if fileKey exists
         if (file.fileKey && !file.fileKey.startsWith("http")) {
            try {
               const head = await storageHeadObject(file.fileKey);
               if (head.exists) {
-                 db.incrementFileDownloads(fileId).catch(() => {});
+                 recordDownloadActivity();
                  const signedUrl = await storageGetSignedUrl(file.fileKey);
                  res.redirect(302, signedUrl);
                  return;
@@ -186,7 +202,7 @@ async function startServer() {
         } else if (file.fileKey && !file.fileKey.startsWith("http")) {
           filePath = path.resolve(UPLOAD_DIR, file.fileKey);
         } else {
-          db.incrementFileDownloads(fileId).catch(() => {});
+          recordDownloadActivity();
           res.redirect(302, file.fileUrl);
           return;
         }
@@ -203,7 +219,7 @@ async function startServer() {
           return;
         }
 
-        db.incrementFileDownloads(fileId).catch(() => {});
+        recordDownloadActivity();
 
         // Serve file directly from local storage
         res.download(filePath, file.fileName, (err) => {
@@ -220,55 +236,10 @@ async function startServer() {
       }
     });
 
-    // ✅ RSS Feed Route (strictly public + approved + non-deleted files only)
-    app.get("/api/rss/public-files", async (req, res) => {
-      try {
-        const { academicFiles } = require("../drizzle/schema");
-        const { desc, eq, and, isNull } = require("drizzle-orm");
-        const dbInstance = await db.getDb();
-        if (!dbInstance) {
-          res.status(503).send("Service Unavailable");
-          return;
-        }
-        const files = await dbInstance.select().from(academicFiles)
-          .where(and(
-            eq(academicFiles.status, "approved"),
-            eq(academicFiles.isApproved, true),
-            eq(academicFiles.visibility, "public"),
-            isNull(academicFiles.deletedAt)
-          ))
-          .orderBy(desc(academicFiles.createdAt))
-          .limit(20);
-
-        const baseUrl = (process.env.FRONTEND_URL || "https://gita.example.com").replace(/\/+$/, "");
-        let rss = `<?xml version="1.0" encoding="UTF-8" ?>
-<rss version="2.0">
-<channel>
-  <title>GITA Academic Archive - أحدث الملفات</title>
-  <link>${baseUrl}</link>
-  <description>أحدث الملفات الأكاديمية المضافة إلى الأرشيف</description>`;
-        
-        files.forEach((f: any) => {
-          rss += `
-  <item>
-    <title><![CDATA[${escapeCdata(String(f.title || f.fileName || ""))}]]></title>
-    <link>${baseUrl}/files/${f.id}</link>
-    <description><![CDATA[${escapeCdata(String(f.abstract || f.description || ""))}]]></description>
-    <pubDate>${new Date(f.createdAt).toUTCString()}</pubDate>
-    <guid>${f.id}</guid>
-  </item>`;
-        });
-        
-        rss += `
-</channel>
-</rss>`;
-        
-        res.set("Content-Type", "application/rss+xml");
-        res.send(rss);
-      } catch (err) {
-        console.error("❌ [RSS Error]:", err);
-        res.status(500).send("Internal Server Error");
-      }
+    // ✅ RSS Feed Route — Permanently closed (`410 Gone`) to prevent unauthenticated / cross-role metadata scraping
+    app.get("/api/rss/public-files", (_req, res) => {
+      const decision = evaluatePublicFilesRssAccess();
+      res.status(decision.statusCode).json(decision.body);
     });
 
     // ✅ API Health & Readiness aliases (kept under /api/* for client/proxy checks)

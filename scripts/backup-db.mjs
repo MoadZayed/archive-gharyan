@@ -32,6 +32,7 @@ export const FK_ORDERED_TABLES = [
   "adminAuthState",
   // Tier 1: Tables referencing `students`
   "audit_log",
+  "professor_subjects",
   "academicFiles",
   "semesterVotes",
   "userCourses",
@@ -41,6 +42,7 @@ export const FK_ORDERED_TABLES = [
   "professorInviteCodes",
   // Tier 2: Tables referencing `academicFiles` / `collections` / `students`
   "takedown_requests",
+  "file_downloads",
   "fileVotes",
   "fileReports",
   "comments",

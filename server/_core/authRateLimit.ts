@@ -51,6 +51,8 @@ export const AUTH_ACTION_IP_MAX = 10;
 export const UPLOAD_INTENT_USER_MAX = 30;
 export const REPORT_FILE_USER_MAX = 15;
 export const TAKEDOWN_SUBMIT_IP_MAX = 5;
+export const PROFESSOR_PUBLISH_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+export const PROFESSOR_PUBLISH_HOURLY_MAX = 20;
 
 // Registration procedures (60 / 15 min per IP); legacy `auth.register` shares the exact same key as `auth.registerStudent`
 const REGISTER_IP_PROCEDURES = new Map<string, string>([
@@ -362,5 +364,17 @@ export function enforceProcedureRateLimit(
     if (bucket.count > TAKEDOWN_SUBMIT_IP_MAX) {
       throwRateLimitError(bucket.resetAt, now);
     }
+  }
+}
+
+/**
+ * Enforces the 20 items / hour publication cap per Professor (across files + YouTube videos).
+ */
+export function enforceProfessorHourlyPublishLimit(professorId: number): void {
+  const now = Date.now();
+  const key = `profPublish:user:${professorId}`;
+  const bucket = incrementBucket(buckets, key, now, PROFESSOR_PUBLISH_WINDOW_MS);
+  if (bucket.count > PROFESSOR_PUBLISH_HOURLY_MAX) {
+    throwRateLimitError(bucket.resetAt, now);
   }
 }

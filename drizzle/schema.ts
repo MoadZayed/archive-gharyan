@@ -157,6 +157,11 @@ export const academicFiles = mysqlTable("academicFiles", {
   parentFileId: int("parentFileId").references((): any => academicFiles.id, { onDelete: "set null" }),
   visibility: mysqlEnum("visibility", ["public", "unlisted", "private"]).default("public").notNull(),
   source: mysqlEnum("source", ["student", "professor"]).default("student").notNull(),
+  kind: mysqlEnum("kind", ["file", "video"]).default("file").notNull(),
+  youtubeId: varchar("youtubeId", { length: 16 }),
+  professorNote: varchar("professorNote", { length: 500 }),
+  professorNoteVersion: int("professorNoteVersion").default(0).notNull(),
+  uploaderRole: mysqlEnum("uploaderRole", ["student", "professor", "moderator", "admin"]).default("student").notNull(),
   aiProcessedAt: timestamp("aiProcessedAt"),
 }, (table) => ({
   courseCodeIdx: index("courseCode_idx").on(table.courseCode),
@@ -567,3 +572,38 @@ export const auditLog = mysqlTable("audit_log", {
 
 export type AuditLogEntry = typeof auditLog.$inferSelect;
 export type InsertAuditLogEntry = typeof auditLog.$inferInsert;
+
+/**
+ * Phase 2: Assigned subjects per professor (`professor_subjects`).
+ */
+export const professorSubjects = mysqlTable("professor_subjects", {
+  id: int("id").autoincrement().primaryKey(),
+  collegeId: int("collegeId").default(DEFAULT_COLLEGE_ID).notNull().references(() => colleges.id, { onDelete: "restrict" }),
+  professorId: int("professorId").notNull().references(() => students.id, { onDelete: "cascade" }),
+  subjectId: varchar("subjectId", { length: 255 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (table) => ({
+  profSubjectUq: uniqueIndex("professor_subjects_uq").on(table.collegeId, table.professorId, table.subjectId),
+  profIdx: index("professor_subjects_prof_idx").on(table.professorId),
+}));
+
+export type ProfessorSubjectRow = typeof professorSubjects.$inferSelect;
+export type InsertProfessorSubjectRow = typeof professorSubjects.$inferInsert;
+
+/**
+ * Phase 2: Per-user file/video download & seen professor-note tracker (`file_downloads`).
+ */
+export const fileDownloads = mysqlTable("file_downloads", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull().references(() => students.id, { onDelete: "cascade" }),
+  fileId: int("fileId").notNull().references(() => academicFiles.id, { onDelete: "cascade" }),
+  firstAt: timestamp("firstAt").defaultNow().notNull(),
+  lastAt: timestamp("lastAt").defaultNow().notNull(),
+  seenNoteVersion: int("seenNoteVersion").default(0).notNull(),
+}, (table) => ({
+  userFileUq: uniqueIndex("file_downloads_user_file_uq").on(table.userId, table.fileId),
+  fileIdx: index("file_downloads_file_idx").on(table.fileId),
+}));
+
+export type FileDownloadRow = typeof fileDownloads.$inferSelect;
+export type InsertFileDownloadRow = typeof fileDownloads.$inferInsert;

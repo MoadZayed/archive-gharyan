@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { router } from "../_core/trpc";
-import { studentProcedure, evaluateFileAccess } from "../_core/procedures";
-import { getDb, getStudentComments } from "../db.ts";
+import { studentProcedure, evaluateFileAccess, assertNotProfessorRole } from "../_core/procedures";
+import { getDb, getStudentComments, getAcademicFileById } from "../db.ts";
 import { comments, students, academicFiles, DEFAULT_COLLEGE_ID } from "../../drizzle/schema.ts";
 import { eq, and, desc, asc, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
@@ -22,6 +22,7 @@ export const commentsRouter = router({
   list: studentProcedure
     .input(z.object({ fileId: z.number() }))
     .query(async ({ ctx, input }) => {
+      assertNotProfessorRole(ctx.student);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "لا يوجد اتصال بقاعدة البيانات" });
 
@@ -80,6 +81,7 @@ export const commentsRouter = router({
   create: studentProcedure
     .input(z.object({ fileId: z.number(), content: z.string().trim().min(1, "التعليق لا يمكن أن يكون فارغاً").max(500, "الحد الأقصى للتعليق 500 حرف") }))
     .mutation(async ({ ctx, input }) => {
+      assertNotProfessorRole(ctx.student);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -89,7 +91,9 @@ export const commentsRouter = router({
       }
 
       // Check file exists, is accessible, and is approved
-      const [file] = await db.select().from(academicFiles).where(eq(academicFiles.id, input.fileId));
+      const file =
+        (await getAcademicFileById(input.fileId)) ??
+        (await db.select().from(academicFiles).where(eq(academicFiles.id, input.fileId)))[0];
       if (!file) throw new TRPCError({ code: "NOT_FOUND", message: "الملف غير موجود" });
       const access = evaluateFileAccess(file, ctx.student);
       if (!access.allowed) {
@@ -97,6 +101,9 @@ export const commentsRouter = router({
       }
       if (!file.isApproved && file.status !== "approved") {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن التعليق على ملف غير معتمد بعد" });
+      }
+      if (file.source === "professor" || (file as any).uploaderRole === "professor") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "التعليقات والردود مغلقة على محتوى الأستاذ" });
       }
 
       if (
@@ -121,6 +128,7 @@ export const commentsRouter = router({
   reply: studentProcedure
     .input(z.object({ commentId: z.number(), content: z.string().trim().min(1, "الرد لا يمكن أن يكون فارغاً").max(500, "الحد الأقصى للرد 500 حرف") }))
     .mutation(async ({ ctx, input }) => {
+      assertNotProfessorRole(ctx.student);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -137,9 +145,14 @@ export const commentsRouter = router({
       if (!parentComment) throw new TRPCError({ code: "NOT_FOUND", message: "التعليق غير موجود" });
 
       // Check if user is uploader of the file
-      const [file] = await db.select().from(academicFiles).where(eq(academicFiles.id, parentComment.fileId));
+      const file =
+        (await getAcademicFileById(parentComment.fileId)) ??
+        (await db.select().from(academicFiles).where(eq(academicFiles.id, parentComment.fileId)))[0];
       if (!file || file.uploadedByStudentID !== id) {
         throw new TRPCError({ code: "FORBIDDEN", message: "فقط صاحب الملف يمكنه الرد على التعليقات" });
+      }
+      if (file.source === "professor" || (file as any).uploaderRole === "professor") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "التعليقات والردود مغلقة على محتوى الأستاذ" });
       }
 
       await db.insert(comments).values({
@@ -155,6 +168,7 @@ export const commentsRouter = router({
   delete: studentProcedure
     .input(z.object({ commentId: z.number() }))
     .mutation(async ({ ctx, input }) => {
+      assertNotProfessorRole(ctx.student);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -189,6 +203,7 @@ export const commentsRouter = router({
     }),
 
   myComments: studentProcedure.query(async ({ ctx }) => {
+    assertNotProfessorRole(ctx.student);
     const list = await getStudentComments(ctx.student.studentDbId as number);
     return list.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() }));
   }),

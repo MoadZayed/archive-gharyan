@@ -95,6 +95,7 @@
    5. `drizzle/migrations/0014_deletion_source_and_file_reports.sql` — تتبّع مصدر الإخفاء وجدول `fileReports`.
    6. `drizzle/migrations/0015_phase0_settings_and_takedowns.sql` — جدول إعدادات الامتحانات `app_settings` وجدول طلبات الإزالة `takedown_requests`.
    7. `drizzle/migrations/0016_phase1_audit_trusted_reports.sql` — جدول سجل التدقيق `audit_log`، وأعمدة الرافع الموثوق، وأسباب البلاغ المهيكلة.
+   8. `drizzle/migrations/0017_phase2_professor_portal.sql` — بوابة الأستاذ أحادية الاتجاه: أعمدة الفيديو ورسائل الأستاذ على `academicFiles`، وجدول مواد الأستاذ `professor_subjects`، وجدول تتبّع التنزيلات `file_downloads`.
 
 2. **الخطوة أ — التطبيق على قاعدة Staging أولاً:**
    - خذ نسخة احتياطية فورية قبل أي تغيير.

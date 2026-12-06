@@ -41,8 +41,11 @@ import {
   MessageCircle,
   Share2,
   Eye,
+  GraduationCap,
   Menu,
+  Play,
   RefreshCw,
+  Video,
 } from "lucide-react";
 import Footer from "@/components/Footer";
 import {
@@ -70,6 +73,7 @@ import Navbar from "@/components/Navbar";
 import EmptyState from "@/components/EmptyState";
 import FilePreviewModal from "@/components/FilePreviewModal";
 import ReportFileDialog from "@/components/ReportFileDialog";
+import ProfessorNoteModal from "@/components/ProfessorNoteModal";
 import {
   Tooltip,
   TooltipContent,
@@ -148,6 +152,12 @@ export default function Files() {
   const [previewFile, setPreviewFile] = useState<any | null>(null);
   const [fileDetailsToShow, setFileDetailsToShow] = useState<any>(null);
   const [fileToReport, setFileToReport] = useState<{ id: number; fileName?: string; subject?: string } | null>(null);
+  const [notePopup, setNotePopup] = useState<{
+    fileId: number;
+    doctorBadge: string | null;
+    note: string;
+    version: number;
+  } | null>(null);
   const sharedFileViewed = useRef<number | null>(null);
 
   const activeFilterCount = useMemo(() => {
@@ -521,8 +531,46 @@ export default function Files() {
     return () => clearTimeout(handler);
   }, [searchInput]);
 
-  // Immediate click response — zero animation delay before triggering download
-  const handleDownload = (fileId: number, fileName: string) => {
+  // Immediate click response — handles video facade & professor note versioning
+  const downloadFileMutation = trpc.files.download.useMutation();
+  const handleDownload = async (fileId: number, fileName: string, fileObj?: any) => {
+    if (fileObj?.kind === "video") {
+      setPreviewFile(fileObj);
+      incrementViewsMutation.mutate({ fileId });
+      return;
+    }
+
+    const isProfessorItem =
+      fileObj?.source === "professor" || fileObj?.uploaderRole === "professor";
+
+    if (isProfessorItem) {
+      try {
+        const res = await downloadFileMutation.mutateAsync({ fileId });
+        if (res.shouldShowProfessorNote && res.professorNote) {
+          setNotePopup({
+            fileId,
+            doctorBadge:
+              res.doctorDisplayBadge ||
+              fileObj?.doctorDisplayBadge ||
+              "د. أستاذ المادة",
+            note: res.professorNote,
+            version: res.professorNoteVersion,
+          });
+        }
+        const link = document.createElement("a");
+        link.href = res.url;
+        link.rel = "noreferrer";
+        link.setAttribute("download", res.fileName || fileName);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        toast.success("بدء التحميل...");
+      } catch (err: any) {
+        toast.error(formatArabicError(err, "تعذّر تجهيز رابط التحميل حالياً."));
+      }
+      return;
+    }
+
     const url = buildApiUrl(`/api/files/download/${fileId}`);
 
     const link = document.createElement("a");
@@ -1389,17 +1437,37 @@ export default function Files() {
                           </div>
                         )}
 
-                        {file.source === "professor" && (
+                        {(file.source === "professor" || file.uploaderRole === "professor") && (
                           <div
-                            className="mt-1"
+                            className="mt-1 flex flex-wrap items-center gap-1.5"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <div
-                              className="px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20 text-xs font-bold flex items-center gap-1"
-                              title="تم رفع هذا الملف بواسطة أستاذ المادة"
+                              className="px-2.5 py-1 rounded-full border text-xs font-black flex items-center gap-1"
+                              style={{
+                                backgroundColor: "var(--bg-secondary)",
+                                borderColor: "var(--border-pink)",
+                                color: "var(--accent-primary)",
+                              }}
+                              title="محتوى منشور من أستاذ المادة"
                             >
-                              ملف رسمي
+                              <GraduationCap className="w-3.5 h-3.5" />
+                              {file.doctorDisplayBadge ||
+                                (file.doctorName ? `د. ${file.doctorName}` : "د. أستاذ المادة")}
                             </div>
+                            {file.kind === "video" && (
+                              <div
+                                className="px-2 py-0.5 rounded-full border text-[11px] font-bold flex items-center gap-1"
+                                style={{
+                                  backgroundColor: "var(--bg-secondary)",
+                                  borderColor: "var(--border-pink)",
+                                  color: "var(--text-primary)",
+                                }}
+                              >
+                                <Video className="w-3 h-3" />
+                                فيديو
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1454,9 +1522,9 @@ export default function Files() {
                           </DropdownMenuTrigger>
                           <DropdownMenuContent
                             align="end"
-                            className="w-48"
+                            className="w-48 border"
                             style={{
-                              backgroundColor: "rgba(61,21,48,0.96)",
+                              backgroundColor: "var(--bg-cards)",
                               backdropFilter: "blur(24px)",
                               borderColor: "var(--border-pink)",
                               color: "var(--text-primary)",
@@ -1563,10 +1631,12 @@ export default function Files() {
                           <Eye size={14} className="opacity-90" />
                           <span>{file.views || 0}</span>
                         </div>
-                        <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                          <MessageCircle size={14} className="opacity-90" />
-                          <span>{file.comments?.length || 0}</span>
-                        </div>
+                        {!(file.source === "professor" || file.uploaderRole === "professor") && (
+                          <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                            <MessageCircle size={14} className="opacity-90" />
+                            <span>{file.comments?.length || 0}</span>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -1582,7 +1652,7 @@ export default function Files() {
                           <TooltipTrigger asChild>
                             <button
                               type="button"
-                              aria-label="تحميل الملف"
+                              aria-label={file.kind === "video" ? "مشاهدة المحاضرة" : "تحميل الملف"}
                               className="size-12 min-h-12 min-w-12 rounded-full flex items-center justify-center transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 shadow-[0_4px_10px_rgba(0,0,0,0.1)]"
                               style={{
                                 backgroundColor: "var(--glass-white)",
@@ -1590,14 +1660,14 @@ export default function Files() {
                               }}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleDownload(file.id, file.fileName);
+                                void handleDownload(file.id, file.fileName, file);
                               }}
                             >
-                              <Download size={18} />
+                              {file.kind === "video" ? <Play size={18} /> : <Download size={18} />}
                             </button>
                           </TooltipTrigger>
                           <TooltipContent className="border-border bg-popover text-popover-foreground shadow-md text-xs">
-                            تحميل
+                            {file.kind === "video" ? "مشاهدة" : "تحميل"}
                           </TooltipContent>
                         </Tooltip>
                       </TooltipProvider>
@@ -1639,31 +1709,33 @@ export default function Files() {
                         </Tooltip>
                       </TooltipProvider>
 
-                      <TooltipProvider>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <button
-                              type="button"
-                              aria-label="التعليقات"
-                              className="size-12 min-h-12 min-w-12 rounded-full flex items-center justify-center transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 shadow-[0_4px_10px_rgba(0,0,0,0.1)]"
-                              style={{
-                                backgroundColor: "var(--glass-white)",
-                                color: "var(--text-primary)",
-                              }}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setPreviewFile(file);
-                                incrementViewsMutation.mutate({ fileId: file.id });
-                              }}
-                            >
-                              <MessageCircle size={18} />
-                            </button>
-                          </TooltipTrigger>
-                          <TooltipContent className="border-border bg-popover text-popover-foreground shadow-md text-xs">
-                            التعليقات
-                          </TooltipContent>
-                        </Tooltip>
-                      </TooltipProvider>
+                      {!(file.source === "professor" || file.uploaderRole === "professor") && (
+                        <TooltipProvider>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <button
+                                type="button"
+                                aria-label="التعليقات"
+                                className="size-12 min-h-12 min-w-12 rounded-full flex items-center justify-center transition-transform duration-150 active:scale-[0.98] motion-reduce:active:scale-100 shadow-[0_4px_10px_rgba(0,0,0,0.1)]"
+                                style={{
+                                  backgroundColor: "var(--glass-white)",
+                                  color: "var(--text-primary)",
+                                }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setPreviewFile(file);
+                                  incrementViewsMutation.mutate({ fileId: file.id });
+                                }}
+                              >
+                                <MessageCircle size={18} />
+                              </button>
+                            </TooltipTrigger>
+                            <TooltipContent className="border-border bg-popover text-popover-foreground shadow-md text-xs">
+                              التعليقات
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      )}
                     </div>
                   </>
                 );
@@ -2070,16 +2142,22 @@ export default function Files() {
             >
               المشاهدات: {fileDetailsToShow?.views || 0}
             </div>
-            <div
-              className="px-4 py-2 rounded-full text-sm font-black border"
-              style={{
-                backgroundColor: "var(--glass-white)",
-                borderColor: "var(--border-pink)",
-                color: "var(--text-primary)",
-              }}
-            >
-              المساهم: {fileDetailsToShow?.uploadedBy || "زميل"}
-            </div>
+            {(fileDetailsToShow?.source === "professor" ||
+              fileDetailsToShow?.uploaderRole === "professor") && (
+              <div
+                className="px-4 py-2 rounded-full text-sm font-black border"
+                style={{
+                  backgroundColor: "var(--bg-secondary)",
+                  borderColor: "var(--border-pink)",
+                  color: "var(--accent-primary)",
+                }}
+              >
+                {fileDetailsToShow?.doctorDisplayBadge ||
+                  (fileDetailsToShow?.doctorName
+                    ? `د. ${fileDetailsToShow.doctorName}`
+                    : "د. أستاذ المادة")}
+              </div>
+            )}
           </div>
 
           <DialogFooter className="mt-6">
@@ -2098,6 +2176,15 @@ export default function Files() {
         file={fileToReport}
         onClose={() => setFileToReport(null)}
         onReported={() => filesQuery.refetch()}
+      />
+
+      <ProfessorNoteModal
+        open={Boolean(notePopup)}
+        fileId={notePopup?.fileId ?? null}
+        doctorBadge={notePopup?.doctorBadge ?? null}
+        note={notePopup?.note ?? null}
+        version={notePopup?.version ?? 0}
+        onClose={() => setNotePopup(null)}
       />
     </div>
   );

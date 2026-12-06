@@ -122,6 +122,19 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
   // Block moderators from student pages
   if (user?.role === "moderator") return null;
 
+  // Block professors from student pages (and enforce onboarding gate synchronously)
+  if (user?.role === "professor") {
+    if (!user.professorOnboardingCompleted && location !== "/professor/onboarding") {
+      return null;
+    }
+    if (user.professorOnboardingCompleted && location === "/professor/onboarding") {
+      return null;
+    }
+    if (user.professorOnboardingCompleted && !location.startsWith("/professor")) {
+      return null;
+    }
+  }
+
   // Show pending-approval message instead of page content
   const registrationStatus = user ? (user as any).registrationStatus : null;
   // تم إزالة شاشة 'طلبك قيد المراجعة' للسماح للطلاب بالدخول مباشرة

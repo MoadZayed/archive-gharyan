@@ -406,6 +406,17 @@ export function evaluateFileAccess(
     return { allowed: true };
   }
 
+  // Phase 2 strict isolation: Professors may ONLY access their OWN files (`uploadedByStudentID === actor.studentDbId`).
+  // They are strictly blocked from reading, previewing, downloading, or interacting with any student file.
+  if (actor && actor.role === "professor" && actor.studentDbId !== file.uploadedByStudentID) {
+    return {
+      allowed: false,
+      status: 403,
+      code: "FORBIDDEN",
+      message: "حساب الأستاذ مخصص لإدارة منشوراته فقط ولا يمكنه الوصول إلى أرشيف الطلاب",
+    };
+  }
+
   // Strict multi-college isolation for authenticated non-admin users
   if (actor && actor.collegeId !== fileCollegeId) {
     return {
@@ -480,6 +491,35 @@ export function evaluateFileAccessForRequest(
     isModerator: false,
   };
   return evaluateFileAccess(file, scopedActor);
+}
+
+/**
+ * Throws `FORBIDDEN` if the authenticated caller is a `professor` account.
+ * Used across student-only archive browsing, search, leaderboard, comments, reviews, citations, and collections.
+ */
+export function assertNotProfessorRole(actor: { role?: string | null } | null | undefined): void {
+  if (actor && actor.role === "professor") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "حساب الأستاذ مخصص لبوابة النشر الأكاديمي الخاصة به فقط ولا يمكنه تصفح أرشيف الطلاب",
+    });
+  }
+}
+
+/**
+ * Phase 2 RSS policy: permanently closes `/api/rss/public-files` (`410 Gone`)
+ * so unauthenticated visitors/crawlers and professor accounts can never scrape student archive metadata.
+ */
+export function evaluatePublicFilesRssAccess(): {
+  statusCode: 410;
+  body: { error: string };
+} {
+  return {
+    statusCode: 410,
+    body: {
+      error: "تم إيقاف خلاصة RSS العامة لحماية خصوصية الأرشيف الأكاديمي.",
+    },
+  };
 }
 
 /**

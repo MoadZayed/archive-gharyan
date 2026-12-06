@@ -124,6 +124,19 @@ vi.mock("../db", async (importOriginal) => {
       return { items: slice, total: all.length };
     }),
     recordAuditLog: recordAudit,
+    syncProfessorSubjectsInDb: vi.fn(
+      async (professorId: number, _collegeId: number, subjects: string[]) => {
+        const normalized = Array.from(
+          new Set(subjects.map((s) => s.trim()).filter(Boolean))
+        );
+        const prof = mockStudents.get(professorId);
+        if (prof) {
+          prof.professorSubjects = JSON.stringify(normalized);
+          prof.professorOnboardingCompleted = normalized.length > 0;
+        }
+        return normalized;
+      }
+    ),
     listAuditLogsRecords: vi.fn(async (params: any) => {
       const filtered = mockAuditStore.filter((row) => {
         if (params.collegeId && row.collegeId !== params.collegeId) return false;

@@ -326,14 +326,16 @@ describe.skipIf(!canRunRealMysql)("Real MySQL / TiDB Integration Tests (drizzle-
     }
   }, 30_000);
 
-  it("1) يطبّق drizzle-kit push بنجاح على قاعدة MySQL فاضية وينشئ كامل جداول schema.ts الـ 27 (شاملة colleges وapp_settings وtakedown_requests وaudit_log)", () => {
+  it("1) يطبّق drizzle-kit push بنجاح على قاعدة MySQL فاضية وينشئ كامل جداول schema.ts الـ 29 (شاملة colleges وapp_settings وtakedown_requests وaudit_log وprofessor_subjects وfile_downloads)", () => {
     const lowerTables = pushedTables.map((t) => t.toLowerCase());
-    expect(lowerTables.length).toBe(27);
+    expect(lowerTables.length).toBe(29);
     for (const expected of [
       "colleges",
       "app_settings",
       "takedown_requests",
       "audit_log",
+      "professor_subjects",
+      "file_downloads",
       "users",
       "students",
       "academicfiles",
@@ -1229,5 +1231,67 @@ describe.skipIf(!canRunRealMysql)("Real MySQL / TiDB Integration Tests (drizzle-
     expect(preservedAudit).toBeDefined();
     expect(preservedAudit.actorId).toBeNull();
     expect(preservedAudit.action).toBe("file.approve");
+
+    // Verify Phase 2 `professor_subjects` & `file_downloads` unique constraints and ON DELETE CASCADE
+    const [profRowIns] = await db.insert(schema.students).values({
+      collegeId: 1,
+      teacherUsername: `dr.p2.${runTag}`,
+      fullName: "د. اختبار المرحلة الثانية",
+      role: "professor",
+      registrationStatus: "approved",
+      verificationStatus: "VERIFIED",
+      isApproved: true,
+    });
+    const p2ProfId = Number((profRowIns as any).insertId);
+
+    await db.insert(schema.professorSubjects).values({
+      collegeId: 1,
+      professorId: p2ProfId,
+      subjectId: "ITOS301 - نظم التشغيل",
+    });
+    await expect(
+      db.insert(schema.professorSubjects).values({
+        collegeId: 1,
+        professorId: p2ProfId,
+        subjectId: "ITOS301 - نظم التشغيل",
+      })
+    ).rejects.toThrow();
+
+    const [vidIns] = await db.insert(schema.academicFiles).values({
+      collegeId: 1,
+      fileName: "محاضرة 1",
+      title: "محاضرة 1",
+      fileType: "summary",
+      subject: "ITOS301 - نظم التشغيل",
+      year: 2025,
+      uploadedByStudentID: p2ProfId,
+      fileKey: `youtube:dQw4w9WgXcQ:${runTag}`,
+      fileUrl: "",
+      fileSize: 0,
+      mimeType: "video/youtube",
+      visibility: "public",
+      source: "professor",
+      uploaderRole: "professor",
+      kind: "video",
+      youtubeId: "dQw4w9WgXcQ",
+      professorNote: "يرجى التركيز على القسم الثاني",
+      professorNoteVersion: 1,
+      isApproved: true,
+      status: "approved",
+    });
+    const vidFileId = Number((vidIns as any).insertId);
+
+    await db.insert(schema.fileDownloads).values({
+      userId: uploaderId,
+      fileId: vidFileId,
+      seenNoteVersion: 1,
+    });
+    await expect(
+      db.insert(schema.fileDownloads).values({
+        userId: uploaderId,
+        fileId: vidFileId,
+        seenNoteVersion: 1,
+      })
+    ).rejects.toThrow();
   });
 });

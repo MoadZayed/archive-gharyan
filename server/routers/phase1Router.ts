@@ -15,6 +15,7 @@ import {
   listReportedFilesRecords,
   applyTrustedUploaderEventInDb,
   recordAuditLog,
+  syncProfessorSubjectsInDb,
 } from "../db";
 import { serverCache } from "../cache";
 import { eq } from "drizzle-orm";
@@ -260,17 +261,11 @@ export const moderationRouter = router({
         throw new TRPCError({ code: "FORBIDDEN", message: "غير مصرح بتعديل مواد أستاذ في كلية أخرى" });
       }
 
-      const uniqueSubjects = Array.from(new Set(input.subjects));
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-
-      await db
-        .update(students)
-        .set({
-          professorSubjects: JSON.stringify(uniqueSubjects),
-          professorOnboardingCompleted: uniqueSubjects.length > 0,
-        })
-        .where(eq(students.id, target.id));
+      const uniqueSubjects = await syncProfessorSubjectsInDb(
+        target.id,
+        target.collegeId ?? DEFAULT_COLLEGE_ID,
+        input.subjects
+      );
 
       await recordAuditLog({
         collegeId: target.collegeId ?? DEFAULT_COLLEGE_ID,

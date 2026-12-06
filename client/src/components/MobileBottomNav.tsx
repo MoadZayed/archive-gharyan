@@ -1,27 +1,64 @@
 import { useLocation } from "wouter";
-import { Folder, User, Star, FileText } from "lucide-react";
+import { Folder, User, Star, FileText, GraduationCap, Upload } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
+
+const HIDDEN_ROUTES = new Set([
+  "/",
+  "/login",
+  "/choose-role",
+  "/admin-login",
+  "/register",
+  "/forgot-password",
+  "/reset-password",
+  "/change-password",
+  "/onboarding",
+  "/professor/onboarding",
+  "/privacy",
+  "/takedown",
+]);
 
 export default function MobileBottomNav() {
   const [location, navigate] = useLocation();
   const { user } = useAuth();
 
-  if (!user || ["/", "/login", "/register", "/onboarding"].includes(location)) return null;
+  if (
+    !user ||
+    user.isAdmin ||
+    user.role === "moderator" ||
+    HIDDEN_ROUTES.has(location) ||
+    location.startsWith("/admin") ||
+    location.startsWith("/moderator")
+  ) {
+    return null;
+  }
 
-  const navItems = [
-    { icon: Folder, label: "الأرشيف", path: "/files" },
-    { icon: User, label: "مساهماتي", path: "/profile" },
-    { icon: Star, label: "المفضلة", path: "/files?tab=favorites" },
-    { icon: FileText, label: "موادي", path: "/courses" },
-  ];
+  if (user.role === "professor" && !user.professorOnboardingCompleted) {
+    return null;
+  }
+
+  const navItems =
+    user.role === "professor"
+      ? [
+          { icon: GraduationCap, label: "الرئيسية", path: "/professor/dashboard" },
+          { icon: Upload, label: "نشر محتوى", path: "/professor/upload" },
+          { icon: Folder, label: "منشوراتي", path: "/professor/files" },
+        ]
+      : [
+          { icon: Folder, label: "الأرشيف", path: "/files" },
+          { icon: User, label: "مساهماتي", path: "/profile" },
+          { icon: Star, label: "المفضلة", path: "/files?tab=favorites" },
+          { icon: FileText, label: "موادي", path: "/courses" },
+        ];
 
   return (
     <nav
       aria-label="التنقل السفلي"
-      className="md:hidden fixed bottom-0 left-0 right-0 w-full flex justify-around items-center backdrop-blur-xl bg-[#0d0d0f]/90 z-[90] px-2 pt-1.5 border-t border-white/10"
+      className="md:hidden fixed bottom-0 left-0 right-0 w-full flex justify-around items-center backdrop-blur-xl z-[90] px-2 pt-1.5 border-t"
       style={{
         height: "var(--mobile-nav-height)",
         paddingBottom: "var(--safe-bottom)",
+        backgroundColor: "var(--bg-cards)",
+        borderColor: "var(--border-pink)",
       }}
       dir="rtl"
     >
@@ -42,7 +79,7 @@ export default function MobileBottomNav() {
             />
             <span
               className="text-xs font-bold tracking-tight"
-              style={{ color: isActive ? "var(--accent-primary)" : "#9ca3af" }}
+              style={{ color: isActive ? "var(--accent-primary)" : "var(--text-muted)" }}
             >
               {item.label}
             </span>

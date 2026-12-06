@@ -1,4 +1,4 @@
-import { eq, or, and, sql, desc, lt, isNull, isNotNull, like } from "drizzle-orm";
+import { eq, or, and, sql, desc, lt, isNull, isNotNull, like, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import * as schema from "../drizzle/schema";
 import {
@@ -8,7 +8,7 @@ import {
   comments, InsertComment, fileVotes, fileReports,
   Student, InsertStudent,
   favorites, notifications, InsertNotification,
-  adminAuthState, appSettings, takedownRequests, auditLog
+  adminAuthState, appSettings, takedownRequests, auditLog, professorSubjects, fileDownloads
 } from "../drizzle/schema";
 import {
   computeTrustedUploaderTransition,
@@ -268,6 +268,30 @@ const SCHEMA_SQL = [
   `ALTER TABLE app_settings ADD COLUMN trustedUploaderThreshold INT NOT NULL DEFAULT 5`,
   `ALTER TABLE fileReports ADD COLUMN reasonCategory ENUM('wrong_subject', 'wrong_year', 'unreadable', 'duplicate', 'inappropriate', 'other') NOT NULL DEFAULT 'other'`,
   `ALTER TABLE fileReports ADD COLUMN details VARCHAR(500) NULL`,
+  `ALTER TABLE academicFiles ADD COLUMN kind ENUM('file', 'video') NOT NULL DEFAULT 'file'`,
+  `ALTER TABLE academicFiles ADD COLUMN youtubeId VARCHAR(16) NULL`,
+  `ALTER TABLE academicFiles ADD COLUMN professorNote VARCHAR(500) NULL`,
+  `ALTER TABLE academicFiles ADD COLUMN professorNoteVersion INT NOT NULL DEFAULT 0`,
+  `ALTER TABLE academicFiles ADD COLUMN uploaderRole ENUM('student', 'professor', 'moderator', 'admin') NOT NULL DEFAULT 'student'`,
+  `CREATE TABLE IF NOT EXISTS professor_subjects (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    collegeId INT NOT NULL DEFAULT 1,
+    professorId INT NOT NULL,
+    subjectId VARCHAR(255) NOT NULL,
+    createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    UNIQUE KEY professor_subjects_uq (collegeId, professorId, subjectId),
+    KEY professor_subjects_prof_idx (professorId)
+  )`,
+  `CREATE TABLE IF NOT EXISTS file_downloads (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    userId INT NOT NULL,
+    fileId INT NOT NULL,
+    firstAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    lastAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    seenNoteVersion INT NOT NULL DEFAULT 0,
+    UNIQUE KEY file_downloads_user_file_uq (userId, fileId),
+    KEY file_downloads_file_idx (fileId)
+  )`,
 ];
 
 export function shouldRunLegacySchemaSql(): boolean {
@@ -645,12 +669,23 @@ export async function getAllAcademicFiles(
     id: academicFiles.id,
     collegeId: academicFiles.collegeId,
     fileName: academicFiles.fileName,
+    title: academicFiles.title,
     fileType: academicFiles.fileType, subject: academicFiles.subject,
     courseCode: academicFiles.courseCode, year: academicFiles.year,
+    semester: academicFiles.semester,
+    academicYear: academicFiles.academicYear,
     description: academicFiles.description, doctorName: academicFiles.doctorName,
     uploadedByStudentID: academicFiles.uploadedByStudentID,
     uploadedBy: students.fullName,
+    professorName: students.professorName,
     uploaderPetals: students.petals,
+    source: academicFiles.source,
+    uploaderRole: academicFiles.uploaderRole,
+    kind: academicFiles.kind,
+    youtubeId: academicFiles.youtubeId,
+    professorNote: academicFiles.professorNote,
+    professorNoteVersion: academicFiles.professorNoteVersion,
+    fileSize: academicFiles.fileSize,
     fileUrl: academicFiles.fileUrl, mimeType: academicFiles.mimeType,
     views: academicFiles.views, downloads: academicFiles.downloads,
     isApproved: academicFiles.isApproved,
@@ -1127,13 +1162,30 @@ export async function getStudentFavoritesFromDb(studentID: number) {
 }
 
 // -------------------- Misc --------------------
-export async function getExistingLectureNumbers(subject: string, doctorName: string, academicYear: string): Promise<number[]> {
+export async function getExistingLectureNumbers(
+  subject: string,
+  doctorName: string,
+  academicYear: string,
+  options?: { collegeId?: number; onlyUploaderId?: number }
+): Promise<number[]> {
   const db = await getDb();
   if (!db) return [];
-  const rows = await db.select({ lectureNumber: academicFiles.lectureNumber }).from(academicFiles).where(and(
-    isNull(academicFiles.deletedAt), like(academicFiles.subject, `%${subject}%`),
-    like(academicFiles.doctorName, `%${doctorName}%`), eq(academicFiles.academicYear, academicYear)
-  ));
+  const conds: any[] = [
+    isNull(academicFiles.deletedAt),
+    like(academicFiles.subject, `%${subject}%`),
+    like(academicFiles.doctorName, `%${doctorName}%`),
+    eq(academicFiles.academicYear, academicYear),
+  ];
+  if (options?.collegeId) {
+    conds.push(eq(academicFiles.collegeId, options.collegeId));
+  }
+  if (typeof options?.onlyUploaderId === "number") {
+    conds.push(eq(academicFiles.uploadedByStudentID, options.onlyUploaderId));
+  }
+  const rows = await db
+    .select({ lectureNumber: academicFiles.lectureNumber })
+    .from(academicFiles)
+    .where(and(...conds));
   const lectureNumbers = rows
     .map(r => r.lectureNumber)
     .filter((l): l is number => l !== null && Number.isInteger(l));
@@ -1831,4 +1883,319 @@ export async function listReportedFilesRecords(params: {
     items,
     total: Number(countRow?.count ?? 0),
   };
+}
+
+// -------------------- Phase 2: Professor Subjects, File Downloads & Note Hooks --------------------
+
+export type ProfessorNoteUpdatedListener = (payload: {
+  fileId: number;
+  collegeId: number;
+  professorId: number;
+  professorName: string;
+  fileName: string;
+  subject: string;
+  version: number;
+  priorDownloaderIds: number[];
+}) => Promise<void> | void;
+
+const professorNoteListeners: ProfessorNoteUpdatedListener[] = [];
+
+/**
+ * Extension point prepared in Phase 2 for Phase 5 internal/Telegram notifications.
+ */
+export function registerProfessorNoteUpdatedListener(
+  fn: ProfessorNoteUpdatedListener
+): () => void {
+  professorNoteListeners.push(fn);
+  return () => {
+    const idx = professorNoteListeners.indexOf(fn);
+    if (idx !== -1) professorNoteListeners.splice(idx, 1);
+  };
+}
+
+export async function syncProfessorSubjectsInDb(
+  professorId: number,
+  collegeId: number,
+  subjects: string[]
+): Promise<string[]> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const safeCollegeId = collegeId > 0 ? collegeId : DEFAULT_COLLEGE_ID;
+  const uniqueSubjects = Array.from(
+    new Set(subjects.map((s) => s.trim()).filter((s) => s.length > 0))
+  );
+
+  await db.transaction(async (tx) => {
+    await tx
+      .delete(professorSubjects)
+      .where(
+        and(
+          eq(professorSubjects.collegeId, safeCollegeId),
+          eq(professorSubjects.professorId, professorId)
+        )
+      );
+
+    if (uniqueSubjects.length > 0) {
+      await tx.insert(professorSubjects).values(
+        uniqueSubjects.map((subjectId) => ({
+          collegeId: safeCollegeId,
+          professorId,
+          subjectId,
+        }))
+      );
+    }
+
+    await tx
+      .update(students)
+      .set({
+        professorSubjects: JSON.stringify(uniqueSubjects),
+        professorOnboardingCompleted: uniqueSubjects.length > 0,
+      })
+      .where(eq(students.id, professorId));
+  });
+
+  return uniqueSubjects;
+}
+
+export async function getAssignedSubjectsForProfessor(
+  professorId: number,
+  collegeId: number = DEFAULT_COLLEGE_ID
+): Promise<string[]> {
+  const db = await getDb();
+  if (!db) return [];
+
+  const rows = await db
+    .select({ subjectId: professorSubjects.subjectId })
+    .from(professorSubjects)
+    .where(
+      and(
+        eq(professorSubjects.collegeId, collegeId > 0 ? collegeId : DEFAULT_COLLEGE_ID),
+        eq(professorSubjects.professorId, professorId)
+      )
+    );
+
+  if (rows.length > 0) {
+    return rows.map((r) => r.subjectId);
+  }
+
+  // Fallback for legacy professor rows whose JSON column hasn't been synced into `professor_subjects` yet
+  const [stu] = await db
+    .select({ professorSubjects: students.professorSubjects })
+    .from(students)
+    .where(eq(students.id, professorId))
+    .limit(1);
+
+  if (!stu?.professorSubjects) return [];
+  try {
+    const parsed = JSON.parse(stu.professorSubjects);
+    if (Array.isArray(parsed)) {
+      const cleaned = parsed
+        .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+        .map((x) => x.trim());
+      if (cleaned.length > 0) {
+        await syncProfessorSubjectsInDb(professorId, collegeId, cleaned).catch(() => {});
+      }
+      return cleaned;
+    }
+  } catch {}
+  return [];
+}
+
+export async function recordUserFileDownload(
+  userId: number,
+  fileId: number
+): Promise<{ seenNoteVersion: number }> {
+  const db = await getDb();
+  if (!db || !Number.isInteger(userId) || userId <= 0) {
+    return { seenNoteVersion: 0 };
+  }
+
+  await db
+    .insert(fileDownloads)
+    .values({
+      userId,
+      fileId,
+      firstAt: new Date(),
+      lastAt: new Date(),
+      seenNoteVersion: 0,
+    })
+    .onDuplicateKeyUpdate({
+      set: {
+        lastAt: new Date(),
+      },
+    });
+
+  const [row] = await db
+    .select({ seenNoteVersion: fileDownloads.seenNoteVersion })
+    .from(fileDownloads)
+    .where(and(eq(fileDownloads.userId, userId), eq(fileDownloads.fileId, fileId)))
+    .limit(1);
+
+  return { seenNoteVersion: Number(row?.seenNoteVersion ?? 0) };
+}
+
+export async function markUserProfessorNoteSeen(
+  userId: number,
+  fileId: number,
+  version: number
+): Promise<void> {
+  const db = await getDb();
+  if (!db || !Number.isInteger(userId) || userId <= 0) return;
+
+  const safeVer = Math.max(0, Math.floor(version));
+  await db
+    .insert(fileDownloads)
+    .values({
+      userId,
+      fileId,
+      firstAt: new Date(),
+      lastAt: new Date(),
+      seenNoteVersion: safeVer,
+    })
+    .onDuplicateKeyUpdate({
+      set: {
+        lastAt: new Date(),
+        seenNoteVersion: sql`GREATEST(${fileDownloads.seenNoteVersion}, ${safeVer})`,
+      },
+    });
+}
+
+export async function getUserSeenNoteVersionsMap(
+  userId: number,
+  fileIds: number[]
+): Promise<Map<number, number>> {
+  const map = new Map<number, number>();
+  if (!Number.isInteger(userId) || userId <= 0 || fileIds.length === 0) return map;
+  const db = await getDb();
+  if (!db) return map;
+
+  const rows = await db
+    .select({
+      fileId: fileDownloads.fileId,
+      seenNoteVersion: fileDownloads.seenNoteVersion,
+    })
+    .from(fileDownloads)
+    .where(and(eq(fileDownloads.userId, userId), inArray(fileDownloads.fileId, fileIds)));
+
+  for (const r of rows) {
+    map.set(r.fileId, Number(r.seenNoteVersion ?? 0));
+  }
+  return map;
+}
+
+export async function getPriorDownloaderIdsForFile(
+  fileId: number,
+  excludeUserId?: number
+): Promise<number[]> {
+  const db = await getDb();
+  if (!db) return [];
+  const rows = await db
+    .select({ userId: fileDownloads.userId })
+    .from(fileDownloads)
+    .where(eq(fileDownloads.fileId, fileId));
+  return rows
+    .map((r) => r.userId)
+    .filter((uid) => (excludeUserId ? uid !== excludeUserId : true));
+}
+
+export async function notifyProfessorNoteUpdated(
+  payload: {
+    fileId: number;
+    collegeId: number;
+    professorId: number;
+    professorName: string;
+    fileName: string;
+    subject: string;
+    version: number;
+  },
+  resolvePriorDownloaders: (
+    fileId: number,
+    excludeUserId?: number
+  ) => Promise<number[]> = getPriorDownloaderIdsForFile
+): Promise<number[]> {
+  const priorDownloaderIds = await resolvePriorDownloaders(
+    payload.fileId,
+    payload.professorId
+  );
+
+  for (const listener of professorNoteListeners) {
+    try {
+      await listener({ ...payload, priorDownloaderIds });
+    } catch (err: any) {
+      console.warn("⚠️ [ProfNoteHook] Listener error:", err?.message || err);
+    }
+  }
+
+  return priorDownloaderIds;
+}
+
+export async function getProfessorOwnContentWithStats(
+  professorId: number,
+  collegeId: number = DEFAULT_COLLEGE_ID,
+  subjectFilter?: string
+) {
+  const db = await getDb();
+  if (!db) return [];
+
+  const conds: any[] = [
+    eq(academicFiles.uploadedByStudentID, professorId),
+    eq(academicFiles.source, "professor"),
+    eq(academicFiles.collegeId, collegeId > 0 ? collegeId : DEFAULT_COLLEGE_ID),
+  ];
+  if (subjectFilter && subjectFilter !== "all") {
+    conds.push(eq(academicFiles.subject, subjectFilter));
+  }
+
+  const rows = await db
+    .select({
+      id: academicFiles.id,
+      collegeId: academicFiles.collegeId,
+      fileName: academicFiles.fileName,
+      title: academicFiles.title,
+      fileType: academicFiles.fileType,
+      subject: academicFiles.subject,
+      courseCode: academicFiles.courseCode,
+      year: academicFiles.year,
+      semester: academicFiles.semester,
+      academicYear: academicFiles.academicYear,
+      lectureNumber: academicFiles.lectureNumber,
+      description: academicFiles.description,
+      kind: academicFiles.kind,
+      youtubeId: academicFiles.youtubeId,
+      professorNote: academicFiles.professorNote,
+      professorNoteVersion: academicFiles.professorNoteVersion,
+      views: academicFiles.views,
+      downloads: academicFiles.downloads,
+      status: academicFiles.status,
+      isApproved: academicFiles.isApproved,
+      deletedAt: academicFiles.deletedAt,
+      deletedByRole: academicFiles.deletedByRole,
+      createdAt: academicFiles.createdAt,
+    })
+    .from(academicFiles)
+    .where(and(...conds))
+    .orderBy(desc(academicFiles.createdAt));
+
+  if (rows.length === 0) return [];
+
+  const ids = rows.map((r) => r.id);
+  const uniqueRows = await db
+    .select({
+      fileId: fileDownloads.fileId,
+      uniqueStudentsCount: sql<number>`COUNT(DISTINCT ${fileDownloads.userId})`,
+    })
+    .from(fileDownloads)
+    .where(inArray(fileDownloads.fileId, ids))
+    .groupBy(fileDownloads.fileId);
+
+  const uniqueMap = new Map<number, number>(
+    uniqueRows.map((u) => [u.fileId, Number(u.uniqueStudentsCount ?? 0)])
+  );
+
+  // Strictly return aggregate numbers ONLY — NEVER expose any student names or IDs to professors!
+  return rows.map((r) => ({
+    ...r,
+    uniqueStudentsCount: uniqueMap.get(r.id) ?? 0,
+  }));
 }

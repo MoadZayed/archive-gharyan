@@ -186,6 +186,14 @@ describe("1) مصفوفة الصلاحيات وعزل الكليات وهوية 
         status: "approved",
         deletedAt: null,
       },
+      ownProfApprovedCol1: {
+        uploadedByStudentID: 21,
+        collegeId: 1,
+        visibility: "public",
+        isApproved: true,
+        status: "approved",
+        deletedAt: null,
+      },
     };
 
     const matrix: Array<{
@@ -214,8 +222,9 @@ describe("1) مصفوفة الصلاحيات وعزل الكليات وهوية 
       { actorKey: "pendingStudentCol1", fileKey: "softDeletedCol1", expected: false },
       { actorKey: "pendingStudentCol1", fileKey: "publicApprovedCol2", expected: false },
 
-      // Professor (id=21, college=1): public col1; blocked on student's private, student's pending, deleted, col2
-      { actorKey: "professorCol1", fileKey: "publicApprovedCol1", expected: true },
+      // Professor (id=21, college=1): strictly isolated to OWN published items ONLY; blocked on ALL student & other-professor files
+      { actorKey: "professorCol1", fileKey: "ownProfApprovedCol1", expected: true },
+      { actorKey: "professorCol1", fileKey: "publicApprovedCol1", expected: false },
       { actorKey: "professorCol1", fileKey: "privateOwnedBy11", expected: false },
       { actorKey: "professorCol1", fileKey: "pendingOwnedBy12", expected: false },
       { actorKey: "professorCol1", fileKey: "softDeletedCol1", expected: false },

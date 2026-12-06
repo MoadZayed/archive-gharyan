@@ -4,10 +4,15 @@ import { TRPCError } from "@trpc/server";
 import { getDb } from "../db";
 import { reviews, academicFiles, students } from "../../drizzle/schema";
 import { eq, desc, and } from "drizzle-orm";
-import { studentProcedure, evaluateFileAccess } from "../_core/procedures";
+import { studentProcedure, evaluateFileAccess, assertNotProfessorRole } from "../_core/procedures";
+
+const nonProfStudentProcedure = studentProcedure.use(async ({ ctx, next }) => {
+  assertNotProfessorRole(ctx.student);
+  return next();
+});
 
 export const reviewsRouter = router({
-  create: studentProcedure
+  create: nonProfStudentProcedure
     .input(z.object({ fileId: z.number(), rating: z.number().min(1).max(5), comment: z.string().optional() }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -36,7 +41,7 @@ export const reviewsRouter = router({
       return { success: true };
     }),
 
-  delete: studentProcedure
+  delete: nonProfStudentProcedure
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -53,7 +58,7 @@ export const reviewsRouter = router({
       return { success: true };
     }),
 
-  listByFile: studentProcedure
+  listByFile: nonProfStudentProcedure
     .input(z.object({ fileId: z.number() }))
     .query(async ({ ctx, input }) => {
       const db = await getDb();

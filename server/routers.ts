@@ -50,11 +50,20 @@ import {
   getStudentByResetToken,
   recordAuditLog,
   applyTrustedUploaderEventInDb,
+  getAssignedSubjectsForProfessor,
+  recordUserFileDownload,
+  markUserProfessorNoteSeen,
+  getUserSeenNoteVersionsMap,
 } from "./db";
 import {
   normalizeModeratorPermissions,
   REPORT_REASON_CATEGORIES,
 } from "../shared/moderationPolicy";
+import {
+  formatProfessorBadgeLabel,
+  validateProfessorNote,
+} from "../shared/professorPortal";
+import { enforceProfessorHourlyPublishLimit } from "./_core/authRateLimit";
 import { ENV } from "./_core/env";
 import {
   hashPassword,
@@ -183,6 +192,7 @@ import {
   evaluateFileAccess,
   evaluateFileAccessForRequest,
   evaluateFileRestorePolicy,
+  assertNotProfessorRole,
 } from "./_core/procedures";
 import {
   getClientIp,
@@ -1262,12 +1272,21 @@ export const authRouter = router({
       typeof ctx.student.studentDbId === "number"
         ? await getStudentByDbId(ctx.student.studentDbId)
         : null;
-    let parsedProfessorSubjects: string[] = [];
-    try {
-      if (student?.professorSubjects) {
-        parsedProfessorSubjects = JSON.parse(student.professorSubjects);
-      }
-    } catch {}
+    const parsedProfessorSubjects =
+      student?.role === "professor" && typeof student.id === "number"
+        ? await getAssignedSubjectsForProfessor(
+            student.id,
+            student.collegeId ?? DEFAULT_COLLEGE_ID
+          )
+        : (() => {
+            try {
+              return student?.professorSubjects
+                ? JSON.parse(student.professorSubjects)
+                : [];
+            } catch {
+              return [];
+            }
+          })();
     return {
       ...ctx.student,
       teacherUsername: student?.teacherUsername ?? null,
@@ -2943,6 +2962,7 @@ export const appRouter = router({
 
   files: router({
     getMyPrivateFiles: studentProcedure.query(async ({ ctx }) => {
+      assertNotProfessorRole(ctx.student);
       const { getDb } = await import("./db");
       const db_inst = await getDb();
       if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
@@ -3020,6 +3040,7 @@ export const appRouter = router({
         }).optional()
       )
       .query(async ({ input, ctx }) => {
+        assertNotProfessorRole(ctx.student);
         const viewerId =
           ctx.student && typeof ctx.student.studentDbId === "number"
             ? ctx.student.studentDbId
@@ -3044,15 +3065,31 @@ export const appRouter = router({
           }
         );
         let favSet = new Set<number>();
-        if (typeof viewerId === "number") {
+        let seenNotesMap = new Map<number, number>();
+        if (typeof viewerId === "number" && viewerId > 0) {
           const favs = await getStudentFavoritesFromDb(viewerId);
           favSet = new Set(favs.map((x) => x.id));
+          seenNotesMap = await getUserSeenNoteVersionsMap(
+            viewerId,
+            files.map((x) => x.id)
+          );
         }
-        return files.map((f) => ({
-          ...f,
-          createdAt: f.createdAt.toISOString(),
-          isFavorite: favSet.has(f.id),
-        }));
+        return files.map((f: any) => {
+          const isProfessorContent =
+            f.source === "professor" || f.uploaderRole === "professor";
+          const seenNoteVersion = seenNotesMap.get(f.id) ?? 0;
+          return {
+            ...f,
+            // Student files carry NO uploader badge; Professor content carries ONLY `د. {الاسم}`
+            uploadedBy: isProfessorContent ? f.uploadedBy : null,
+            doctorDisplayBadge: isProfessorContent
+              ? formatProfessorBadgeLabel(f.professorName || f.doctorName || f.uploadedBy)
+              : null,
+            seenNoteVersion,
+            createdAt: f.createdAt.toISOString(),
+            isFavorite: favSet.has(f.id),
+          };
+        });
       }),
 
     createUploadIntent: studentProcedure
@@ -3063,12 +3100,28 @@ export const appRouter = router({
           fileHash: z.string().regex(/^[a-f0-9]{64}$/i),
           fileSize: z.number().int().min(1).max(MAX_UPLOAD_SIZE_BYTES),
           fileType: z.string().trim().max(50).optional(),
+          subject: z.string().trim().max(255).optional(),
           academicYear: z.string().trim().max(20).optional(),
           semester: z.string().trim().max(50).optional(),
           confirmPastExam: z.boolean().optional(),
         })
       )
       .mutation(async ({ input, ctx }) => {
+        if (ctx.student.role === "professor" && typeof ctx.student.studentDbId === "number") {
+          enforceProfessorHourlyPublishLimit(ctx.student.studentDbId);
+          if (input.subject) {
+            const assigned = await getAssignedSubjectsForProfessor(
+              ctx.student.studentDbId,
+              ctx.student.collegeId ?? DEFAULT_COLLEGE_ID
+            );
+            if (!assigned.includes(input.subject)) {
+              throw new TRPCError({
+                code: "FORBIDDEN",
+                message: "يمكنك النشر في موادك المعيَّنة لك فقط.",
+              });
+            }
+          }
+        }
         if (!(ALLOWED_UPLOAD_MIME_TYPES as readonly string[]).includes(input.mimeType)) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "نوع الملف غير مدعوم" });
         }
@@ -3136,6 +3189,7 @@ export const appRouter = router({
           lectureNumber: z.number().int().positive().nullable().optional(),
           isPrivate: z.boolean().optional().default(false),
           confirmPastExam: z.boolean().optional(),
+          professorNote: z.string().max(600).nullable().optional(),
         })
       )
       .mutation(async ({ input, ctx }) => {
@@ -3165,7 +3219,29 @@ export const appRouter = router({
           throw new TRPCError({ code: "CONFLICT", message: "تم استخدام مسار هذا الملف مسبقاً" });
         }
 
-        // 1.b Enforce "Past-Exams-Only" (`امتحانات منتهية فقط`) server-side BEFORE streaming/storing
+        // 1.b Enforce Professor subject assignment & note rules BEFORE streaming/storing
+        let validatedProfNote: string | null = null;
+        if (ctx.student.role === "professor") {
+          const assigned = await getAssignedSubjectsForProfessor(
+            ctx.student.studentDbId as number,
+            ctx.student.collegeId ?? DEFAULT_COLLEGE_ID
+          );
+          if (!assigned.includes(input.subject)) {
+            await storageDelete(input.fileKey);
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: "يمكنك النشر في موادك المعيَّنة لك فقط.",
+            });
+          }
+          const noteCheck = validateProfessorNote(input.professorNote);
+          if (!noteCheck.valid) {
+            await storageDelete(input.fileKey);
+            throw new TRPCError({ code: "BAD_REQUEST", message: noteCheck.message });
+          }
+          validatedProfNote = noteCheck.value;
+        }
+
+        // 1.c Enforce "Past-Exams-Only" (`امتحانات منتهية فقط`) server-side BEFORE streaming/storing
         if (isExamFileType(input.fileType)) {
           const { getAppSettingsForCollege } = await import("./db");
           const uploaderCollegeId = ctx.student.collegeId ?? DEFAULT_COLLEGE_ID;
@@ -3264,12 +3340,14 @@ export const appRouter = router({
 
         const userInDb = typeof ctx.student.studentDbId === "number" ? await getStudentByDbId(ctx.student.studentDbId) : null;
         const reallyIsAdmin = userInDb?.role === "admin";
+        const isProfessorUpload = ctx.student.role === "professor" || userInDb?.role === "professor";
         const isTrustedStudent =
           userInDb?.role === "student" && Boolean((userInDb as any)?.isTrustedUploader);
         const serverCollegeId = userInDb?.collegeId ?? ctx.student.collegeId ?? DEFAULT_COLLEGE_ID;
         
         let visibility: "public" | "private" | "unlisted" = "public";
-        let finalIsApproved = reallyIsAdmin || isTrustedStudent;
+        // Phase 2: No prior approval queue for Professor uploads; auto-approve immediately
+        let finalIsApproved = reallyIsAdmin || isProfessorUpload || isTrustedStudent;
         let finalStatus: "pending" | "approved" | "rejected" | "flagged" | "uploading" | "processing" | "failed" | "ready" =
           finalIsApproved ? "approved" : "pending";
 
@@ -3325,8 +3403,19 @@ export const appRouter = router({
             visibility,
             isApproved: finalIsApproved,
             status: finalStatus,
+            approvedAt: finalIsApproved ? new Date() : null,
             failReason: null,
-            source: ctx.student.role === "professor" ? "professor" : "student"
+            source: isProfessorUpload ? "professor" : "student",
+            uploaderRole: reallyIsAdmin
+              ? "admin"
+              : isProfessorUpload
+                ? "professor"
+                : ctx.student.isModerator
+                  ? "moderator"
+                  : "student",
+            kind: "file",
+            professorNote: isProfessorUpload ? validatedProfNote : null,
+            professorNoteVersion: isProfessorUpload && validatedProfNote ? 1 : 0,
           } as Parameters<typeof createAcademicFile>[0]);
 
           serverCache.clear();
@@ -3542,11 +3631,18 @@ export const appRouter = router({
           academicYear: z.string(),
         })
       )
-      .query(async ({ input }) => {
+      .query(async ({ input, ctx }) => {
         return await getExistingLectureNumbers(
           input.subject,
           input.doctorName,
-          input.academicYear
+          input.academicYear,
+          {
+            collegeId: ctx.student.collegeId ?? DEFAULT_COLLEGE_ID,
+            onlyUploaderId:
+              ctx.student.role === "professor"
+                ? (ctx.student.studentDbId as number)
+                : undefined,
+          }
         );
       }),
 
@@ -3574,6 +3670,16 @@ export const appRouter = router({
           fileName: file.fileName,
           fileUrl: file.fileUrl,
           mimeType: file.mimeType,
+          kind: (file as any).kind ?? "file",
+          youtubeId: (file as any).youtubeId ?? null,
+          source: file.source,
+          uploaderRole: (file as any).uploaderRole ?? "student",
+          professorNote: (file as any).professorNote ?? null,
+          professorNoteVersion: Number((file as any).professorNoteVersion ?? 0),
+          doctorDisplayBadge:
+            file.source === "professor" || (file as any).uploaderRole === "professor"
+              ? formatProfessorBadgeLabel(file.doctorName)
+              : null,
           uploadedByStudentID: file.uploadedByStudentID ?? -1,
         };
       }),
@@ -3589,6 +3695,19 @@ export const appRouter = router({
         if (!access.allowed) {
           throw new TRPCError({ code: access.code, message: access.message });
         }
+
+        if ((file as any).kind === "video") {
+          return {
+            success: true,
+            url: "",
+            kind: "video" as const,
+            youtubeId: (file as any).youtubeId ?? null,
+            fileName: file.title || file.fileName,
+            source: file.source,
+            professorNote: (file as any).professorNote ?? null,
+            professorNoteVersion: Number((file as any).professorNoteVersion ?? 0),
+          };
+        }
         
         // No increment for preview
         const signedUrl = await storageGetSignedUrl(file.fileKey);
@@ -3603,7 +3722,12 @@ export const appRouter = router({
         return { 
           success: true, 
           url: signedUrl, 
-          fileName: file.fileName 
+          kind: "file" as const,
+          youtubeId: null,
+          fileName: file.fileName,
+          source: file.source,
+          professorNote: (file as any).professorNote ?? null,
+          professorNoteVersion: Number((file as any).professorNoteVersion ?? 0),
         };
       }),
 
@@ -3618,8 +3742,16 @@ export const appRouter = router({
         if (!access.allowed) {
           throw new TRPCError({ code: access.code, message: access.message });
         }
+        if ((file as any).kind === "video") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "المحاضرة المرئية تُشاهد داخل المنصة" });
+        }
         
         await incrementFileDownloads(input.fileId);
+        let seenNoteVersion = 0;
+        if (actor && typeof actor.studentDbId === "number" && actor.studentDbId > 0 && actor.role !== "professor") {
+          const rec = await recordUserFileDownload(actor.studentDbId, input.fileId);
+          seenNoteVersion = rec.seenNoteVersion;
+        }
 
         // توليد رابط موقع (Presigned URL) صالح لمدة ساعة من B2
         const signedUrl = await storageGetSignedUrl(file.fileKey);
@@ -3631,15 +3763,89 @@ export const appRouter = router({
           });
         }
 
+        const note = (file as any).professorNote ?? null;
+        const noteVersion = Number((file as any).professorNoteVersion ?? 0);
+
         return { 
           success: true, 
           url: signedUrl, 
-          fileName: file.fileName 
+          fileName: file.fileName,
+          professorNote: note,
+          professorNoteVersion: noteVersion,
+          seenNoteVersion,
+          shouldShowProfessorNote: Boolean(note && noteVersion > seenNoteVersion),
+          doctorDisplayBadge:
+            file.source === "professor" || (file as any).uploaderRole === "professor"
+              ? formatProfessorBadgeLabel(file.doctorName)
+              : null,
         };
       }),
 
+    openVideo: studentProcedure
+      .input(z.object({ fileId: z.number().int().positive() }))
+      .mutation(async ({ input, ctx }) => {
+        const file = await getAcademicFileById(input.fileId);
+        if (!file || file.deletedAt) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "الفيديو غير موجود" });
+        }
+        const access = evaluateFileAccess(file, ctx.student);
+        if (!access.allowed) {
+          throw new TRPCError({ code: access.code, message: access.message });
+        }
+        if ((file as any).kind !== "video" || !(file as any).youtubeId) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "هذا العنصر ليس محاضرة مرئية" });
+        }
+
+        await incrementFileViews(input.fileId);
+        await incrementFileDownloads(input.fileId);
+
+        let seenNoteVersion = 0;
+        if (ctx.student.role !== "professor" && typeof ctx.student.studentDbId === "number" && ctx.student.studentDbId > 0) {
+          const rec = await recordUserFileDownload(ctx.student.studentDbId, input.fileId);
+          seenNoteVersion = rec.seenNoteVersion;
+        }
+
+        const note = (file as any).professorNote ?? null;
+        const noteVersion = Number((file as any).professorNoteVersion ?? 0);
+
+        return {
+          success: true,
+          youtubeId: (file as any).youtubeId as string,
+          professorNote: note,
+          professorNoteVersion: noteVersion,
+          seenNoteVersion,
+          shouldShowProfessorNote: Boolean(note && noteVersion > seenNoteVersion),
+          doctorDisplayBadge: formatProfessorBadgeLabel(file.doctorName),
+        };
+      }),
+
+    markProfessorNoteSeen: studentProcedure
+      .input(
+        z.object({
+          fileId: z.number().int().positive(),
+          version: z.number().int().min(0).max(100_000),
+        })
+      )
+      .mutation(async ({ input, ctx }) => {
+        assertNotProfessorRole(ctx.student);
+        const file = await getAcademicFileById(input.fileId);
+        if (!file || file.deletedAt) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "العنصر غير موجود" });
+        }
+        const access = evaluateFileAccess(file, ctx.student);
+        if (!access.allowed) {
+          throw new TRPCError({ code: access.code, message: access.message });
+        }
+        await markUserProfessorNoteSeen(
+          ctx.student.studentDbId as number,
+          input.fileId,
+          input.version
+        );
+        return { success: true };
+      }),
 
     myFiles: studentProcedure.query(async ({ ctx }) => {
+      assertNotProfessorRole(ctx.student);
       const rows = await getStudentFiles(ctx.student.studentDbId as number);
       return rows.map((f) => ({
         ...f,
@@ -3648,6 +3854,7 @@ export const appRouter = router({
     }),
 
     getFavorites: studentProcedure.query(async ({ ctx }) => {
+      assertNotProfessorRole(ctx.student);
       try {
         const rows = await getStudentFavoritesFromDb(ctx.student.studentDbId as number);
         return rows
@@ -3664,6 +3871,7 @@ export const appRouter = router({
     toggleFavorite: studentProcedure
       .input(z.object({ fileId: z.number().int().positive() }))
       .mutation(async ({ input, ctx }) => {
+        assertNotProfessorRole(ctx.student);
         const db_inst = await getDb();
         if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
         const [file] = await db_inst.select({
