@@ -60,7 +60,7 @@ export default function Register() {
     onSuccess: async (data) => {
       await login(data.token);
       toast.success("تم تسجيل حسابك بنجاح! حسابك قيد مراجعة الإدارة لاعتماد كامل الصلاحيات.");
-      navigate("/files", { replace: true });
+      navigate("/library", { replace: true });
     },
     onError: () => {
       navigate("/login", { replace: true });

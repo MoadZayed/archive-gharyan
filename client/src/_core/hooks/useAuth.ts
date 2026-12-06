@@ -2,6 +2,17 @@ import { removeToken, setToken, trpc } from "@/lib/trpc";
 import { TRPCClientError } from "@trpc/client";
 import { useCallback, useEffect, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { sanitizeInternalRedirectPath } from "@shared/libraryCatalog";
+
+function buildLoginRedirectUrl(baseRedirectPath: string): string {
+  if (typeof window === "undefined" || baseRedirectPath !== "/login") {
+    return baseRedirectPath;
+  }
+  const currentFull = `${window.location.pathname}${window.location.search}`;
+  const safeTarget = sanitizeInternalRedirectPath(currentFull, "");
+  if (!safeTarget) return "/login";
+  return `/login?redirect=${encodeURIComponent(safeTarget)}`;
+}
 
 type UseAuthOptions = {
   redirectOnUnauthenticated?: boolean;
@@ -105,7 +116,7 @@ export function useAuth(options?: UseAuthOptions) {
       ) {
         removeToken();
         localStorage.removeItem('gita_user');
-        window.location.href = redirectPath;
+        window.location.href = buildLoginRedirectUrl(redirectPath);
       } else {
         console.warn("API Error (Timeout / Network issue), staying on page...", meQuery.error);
       }
@@ -117,7 +128,7 @@ export function useAuth(options?: UseAuthOptions) {
     if (!state.user && !meQuery.isLoading && !meQuery.error) {
       removeToken();
       localStorage.removeItem('gita_user');
-      window.location.href = redirectPath;
+      window.location.href = buildLoginRedirectUrl(redirectPath);
     } else if (!state.user && !meQuery.isLoading && meQuery.error) {
       // Non-401 error with no cached user — warn but do NOT redirect (could be transient)
       console.warn("[useAuth] Non-auth error with no cached session. Staying on page.");

@@ -53,6 +53,9 @@ import {
   getAssignedSubjectsForProfessor,
   recordUserFileDownload,
   markUserProfessorNoteSeen,
+  getStudentSelectedCoursesFromDb,
+  syncStudentSelectedCoursesInDb,
+  recordStudentFileViewInDb,
   getUserSeenNoteVersionsMap,
 } from "./db";
 import {
@@ -1305,6 +1308,7 @@ export const authRouter = router({
       isModerator: student?.isModerator ?? false,
       isTrustedUploader: Boolean((student as any)?.isTrustedUploader),
       consecutiveApprovedUploads: Number((student as any)?.consecutiveApprovedUploads ?? 0),
+      dataSaverEnabled: Boolean((student as any)?.dataSaverEnabled),
       isAdmin: false,
       professorOnboardingCompleted: student?.professorOnboardingCompleted ?? false,
       professorName: student?.professorName ?? null,
@@ -1370,6 +1374,7 @@ import { commentsRouter } from "./routers/comments.ts";
 import { professorRouter } from "./routers/professor";
 import { settingsRouter, takedownRouter, normalizePlainUserText } from "./routers/phase0Router";
 import { auditRouter, moderationRouter } from "./routers/phase1Router";
+import { libraryRouter } from "./routers/libraryRouter";
 import { evaluateExamUploadPolicy, isExamFileType } from "../shared/examPolicy";
 export const appRouter = router({
   system: systemRouter,
@@ -1378,6 +1383,7 @@ export const appRouter = router({
   takedown: takedownRouter,
   audit: auditRouter,
   moderation: moderationRouter,
+  library: libraryRouter,
 
   admin: router({
     generateInvites: adminProcedure
@@ -3751,6 +3757,11 @@ export const appRouter = router({
         if (actor && typeof actor.studentDbId === "number" && actor.studentDbId > 0 && actor.role !== "professor") {
           const rec = await recordUserFileDownload(actor.studentDbId, input.fileId);
           seenNoteVersion = rec.seenNoteVersion;
+          recordStudentFileViewInDb(
+            actor.studentDbId,
+            input.fileId,
+            actor.collegeId ?? DEFAULT_COLLEGE_ID
+          ).catch(() => {});
         }
 
         // توليد رابط موقع (Presigned URL) صالح لمدة ساعة من B2
@@ -3803,6 +3814,11 @@ export const appRouter = router({
         if (ctx.student.role !== "professor" && typeof ctx.student.studentDbId === "number" && ctx.student.studentDbId > 0) {
           const rec = await recordUserFileDownload(ctx.student.studentDbId, input.fileId);
           seenNoteVersion = rec.seenNoteVersion;
+          recordStudentFileViewInDb(
+            ctx.student.studentDbId,
+            input.fileId,
+            ctx.student.collegeId ?? DEFAULT_COLLEGE_ID
+          ).catch(() => {});
         }
 
         const note = (file as any).professorNote ?? null;
@@ -3989,94 +4005,73 @@ export const appRouter = router({
 
   students: router({
     getMyCourses: studentProcedure.query(async ({ ctx }) => {
+      assertNotProfessorRole(ctx.student);
       const id = ctx.student.studentDbId;
       if (typeof id !== "number") throw new TRPCError({ code: "BAD_REQUEST" });
-      const db_inst = await getDb();
-      if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      
-      const { studentCourses } = await import("../drizzle/schema");
-      const courses = await db_inst.select().from(studentCourses).where(and(
-        eq(studentCourses.collegeId, ctx.student.collegeId ?? DEFAULT_COLLEGE_ID),
-        eq(studentCourses.studentId, String(id)),
-      ));
-      return courses.map(c => c.courseId);
+      const selected = await getStudentSelectedCoursesFromDb(
+        id,
+        ctx.student.collegeId ?? DEFAULT_COLLEGE_ID
+      );
+      return selected.map((c) => c.canonicalLabel);
     }),
 
     addCourse: studentProcedure
       .input(z.object({ courseId: z.string().trim().min(1).max(255) }))
       .mutation(async ({ input, ctx }) => {
+        assertNotProfessorRole(ctx.student);
         const id = ctx.student.studentDbId;
         if (typeof id !== "number") throw new TRPCError({ code: "BAD_REQUEST" });
-        const db_inst = await getDb();
-        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-        
         const collegeId = ctx.student.collegeId ?? DEFAULT_COLLEGE_ID;
-        await db_inst.transaction(async (tx) => {
-          const [student] = await tx.select({ id: students.id }).from(students)
-            .where(eq(students.id, id)).for("update");
-          if (!student) throw new TRPCError({ code: "NOT_FOUND", message: "حساب الطالب غير موجود" });
-
-          const current = await tx.select().from(studentCourses).where(and(
-            eq(studentCourses.collegeId, collegeId),
-            eq(studentCourses.studentId, String(id)),
-          ));
-          if (current.some((course) => course.courseId === input.courseId)) return;
-          if (current.length >= 6) {
-            throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكنك إضافة أكثر من 6 مواد" });
-          }
-
-          await tx.insert(studentCourses).values({ collegeId, studentId: String(id), courseId: input.courseId });
-          await tx.update(students).set({
-            enrolledCourses: JSON.stringify([...current.map((course) => course.courseId), input.courseId]),
-            onboardingCompleted: true,
-            coursesUpdatedAt: new Date(),
-          }).where(eq(students.id, id));
-        });
+        const current = await getStudentSelectedCoursesFromDb(id, collegeId);
+        const currentLabels = current.map((c) => c.canonicalLabel);
+        const { resolveSubjectMetadata } = await import("../shared/libraryCatalog");
+        const nextMeta = resolveSubjectMetadata(input.courseId);
+        if (current.some((c) => c.id.toUpperCase() === nextMeta.id.toUpperCase())) {
+          return { success: true };
+        }
+        if (current.length >= 6) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكنك إضافة أكثر من 6 مواد" });
+        }
+        await syncStudentSelectedCoursesInDb(id, collegeId, [
+          ...currentLabels,
+          nextMeta.canonicalLabel,
+        ]);
         return { success: true };
       }),
 
     removeCourse: studentProcedure
       .input(z.object({ courseId: z.string().trim().min(1).max(255) }))
       .mutation(async ({ input, ctx }) => {
+        assertNotProfessorRole(ctx.student);
         const id = ctx.student.studentDbId;
         if (typeof id !== "number") throw new TRPCError({ code: "BAD_REQUEST" });
-        const db_inst = await getDb();
-        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-        
         const collegeId = ctx.student.collegeId ?? DEFAULT_COLLEGE_ID;
-        await db_inst.transaction(async (tx) => {
-          await tx.select({ id: students.id }).from(students)
-            .where(eq(students.id, id)).for("update");
-          await tx.delete(studentCourses).where(and(
-            eq(studentCourses.collegeId, collegeId),
-            eq(studentCourses.studentId, String(id)),
-            eq(studentCourses.courseId, input.courseId),
-          ));
-          const current = await tx.select().from(studentCourses).where(and(
-            eq(studentCourses.collegeId, collegeId),
-            eq(studentCourses.studentId, String(id)),
-          ));
-          await tx.update(students).set({
-            enrolledCourses: JSON.stringify(current.map((course) => course.courseId)),
-            onboardingCompleted: current.length > 0,
-            coursesUpdatedAt: new Date(),
-          }).where(eq(students.id, id));
-        });
-        
+        const { resolveSubjectMetadata } = await import("../shared/libraryCatalog");
+        const targetMeta = resolveSubjectMetadata(input.courseId);
+        const current = await getStudentSelectedCoursesFromDb(id, collegeId);
+        const remaining = current
+          .filter((c) => c.id.toUpperCase() !== targetMeta.id.toUpperCase())
+          .map((c) => c.canonicalLabel);
+        await syncStudentSelectedCoursesInDb(id, collegeId, remaining);
         return { success: true };
       }),
 
     getEnrolledCourses: studentProcedure.query(async ({ ctx }) => {
+      assertNotProfessorRole(ctx.student);
       const id = ctx.student.studentDbId;
       if (typeof id !== "number") {
         throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن تنفيذ هذه العملية بحساب الإدارة" });
       }
-      const student = await getStudentByDbId(id);
-      return parseStoredCourseList(student?.enrolledCourses);
+      const selected = await getStudentSelectedCoursesFromDb(
+        id,
+        ctx.student.collegeId ?? DEFAULT_COLLEGE_ID
+      );
+      return selected.map((c) => c.canonicalLabel);
     }),
     completeOnboarding: studentProcedure
       .input(z.object({ enrolledCourses: z.any() }))
       .mutation(async ({ input, ctx }) => {
+        assertNotProfessorRole(ctx.student);
         const id = ctx.student.studentDbId;
         if (typeof id !== "number") {
           throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن تنفيذ هذه العملية بحساب الإدارة" });
@@ -4094,27 +4089,8 @@ export const appRouter = router({
         if (new Set(normalizedCourses.map((course) => course.toLocaleLowerCase("ar"))).size !== normalizedCourses.length) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن اختيار المادة نفسها أكثر من مرة" });
         }
-        const db_inst = await getDb();
-        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "لا يوجد اتصال بقاعدة البيانات" });
         const collegeId = ctx.student.collegeId ?? DEFAULT_COLLEGE_ID;
-        await db_inst.transaction(async (tx) => {
-          await tx.select({ id: students.id }).from(students)
-            .where(eq(students.id, id)).for("update");
-          await tx.delete(studentCourses).where(and(
-            eq(studentCourses.collegeId, collegeId),
-            eq(studentCourses.studentId, String(id)),
-          ));
-          await tx.insert(studentCourses).values(normalizedCourses.map((courseId: string) => ({
-            collegeId,
-            studentId: String(id),
-            courseId,
-          })));
-          await tx.update(students).set({
-            enrolledCourses: JSON.stringify(normalizedCourses),
-            onboardingCompleted: true,
-            coursesUpdatedAt: new Date(),
-          }).where(eq(students.id, id));
-        });
+        await syncStudentSelectedCoursesInDb(id, collegeId, normalizedCourses);
         return { success: true };
       }),
     saveEnrolledCourses: studentProcedure
@@ -4123,30 +4099,17 @@ export const appRouter = router({
         "لا يمكن تكرار المادة نفسها",
       ))
       .mutation(async ({ input, ctx }) => {
+        assertNotProfessorRole(ctx.student);
         const id = ctx.student.studentDbId;
         if (typeof id !== "number") {
           throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن تنفيذ هذه العملية بحساب الإدارة" });
         }
-        const db_inst = await getDb();
-        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "لا يوجد اتصال بقاعدة البيانات" });
         const collegeId = ctx.student.collegeId ?? DEFAULT_COLLEGE_ID;
-        await db_inst.transaction(async (tx) => {
-          await tx.select({ id: students.id }).from(students)
-            .where(eq(students.id, id)).for("update");
-          await tx.delete(studentCourses).where(and(
-            eq(studentCourses.collegeId, collegeId),
-            eq(studentCourses.studentId, String(id)),
-          ));
-          await tx.insert(studentCourses).values(input.map((courseId) => ({ collegeId, studentId: String(id), courseId })));
-          await tx.update(students).set({
-            enrolledCourses: JSON.stringify(input),
-            onboardingCompleted: true,
-            coursesUpdatedAt: new Date(),
-          }).where(eq(students.id, id));
-        });
+        await syncStudentSelectedCoursesInDb(id, collegeId, input);
         return { success: true };
       }),
     resetSemester: studentProcedure.mutation(async ({ ctx }) => {
+      assertNotProfessorRole(ctx.student);
       const id = ctx.student.studentDbId;
       if (typeof id !== "number") {
         throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن تنفيذ هذه العملية بحساب الإدارة" });

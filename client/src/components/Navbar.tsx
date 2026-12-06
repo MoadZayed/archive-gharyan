@@ -11,10 +11,14 @@ import {
   LogOut,
   Upload,
   BookOpen,
+  Library as LibraryIcon,
+  Search,
   Star,
   Menu,
   Loader2,
+  WifiOff,
 } from "lucide-react";
+import { useDataSaver } from "@/contexts/DataSaverContext";
 import { toast } from "sonner";
 import {
   Tooltip,
@@ -34,6 +38,7 @@ import { formatArabicError } from "@/lib/utils";
 
 export default function Navbar() {
   const { user, logout, login } = useAuth();
+  const { dataSaverEnabled, toggleDataSaver } = useDataSaver();
   const [location, navigate] = useLocation();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
@@ -80,7 +85,8 @@ export default function Navbar() {
 
         <nav className="hidden lg:flex items-center gap-6">
           {[
-            { path: "/files", label: "الأرشيف الرئيسي" },
+            { path: "/library", label: "مكتبتي" },
+            { path: "/files", label: "البحث العام" },
             { path: "/leaderboard", label: "لوحة الصدارة" },
             { path: "/my-subjects", label: "موادي" },
           ].map((link) => (
@@ -210,13 +216,43 @@ export default function Navbar() {
 
                 <div className="space-y-2">
                   <Button
+                    onClick={() => navigate("/library")}
+                    variant="ghost"
+                    className="w-full h-12 justify-start rounded-xl font-medium text-base gap-3 px-4 hover:bg-muted lg:hidden"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <LibraryIcon size={20} style={{ color: "var(--accent-primary)" }} />
+                    مكتبتي الدراسية
+                  </Button>
+                  <Button
                     onClick={() => navigate("/files")}
                     variant="ghost"
                     className="w-full h-12 justify-start rounded-xl font-medium text-base gap-3 px-4 hover:bg-muted lg:hidden"
                     style={{ color: "var(--text-primary)" }}
                   >
-                    <BookOpen size={20} className="text-emerald-500" />
-                    الأرشيف الرئيسي
+                    <Search size={20} style={{ color: "var(--accent-secondary)" }} />
+                    البحث العام
+                  </Button>
+                  <Button
+                    onClick={toggleDataSaver}
+                    variant="ghost"
+                    className="w-full h-12 justify-between rounded-xl font-medium text-sm gap-3 px-4 hover:bg-muted"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <span className="inline-flex items-center gap-3">
+                      <WifiOff size={20} style={{ color: "var(--accent-primary)" }} />
+                      وضع توفير البيانات
+                    </span>
+                    <span
+                      className="px-2 py-0.5 rounded-full text-xs font-black border"
+                      style={{
+                        backgroundColor: "var(--bg-secondary)",
+                        borderColor: "var(--border-color)",
+                        color: dataSaverEnabled ? "var(--accent-primary)" : "var(--text-muted)",
+                      }}
+                    >
+                      {dataSaverEnabled ? "مفعّل" : "متوقف"}
+                    </span>
                   </Button>
                   <Button
                     onClick={() => navigate("/leaderboard")}

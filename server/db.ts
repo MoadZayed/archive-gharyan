@@ -8,8 +8,16 @@ import {
   comments, InsertComment, fileVotes, fileReports,
   Student, InsertStudent,
   favorites, notifications, InsertNotification,
-  adminAuthState, appSettings, takedownRequests, auditLog, professorSubjects, fileDownloads
+  adminAuthState, appSettings, takedownRequests, auditLog, professorSubjects, fileDownloads,
+  fileViews, fileReviews, userCourses, studentCourses
 } from "../drizzle/schema";
+import {
+  doesFileMatchSubject,
+  MAX_STUDENT_SELECTED_COURSES,
+  resolveSubjectMetadata,
+  type ResolvedSubjectInfo,
+} from "../shared/libraryCatalog";
+import { formatProfessorBadgeLabel } from "../shared/professorPortal";
 import {
   computeTrustedUploaderTransition,
   DEFAULT_TRUSTED_UPLOADER_THRESHOLD,
@@ -291,6 +299,27 @@ const SCHEMA_SQL = [
     seenNoteVersion INT NOT NULL DEFAULT 0,
     UNIQUE KEY file_downloads_user_file_uq (userId, fileId),
     KEY file_downloads_file_idx (fileId)
+  )`,
+  `ALTER TABLE students ADD COLUMN dataSaverEnabled BOOLEAN NOT NULL DEFAULT FALSE`,
+  `CREATE TABLE IF NOT EXISTS file_views (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    collegeId INT NOT NULL DEFAULT 1,
+    userId INT NOT NULL,
+    fileId INT NOT NULL,
+    firstOpenedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    lastOpenedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    openCount INT NOT NULL DEFAULT 1,
+    UNIQUE KEY file_views_user_file_uq (userId, fileId),
+    KEY file_views_user_last_idx (userId, lastOpenedAt)
+  )`,
+  `CREATE TABLE IF NOT EXISTS file_reviews (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    collegeId INT NOT NULL DEFAULT 1,
+    userId INT NOT NULL,
+    fileId INT NOT NULL,
+    reviewedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    UNIQUE KEY file_reviews_user_file_uq (userId, fileId),
+    KEY file_reviews_user_idx (userId)
   )`,
 ];
 
@@ -1106,6 +1135,7 @@ export async function resetAllStudentsCourses(collegeId = DEFAULT_COLLEGE_ID) {
       .set({ enrolledCourses: null, onboardingCompleted: false, coursesUpdatedAt: new Date() } as any)
       .where(eq(students.collegeId, collegeId));
     await tx.delete(schema.studentCourses).where(eq(schema.studentCourses.collegeId, collegeId));
+    await tx.delete(schema.userCourses).where(eq(schema.userCourses.collegeId, collegeId));
     return { success: true, collegeId };
   });
 }
@@ -1118,6 +1148,7 @@ export async function resetStudentCourses(id: number) {
       .set({ enrolledCourses: null, onboardingCompleted: false, coursesUpdatedAt: new Date() } as any)
       .where(eq(students.id, id));
     await tx.delete(schema.studentCourses).where(eq(schema.studentCourses.studentId, String(id)));
+    await tx.delete(schema.userCourses).where(eq(schema.userCourses.studentID, id));
     return { success: true, studentId: id };
   });
 }
@@ -2198,4 +2229,685 @@ export async function getProfessorOwnContentWithStats(
     ...r,
     uniqueStudentsCount: uniqueMap.get(r.id) ?? 0,
   }));
+}
+
+// ==================== Phase 3: Student Library (`مكتبتي`) Helpers ====================
+
+/**
+ * Reuses existing `studentCourses` and `userCourses` (falling back to `students.enrolledCourses` JSON)
+ * without creating any duplicate course tables.
+ */
+export async function getStudentSelectedCoursesFromDb(
+  studentDbId: number,
+  collegeId: number = DEFAULT_COLLEGE_ID
+): Promise<ResolvedSubjectInfo[]> {
+  const db = await getDb();
+  if (!db || !Number.isInteger(studentDbId) || studentDbId <= 0) return [];
+  const safeCollegeId = collegeId > 0 ? collegeId : DEFAULT_COLLEGE_ID;
+
+  const [scRows, ucRows, stuRows] = await Promise.all([
+    db
+      .select({ courseId: studentCourses.courseId })
+      .from(studentCourses)
+      .where(
+        and(
+          eq(studentCourses.collegeId, safeCollegeId),
+          eq(studentCourses.studentId, String(studentDbId))
+        )
+      ),
+    db
+      .select({
+        courseCode: userCourses.courseCode,
+        courseName: userCourses.courseName,
+      })
+      .from(userCourses)
+      .where(
+        and(
+          eq(userCourses.collegeId, safeCollegeId),
+          eq(userCourses.studentID, studentDbId)
+        )
+      ),
+    db
+      .select({ enrolledCourses: students.enrolledCourses })
+      .from(students)
+      .where(eq(students.id, studentDbId))
+      .limit(1),
+  ]);
+
+  const rawCandidates: string[] = [];
+  for (const r of scRows) {
+    if (r.courseId) rawCandidates.push(r.courseId);
+  }
+  for (const r of ucRows) {
+    if (r.courseCode && r.courseName) {
+      rawCandidates.push(`${r.courseCode} - ${r.courseName}`);
+    } else if (r.courseName) {
+      rawCandidates.push(r.courseName);
+    } else if (r.courseCode) {
+      rawCandidates.push(r.courseCode);
+    }
+  }
+  if (rawCandidates.length === 0 && stuRows[0]?.enrolledCourses) {
+    try {
+      const parsed = JSON.parse(stuRows[0].enrolledCourses);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === "string" && item.trim()) rawCandidates.push(item.trim());
+        }
+      }
+    } catch {}
+  }
+
+  const seenIds = new Set<string>();
+  const resolved: ResolvedSubjectInfo[] = [];
+  for (const raw of rawCandidates) {
+    const meta = resolveSubjectMetadata(raw);
+    const key = meta.id.toUpperCase();
+    if (key === "UNKNOWN" || seenIds.has(key)) continue;
+    seenIds.add(key);
+    resolved.push(meta);
+    if (resolved.length >= MAX_STUDENT_SELECTED_COURSES) break;
+  }
+
+  return resolved;
+}
+
+/**
+ * Atomically syncs the student's selected courses (0..6) across BOTH existing tables:
+ * `studentCourses` + `userCourses`, plus `students.enrolledCourses`.
+ */
+export async function syncStudentSelectedCoursesInDb(
+  studentDbId: number,
+  collegeId: number,
+  rawSubjects: string[]
+): Promise<ResolvedSubjectInfo[]> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const safeCollegeId = collegeId > 0 ? collegeId : DEFAULT_COLLEGE_ID;
+
+  const seenIds = new Set<string>();
+  const resolved: ResolvedSubjectInfo[] = [];
+  for (const raw of rawSubjects) {
+    const meta = resolveSubjectMetadata(raw);
+    const key = meta.id.toUpperCase();
+    if (key === "UNKNOWN" || seenIds.has(key)) continue;
+    seenIds.add(key);
+    resolved.push(meta);
+  }
+  if (resolved.length > MAX_STUDENT_SELECTED_COURSES) {
+    throw new Error(`لا يمكنك اختيار أكثر من ${MAX_STUDENT_SELECTED_COURSES} مواد`);
+  }
+
+  await db.transaction(async (tx) => {
+    await tx
+      .select({ id: students.id })
+      .from(students)
+      .where(eq(students.id, studentDbId))
+      .for("update");
+
+    await tx
+      .delete(studentCourses)
+      .where(
+        and(
+          eq(studentCourses.collegeId, safeCollegeId),
+          eq(studentCourses.studentId, String(studentDbId))
+        )
+      );
+
+    await tx
+      .delete(userCourses)
+      .where(
+        and(
+          eq(userCourses.collegeId, safeCollegeId),
+          eq(userCourses.studentID, studentDbId)
+        )
+      );
+
+    if (resolved.length > 0) {
+      await tx.insert(studentCourses).values(
+        resolved.map((c) => ({
+          collegeId: safeCollegeId,
+          studentId: String(studentDbId),
+          courseId: c.canonicalLabel,
+          semester: c.semester ? c.semester.slice(0, 20) : null,
+        }))
+      );
+      await tx.insert(userCourses).values(
+        resolved.map((c) => ({
+          collegeId: safeCollegeId,
+          studentID: studentDbId,
+          courseName: c.name,
+          courseCode: c.code,
+          semester: c.semester ? c.semester.slice(0, 20) : null,
+        }))
+      );
+    }
+
+    await tx
+      .update(students)
+      .set({
+        enrolledCourses:
+          resolved.length > 0
+            ? JSON.stringify(resolved.map((c) => c.canonicalLabel))
+            : null,
+        onboardingCompleted: resolved.length > 0,
+        coursesUpdatedAt: new Date(),
+      } as any)
+      .where(eq(students.id, studentDbId));
+  });
+
+  return resolved;
+}
+
+export async function recordStudentFileViewInDb(
+  userId: number,
+  fileId: number,
+  collegeId: number = DEFAULT_COLLEGE_ID
+): Promise<{ isFirstOpen: boolean }> {
+  const db = await getDb();
+  if (!db || !Number.isInteger(userId) || userId <= 0) {
+    return { isFirstOpen: false };
+  }
+  const safeCollegeId = collegeId > 0 ? collegeId : DEFAULT_COLLEGE_ID;
+  const now = new Date();
+
+  const existing = await db
+    .select({ id: fileViews.id })
+    .from(fileViews)
+    .where(and(eq(fileViews.userId, userId), eq(fileViews.fileId, fileId)))
+    .limit(1);
+
+  if (existing.length === 0) {
+    await db
+      .insert(fileViews)
+      .values({
+        collegeId: safeCollegeId,
+        userId,
+        fileId,
+        firstOpenedAt: now,
+        lastOpenedAt: now,
+        openCount: 1,
+      })
+      .onDuplicateKeyUpdate({
+        set: {
+          lastOpenedAt: now,
+          openCount: sql`${fileViews.openCount} + 1`,
+        },
+      });
+    return { isFirstOpen: true };
+  }
+
+  await db
+    .update(fileViews)
+    .set({
+      lastOpenedAt: now,
+      openCount: sql`${fileViews.openCount} + 1`,
+    })
+    .where(and(eq(fileViews.userId, userId), eq(fileViews.fileId, fileId)));
+
+  return { isFirstOpen: false };
+}
+
+export async function toggleStudentFileReviewedInDb(
+  userId: number,
+  fileId: number,
+  collegeId: number = DEFAULT_COLLEGE_ID,
+  forceReviewed?: boolean
+): Promise<{ isReviewed: boolean }> {
+  const db = await getDb();
+  if (!db || !Number.isInteger(userId) || userId <= 0) {
+    return { isReviewed: false };
+  }
+  const safeCollegeId = collegeId > 0 ? collegeId : DEFAULT_COLLEGE_ID;
+
+  const existing = await db
+    .select({ id: fileReviews.id })
+    .from(fileReviews)
+    .where(and(eq(fileReviews.userId, userId), eq(fileReviews.fileId, fileId)))
+    .limit(1);
+
+  const shouldBeReviewed =
+    forceReviewed !== undefined ? forceReviewed : existing.length === 0;
+
+  if (shouldBeReviewed) {
+    if (existing.length === 0) {
+      await db
+        .insert(fileReviews)
+        .values({
+          collegeId: safeCollegeId,
+          userId,
+          fileId,
+          reviewedAt: new Date(),
+        })
+        .onDuplicateKeyUpdate({ set: { reviewedAt: new Date() } });
+    }
+    return { isReviewed: true };
+  }
+
+  if (existing.length > 0) {
+    await db
+      .delete(fileReviews)
+      .where(and(eq(fileReviews.userId, userId), eq(fileReviews.fileId, fileId)));
+  }
+  return { isReviewed: false };
+}
+
+export async function setStudentDataSaverInDb(
+  userId: number,
+  enabled: boolean
+): Promise<boolean> {
+  const db = await getDb();
+  if (!db || !Number.isInteger(userId) || userId <= 0) return enabled;
+  await db
+    .update(students)
+    .set({ dataSaverEnabled: enabled } as any)
+    .where(eq(students.id, userId));
+  return enabled;
+}
+
+export async function getStudentLibraryOverviewFromDb(
+  userId: number,
+  collegeId: number = DEFAULT_COLLEGE_ID
+) {
+  const db = await getDb();
+  const safeCollegeId = collegeId > 0 ? collegeId : DEFAULT_COLLEGE_ID;
+  if (!db || !Number.isInteger(userId) || userId <= 0) {
+    return {
+      subjects: [],
+      lastViewedFile: null,
+      dataSaverEnabled: false,
+    };
+  }
+
+  const [selectedSubjects, stuRows, publicFiles, profLinks, viewedRows, reviewedRows, recentViews] =
+    await Promise.all([
+      getStudentSelectedCoursesFromDb(userId, safeCollegeId),
+      db
+        .select({ dataSaverEnabled: students.dataSaverEnabled })
+        .from(students)
+        .where(eq(students.id, userId))
+        .limit(1),
+      db
+        .select({
+          id: academicFiles.id,
+          subject: academicFiles.subject,
+          courseCode: academicFiles.courseCode,
+          doctorName: academicFiles.doctorName,
+          source: academicFiles.source,
+        })
+        .from(academicFiles)
+        .where(
+          and(
+            eq(academicFiles.collegeId, safeCollegeId),
+            eq(academicFiles.visibility, "public"),
+            eq(academicFiles.isApproved, true),
+            isNull(academicFiles.deletedAt)
+          )
+        ),
+      db
+        .select({
+          subjectId: professorSubjects.subjectId,
+          professorName: students.professorName,
+          fullName: students.fullName,
+        })
+        .from(professorSubjects)
+        .innerJoin(students, eq(professorSubjects.professorId, students.id))
+        .where(
+          and(
+            eq(professorSubjects.collegeId, safeCollegeId),
+            isNull(students.deletedAt)
+          )
+        ),
+      db
+        .select({ fileId: fileViews.fileId })
+        .from(fileViews)
+        .where(eq(fileViews.userId, userId)),
+      db
+        .select({ fileId: fileReviews.fileId })
+        .from(fileReviews)
+        .where(eq(fileReviews.userId, userId)),
+      db
+        .select({
+          lastOpenedAt: fileViews.lastOpenedAt,
+          fileId: academicFiles.id,
+          fileName: academicFiles.fileName,
+          title: academicFiles.title,
+          subject: academicFiles.subject,
+          courseCode: academicFiles.courseCode,
+          fileSize: academicFiles.fileSize,
+          mimeType: academicFiles.mimeType,
+          kind: academicFiles.kind,
+          youtubeId: academicFiles.youtubeId,
+          source: academicFiles.source,
+          uploaderRole: academicFiles.uploaderRole,
+          doctorName: academicFiles.doctorName,
+          professorNote: academicFiles.professorNote,
+          professorNoteVersion: academicFiles.professorNoteVersion,
+          uploadedByStudentID: academicFiles.uploadedByStudentID,
+          fileUrl: academicFiles.fileUrl,
+        })
+        .from(fileViews)
+        .innerJoin(academicFiles, eq(fileViews.fileId, academicFiles.id))
+        .where(
+          and(
+            eq(fileViews.userId, userId),
+            eq(academicFiles.collegeId, safeCollegeId),
+            eq(academicFiles.visibility, "public"),
+            eq(academicFiles.isApproved, true),
+            isNull(academicFiles.deletedAt)
+          )
+        )
+        .orderBy(desc(fileViews.lastOpenedAt))
+        .limit(1),
+    ]);
+
+  const viewedSet = new Set<number>(viewedRows.map((v) => v.fileId));
+  const reviewedSet = new Set<number>(reviewedRows.map((r) => r.fileId));
+
+  const subjects = selectedSubjects.map((sub) => {
+    const matchedFiles = publicFiles.filter((f) => doesFileMatchSubject(f, sub));
+    const totalFilesCount = matchedFiles.length;
+    let reviewedCount = 0;
+    let unopenedCount = 0;
+    for (const f of matchedFiles) {
+      if (reviewedSet.has(f.id)) reviewedCount += 1;
+      if (!viewedSet.has(f.id)) unopenedCount += 1;
+    }
+
+    // Resolve primary doctor name: prefer assigned professor in `professor_subjects`, then doctorName on professor files, then most common doctorName
+    const assignedProf = profLinks.find((p) =>
+      doesFileMatchSubject({ subject: p.subjectId }, sub)
+    );
+    let doctorName: string | null = assignedProf
+      ? assignedProf.professorName || assignedProf.fullName
+      : null;
+    if (!doctorName) {
+      const profFile = matchedFiles.find(
+        (f) => f.source === "professor" && f.doctorName
+      );
+      if (profFile?.doctorName) {
+        doctorName = profFile.doctorName;
+      } else {
+        const docCounts = new Map<string, number>();
+        for (const f of matchedFiles) {
+          if (f.doctorName && !f.doctorName.includes("عام")) {
+            docCounts.set(f.doctorName, (docCounts.get(f.doctorName) ?? 0) + 1);
+          }
+        }
+        let bestCount = 0;
+        for (const [doc, cnt] of docCounts.entries()) {
+          if (cnt > bestCount) {
+            bestCount = cnt;
+            doctorName = doc;
+          }
+        }
+      }
+    }
+
+    const progressPercent =
+      totalFilesCount > 0
+        ? Math.min(100, Math.round((reviewedCount / totalFilesCount) * 100))
+        : 0;
+
+    return {
+      ...sub,
+      doctorName: doctorName ? formatProfessorBadgeLabel(doctorName) : null,
+      totalFilesCount,
+      reviewedCount,
+      unopenedCount,
+      hasNew: unopenedCount > 0,
+      progressPercent,
+    };
+  });
+
+  const lastRow = recentViews[0];
+  let lastViewedFile = null;
+  if (lastRow) {
+    const resolvedSub = resolveSubjectMetadata(
+      lastRow.courseCode || lastRow.subject
+    );
+    const isProf =
+      lastRow.source === "professor" || lastRow.uploaderRole === "professor";
+    lastViewedFile = {
+      id: lastRow.fileId,
+      fileName: lastRow.title || lastRow.fileName,
+      fileUrl: lastRow.fileUrl,
+      mimeType: lastRow.mimeType,
+      fileSize: lastRow.fileSize,
+      kind: lastRow.kind ?? "file",
+      youtubeId: lastRow.youtubeId ?? null,
+      source: lastRow.source,
+      uploaderRole: lastRow.uploaderRole,
+      professorNote: lastRow.professorNote ?? null,
+      professorNoteVersion: Number(lastRow.professorNoteVersion ?? 0),
+      doctorDisplayBadge: isProf
+        ? formatProfessorBadgeLabel(lastRow.doctorName)
+        : null,
+      uploadedByStudentID: lastRow.uploadedByStudentID,
+      subjectId: resolvedSub.id,
+      subjectCode: resolvedSub.code,
+      subjectName: resolvedSub.name,
+      lastOpenedAt: lastRow.lastOpenedAt.toISOString(),
+    };
+  }
+
+  return {
+    subjects,
+    lastViewedFile,
+    dataSaverEnabled: Boolean(stuRows[0]?.dataSaverEnabled),
+  };
+}
+
+export async function getSubjectLibraryContentFromDb(
+  userId: number,
+  collegeId: number,
+  rawSubjectId: string,
+  filters?: { year?: number; doctorName?: string }
+) {
+  const db = await getDb();
+  const safeCollegeId = collegeId > 0 ? collegeId : DEFAULT_COLLEGE_ID;
+  const subject = resolveSubjectMetadata(rawSubjectId);
+  if (!db) {
+    return {
+      subject: { ...subject, isEnrolled: false },
+      availableYears: [],
+      availableDoctors: [],
+      progress: { totalCount: 0, reviewedCount: 0, progressPercent: 0 },
+      fromDoctor: [],
+      summariesAndSheets: [],
+      examsByYear: [],
+      curriculum: [],
+    };
+  }
+
+  const [selectedSubjects, rows, viewedRows, reviewedRows, favRows] =
+    await Promise.all([
+      getStudentSelectedCoursesFromDb(userId, safeCollegeId),
+      db
+        .select({
+          id: academicFiles.id,
+          fileName: academicFiles.fileName,
+          title: academicFiles.title,
+          fileType: academicFiles.fileType,
+          subject: academicFiles.subject,
+          courseCode: academicFiles.courseCode,
+          doctorName: academicFiles.doctorName,
+          year: academicFiles.year,
+          semester: academicFiles.semester,
+          academicYear: academicFiles.academicYear,
+          description: academicFiles.description,
+          lectureNumber: academicFiles.lectureNumber,
+          fileSize: academicFiles.fileSize,
+          fileUrl: academicFiles.fileUrl,
+          mimeType: academicFiles.mimeType,
+          views: academicFiles.views,
+          downloads: academicFiles.downloads,
+          source: academicFiles.source,
+          uploaderRole: academicFiles.uploaderRole,
+          kind: academicFiles.kind,
+          youtubeId: academicFiles.youtubeId,
+          professorNote: academicFiles.professorNote,
+          professorNoteVersion: academicFiles.professorNoteVersion,
+          uploadedByStudentID: academicFiles.uploadedByStudentID,
+          createdAt: academicFiles.createdAt,
+          uploaderProfName: students.professorName,
+        })
+        .from(academicFiles)
+        .leftJoin(students, eq(academicFiles.uploadedByStudentID, students.id))
+        .where(
+          and(
+            eq(academicFiles.collegeId, safeCollegeId),
+            eq(academicFiles.visibility, "public"),
+            eq(academicFiles.isApproved, true),
+            isNull(academicFiles.deletedAt)
+          )
+        )
+        .orderBy(desc(academicFiles.createdAt)),
+      db
+        .select({ fileId: fileViews.fileId })
+        .from(fileViews)
+        .where(eq(fileViews.userId, userId)),
+      db
+        .select({ fileId: fileReviews.fileId })
+        .from(fileReviews)
+        .where(eq(fileReviews.userId, userId)),
+      db
+        .select({ fileId: favorites.fileID })
+        .from(favorites)
+        .where(eq(favorites.studentID, userId)),
+    ]);
+
+  const isEnrolled = selectedSubjects.some(
+    (s) => s.id.toUpperCase() === subject.id.toUpperCase()
+  );
+
+  const subjectRows = rows.filter((r) => doesFileMatchSubject(r, subject));
+  const seenNoteMap = await getUserSeenNoteVersionsMap(
+    userId,
+    subjectRows.map((r) => r.id)
+  );
+  const viewedSet = new Set<number>(viewedRows.map((v) => v.fileId));
+  const reviewedSet = new Set<number>(reviewedRows.map((r) => r.fileId));
+  const favSet = new Set<number>(favRows.map((f) => f.fileId));
+
+  // Overall progress for the subject across all its approved items
+  const totalCount = subjectRows.length;
+  let reviewedCount = 0;
+  const yearsSet = new Set<number>();
+  const doctorsSet = new Set<string>();
+
+  for (const r of subjectRows) {
+    if (reviewedSet.has(r.id)) reviewedCount += 1;
+    if (Number.isInteger(r.year) && r.year > 1990) yearsSet.add(r.year);
+    const doc = (r.uploaderProfName || r.doctorName || "").trim();
+    if (doc) doctorsSet.add(doc);
+  }
+
+  const availableYears = Array.from(yearsSet).sort((a, b) => b - a);
+  const availableDoctors = Array.from(doctorsSet).sort((a, b) =>
+    a.localeCompare(b, "ar")
+  );
+
+  // Apply lightweight Year / Doctor filters
+  const filteredRows = subjectRows.filter((r) => {
+    if (filters?.year !== undefined && r.year !== filters.year) return false;
+    if (filters?.doctorName) {
+      const doc = (r.uploaderProfName || r.doctorName || "").trim();
+      if (doc !== filters.doctorName.trim()) return false;
+    }
+    return true;
+  });
+
+  const enrich = (r: (typeof filteredRows)[number]) => {
+    const isProf = r.source === "professor" || r.uploaderRole === "professor";
+    return {
+      id: r.id,
+      fileName: r.title || r.fileName,
+      rawFileName: r.fileName,
+      fileType: r.fileType,
+      subject: r.subject,
+      courseCode: r.courseCode,
+      doctorName: r.doctorName,
+      year: r.year,
+      semester: r.semester,
+      academicYear: r.academicYear,
+      description: r.description,
+      lectureNumber: r.lectureNumber,
+      fileSize: r.fileSize,
+      fileUrl: r.fileUrl,
+      mimeType: r.mimeType,
+      views: r.views,
+      downloads: r.downloads,
+      source: r.source,
+      uploaderRole: r.uploaderRole,
+      kind: r.kind ?? "file",
+      youtubeId: r.youtubeId ?? null,
+      professorNote: r.professorNote ?? null,
+      professorNoteVersion: Number(r.professorNoteVersion ?? 0),
+      seenNoteVersion: seenNoteMap.get(r.id) ?? 0,
+      // Phase 2 strict rule: `د. {الاسم}` ONLY on professor content; student files have NO badge/uploader name
+      uploadedBy: null,
+      doctorDisplayBadge: isProf
+        ? formatProfessorBadgeLabel(r.uploaderProfName || r.doctorName)
+        : null,
+      uploadedByStudentID: r.uploadedByStudentID,
+      isViewed: viewedSet.has(r.id),
+      isReviewed: reviewedSet.has(r.id),
+      isFavorite: favSet.has(r.id),
+      createdAt: r.createdAt.toISOString(),
+    };
+  };
+
+  const enrichedAll = filteredRows.map(enrich);
+
+  // Tab 1: من الدكتور — professor files, videos & notes
+  const fromDoctor = enrichedAll.filter(
+    (f) => f.source === "professor" || f.uploaderRole === "professor"
+  );
+
+  // Tab 2: ملخصات وشيتات — student summaries & sheets
+  const summariesAndSheets = enrichedAll.filter(
+    (f) =>
+      f.source !== "professor" &&
+      f.uploaderRole !== "professor" &&
+      f.fileType === "summary"
+  );
+
+  // Tab 3: نصفي ونهائي — grouped by Year, newest first
+  const examItems = enrichedAll.filter(
+    (f) => f.fileType === "exam_mid" || f.fileType === "exam_final"
+  );
+  const examsByYearMap = new Map<number, typeof enrichedAll>();
+  for (const ex of examItems) {
+    const yr = ex.year || new Date().getFullYear();
+    const list = examsByYearMap.get(yr) ?? [];
+    list.push(ex);
+    examsByYearMap.set(yr, list);
+  }
+  const examsByYear = Array.from(examsByYearMap.entries())
+    .sort((a, b) => b[0] - a[0])
+    .map(([year, items]) => ({ year, items }));
+
+  // Tab 4: المنهج — syllabus / curriculum items
+  const curriculum = enrichedAll.filter((f) => f.fileType === "curriculum");
+
+  const progressPercent =
+    totalCount > 0
+      ? Math.min(100, Math.round((reviewedCount / totalCount) * 100))
+      : 0;
+
+  return {
+    subject: { ...subject, isEnrolled },
+    availableYears,
+    availableDoctors,
+    progress: {
+      totalCount,
+      reviewedCount,
+      progressPercent,
+    },
+    fromDoctor,
+    summariesAndSheets,
+    examsByYear,
+    curriculum,
+  };
 }

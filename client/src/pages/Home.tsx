@@ -26,7 +26,7 @@ export default function Home() {
 
   useEffect(() => {
     if (user) {
-      navigate("/files");
+      navigate("/library");
     }
   }, [user, navigate]);
 

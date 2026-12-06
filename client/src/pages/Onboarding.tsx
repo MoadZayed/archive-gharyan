@@ -72,10 +72,10 @@ export default function Onboarding() {
 
   const saveMutation = trpc.students.completeOnboarding.useMutation({
     onSuccess: async () => {
-      toast.success("تم تحديث موادك بنجاح! جاري توجيهك...");
+      toast.success("تم تحديث موادك بنجاح! جاري توجيهك إلى مكتبتك...");
       // Use window.location.href for a full reload to ensure global state (onboardingCompleted) is updated
       setTimeout(() => {
-        window.location.href = "/files";
+        window.location.href = "/library";
       }, 1500);
     },
     onError: (err) => {
@@ -138,15 +138,15 @@ export default function Onboarding() {
             </div>
             
             <div className="flex items-center gap-2">
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={() => navigate("/files")} 
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate("/library")}
                 className="font-semibold gap-2 transition-colors h-9"
                 style={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
               >
                 <ArrowRight className="h-4 w-4" />
-                <span className="hidden xs:inline">العودة للملفات</span>
+                <span className="hidden xs:inline">العودة لمكتبتي</span>
                 <span className="xs:hidden">رجوع</span>
               </Button>
               

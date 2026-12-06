@@ -11,15 +11,19 @@ import {
   FileWarning,
   Flag,
   GraduationCap,
+  HardDrive,
   Loader2,
   Maximize2,
   Video,
+  WifiOff,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { useDataSaver } from "@/contexts/DataSaverContext";
+import { formatFileSizeAr } from "@shared/libraryCatalog";
 import CommentsSection from "./CommentsSection";
 import YoutubeFacadePlayer from "./YoutubeFacadePlayer";
 import ProfessorNoteModal from "./ProfessorNoteModal";
@@ -34,6 +38,7 @@ interface FilePreviewModalProps {
     fileUrl: string;
     mimeType: string;
     uploadedByStudentID: number;
+    fileSize?: number;
     subject?: string;
     kind?: "file" | "video";
     youtubeId?: string | null;
@@ -45,17 +50,22 @@ interface FilePreviewModalProps {
     seenNoteVersion?: number;
   } | null;
   onDownload?: () => void;
+  onViewed?: (fileId: number) => void;
 }
 
 export default function FilePreviewModal({
   isOpen,
   onClose,
   file,
+  onViewed,
 }: FilePreviewModalProps) {
   const { user } = useAuth();
+  const { dataSaverEnabled } = useDataSaver();
   const [zoom, setZoom] = useState(1);
   const [downloading, setDownloading] = useState(false);
   const [downloadErr, setDownloadErr] = useState<string | null>(null);
+  const [previewUnlockedInDataSaver, setPreviewUnlockedInDataSaver] =
+    useState(false);
   const [notePopup, setNotePopup] = useState<{
     fileId: number;
     doctorBadge: string | null;
@@ -70,14 +80,35 @@ export default function FilePreviewModal({
 
   const downloadMutation = trpc.files.download.useMutation();
   const openVideoMutation = trpc.files.openVideo.useMutation();
+  const recordViewMutation = trpc.library.recordFileView.useMutation({
+    onSuccess: () => {
+      if (file?.id) onViewed?.(file.id);
+    },
+  });
+
+  useEffect(() => {
+    setPreviewUnlockedInDataSaver(false);
+    setZoom(1);
+    setDownloadErr(null);
+    if (isOpen && file?.id && user?.role === "student") {
+      recordViewMutation.mutate({ fileId: file.id });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, file?.id]);
+
+  const effectiveKind = file?.kind ?? "file";
+  const shouldFetchPreview =
+    Boolean(file && isOpen) &&
+    (effectiveKind === "video" || !dataSaverEnabled || previewUnlockedInDataSaver);
+
   const previewQuery = trpc.files.preview.useQuery(
     { fileId: file?.id as number },
-    { enabled: !!file && isOpen, retry: false }
+    { enabled: shouldFetchPreview, retry: false }
   );
 
   if (!file) return null;
 
-  const effectiveKind = previewQuery.data?.kind ?? file.kind ?? "file";
+  const resolvedKind = previewQuery.data?.kind ?? effectiveKind;
   const effectiveYoutubeId =
     previewQuery.data?.youtubeId ?? file.youtubeId ?? null;
   const isProfessorContent =
@@ -86,10 +117,12 @@ export default function FilePreviewModal({
     previewQuery.data?.source === "professor";
   const effectiveNote =
     previewQuery.data?.professorNote ?? file.professorNote ?? null;
-  const effectiveNoteVersion =
-    previewQuery.data?.professorNoteVersion ?? file.professorNoteVersion ?? 0;
   const doctorBadge =
     file.doctorDisplayBadge || (isProfessorContent ? "د. أستاذ المادة" : null);
+  const sizeLabel =
+    typeof file.fileSize === "number"
+      ? formatFileSizeAr(file.fileSize, resolvedKind)
+      : null;
 
   const handleDownloadWrapper = async () => {
     setDownloading(true);
@@ -144,15 +177,16 @@ export default function FilePreviewModal({
         });
       }
     } catch {
-      // Facade still plays client-side; silent telemetry/note fallback
+      // Facade still plays client-side
     }
   };
 
   const isImage =
-    effectiveKind === "file" && (file.mimeType || "").startsWith("image/");
+    resolvedKind === "file" && (file.mimeType || "").startsWith("image/");
   const isPdf =
-    effectiveKind === "file" &&
+    resolvedKind === "file" &&
     (file.mimeType || "").toLowerCase().includes("pdf");
+  const canInlinePreview = isImage || isPdf;
   const absoluteUrl = previewQuery.data?.url;
   const canReportProfessorContent =
     Boolean(user) &&
@@ -184,15 +218,15 @@ export default function FilePreviewModal({
                     color: "var(--accent-primary)",
                   }}
                 >
-                  {effectiveKind === "video" ? (
+                  {resolvedKind === "video" ? (
                     <Video size={24} />
                   ) : (
                     <Eye size={24} />
                   )}
                 </div>
                 <div className="overflow-hidden">
-                  {isProfessorContent && doctorBadge && (
-                    <div className="mb-1 flex items-center gap-1.5">
+                  <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                    {isProfessorContent && doctorBadge && (
                       <span
                         className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-black border"
                         style={{
@@ -204,15 +238,29 @@ export default function FilePreviewModal({
                         <GraduationCap className="w-3.5 h-3.5" />
                         {doctorBadge}
                       </span>
-                    </div>
-                  )}
+                    )}
+                    {sizeLabel && (
+                      <span
+                        dir="ltr"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border"
+                        style={{
+                          backgroundColor: "var(--bg-secondary)",
+                          borderColor: "var(--border-pink)",
+                          color: "var(--text-muted)",
+                        }}
+                      >
+                        <HardDrive className="w-3 h-3" />
+                        {sizeLabel}
+                      </span>
+                    )}
+                  </div>
                   <ShadcnDialogTitle className="text-lg md:text-xl font-black truncate">
                     {previewQuery.data?.fileName || file.fileName}
                   </ShadcnDialogTitle>
                 </div>
               </div>
 
-              {effectiveKind !== "video" && (
+              {resolvedKind !== "video" && (
                 <Button
                   onClick={handleDownloadWrapper}
                   disabled={downloading}
@@ -224,7 +272,13 @@ export default function FilePreviewModal({
                   ) : (
                     <Download size={18} />
                   )}
-                  {downloading ? "جاري التجهيز..." : "تحميل الملف"}
+                  <span>
+                    {downloading
+                      ? "جاري التجهيز..."
+                      : sizeLabel
+                        ? `تحميل (${sizeLabel})`
+                        : "تحميل الملف"}
+                  </span>
                 </Button>
               )}
             </div>
@@ -247,9 +301,9 @@ export default function FilePreviewModal({
               className="mt-2 text-xs font-bold opacity-80"
               style={{ color: "var(--text-muted)" }}
             >
-              {effectiveKind === "video"
+              {resolvedKind === "video"
                 ? "محاضرة مرئية بوضع الخصوصية — لا يتم تحميل مشغّل الفيديو إلا بعد الضغط على زر التشغيل."
-                : "ملاحظة: رابط التحميل مؤقت وقد ينتهي. إذا فشل التحميل اضغط \"تحميل الملف\" مرة أخرى."}
+                : "ملاحظة: رابط التحميل مؤقت وقد ينتهي. إذا فشل التحميل اضغط زر التحميل مرة أخرى."}
             </p>
           </ShadcnDialogHeader>
 
@@ -287,7 +341,63 @@ export default function FilePreviewModal({
             )}
 
             <div className="flex-1 flex items-center justify-center min-h-[48vh] relative">
-              {previewQuery.isLoading ? (
+              {resolvedKind === "file" &&
+              dataSaverEnabled &&
+              !previewUnlockedInDataSaver ? (
+                <div
+                  className="flex flex-col items-center text-center max-w-md p-6 rounded-3xl border"
+                  style={{
+                    backgroundColor: "var(--bg-cards)",
+                    borderColor: "var(--border-pink)",
+                  }}
+                >
+                  <div
+                    className="w-16 h-16 rounded-2xl flex items-center justify-center mb-4 border"
+                    style={{
+                      backgroundColor: "var(--bg-secondary)",
+                      borderColor: "var(--border-pink)",
+                      color: "var(--accent-primary)",
+                    }}
+                  >
+                    <WifiOff className="w-8 h-8" />
+                  </div>
+                  <h3 className="text-lg font-black mb-2">
+                    وضع توفير البيانات مفعّل
+                  </h3>
+                  <p
+                    className="text-sm font-bold mb-5 leading-relaxed"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    تم إيقاف التحميل المسبق للمعاينة حفاظاً على باقتك
+                    {sizeLabel ? ` (حجم الملف: ${sizeLabel})` : ""}. يمكنك فتح
+                    المعاينة عند الطلب أو تنزيل الملف مباشرة.
+                  </p>
+                  <div className="flex flex-col sm:flex-row gap-2.5 w-full">
+                    {canInlinePreview && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setPreviewUnlockedInDataSaver(true)}
+                        className="flex-1 rounded-xl font-bold gap-2"
+                        style={{ borderColor: "var(--border-pink)" }}
+                      >
+                        <Eye className="w-4 h-4" />
+                        عرض المعاينة الآن
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      onClick={handleDownloadWrapper}
+                      disabled={downloading}
+                      className="flex-1 rounded-xl font-black text-white gap-2"
+                      style={{ background: "var(--button-gradient)" }}
+                    >
+                      <Download className="w-4 h-4" />
+                      تنزيل الملف
+                    </Button>
+                  </div>
+                </div>
+              ) : previewQuery.isLoading ? (
                 <div
                   className="flex flex-col items-center justify-center gap-4"
                   style={{ color: "var(--text-muted)" }}
@@ -302,7 +412,7 @@ export default function FilePreviewModal({
                     تعذّر تحميل العرض، المحتوى خاص أو غير متاح
                   </p>
                 </div>
-              ) : effectiveKind === "video" ? (
+              ) : resolvedKind === "video" ? (
                 <div className="w-full max-w-4xl mx-auto">
                   <YoutubeFacadePlayer
                     youtubeId={effectiveYoutubeId || ""}
@@ -367,7 +477,7 @@ export default function FilePreviewModal({
                 </div>
               )}
 
-              {isImage && (
+              {isImage && (!dataSaverEnabled || previewUnlockedInDataSaver) && (
                 <div
                   className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-2 p-2 backdrop-blur shadow-2xl rounded-2xl border z-10"
                   style={{
@@ -379,7 +489,9 @@ export default function FilePreviewModal({
                     aria-label="تصغير"
                     variant="ghost"
                     size="icon"
-                    onClick={() => setZoom((prev) => Math.max(0.5, prev - 0.25))}
+                    onClick={() =>
+                      setZoom((prev) => Math.max(0.5, prev - 0.25))
+                    }
                     className="rounded-xl"
                   >
                     <ZoomOut size={20} />

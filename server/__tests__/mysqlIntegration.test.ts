@@ -326,9 +326,9 @@ describe.skipIf(!canRunRealMysql)("Real MySQL / TiDB Integration Tests (drizzle-
     }
   }, 30_000);
 
-  it("1) يطبّق drizzle-kit push بنجاح على قاعدة MySQL فاضية وينشئ كامل جداول schema.ts الـ 29 (شاملة colleges وapp_settings وtakedown_requests وaudit_log وprofessor_subjects وfile_downloads)", () => {
+  it("1) يطبّق drizzle-kit push بنجاح على قاعدة MySQL فاضية وينشئ كامل جداول schema.ts الـ 31 (شاملة colleges وapp_settings وtakedown_requests وaudit_log وprofessor_subjects وfile_downloads وfile_views وfile_reviews)", () => {
     const lowerTables = pushedTables.map((t) => t.toLowerCase());
-    expect(lowerTables.length).toBe(29);
+    expect(lowerTables.length).toBe(31);
     for (const expected of [
       "colleges",
       "app_settings",
@@ -336,6 +336,8 @@ describe.skipIf(!canRunRealMysql)("Real MySQL / TiDB Integration Tests (drizzle-
       "audit_log",
       "professor_subjects",
       "file_downloads",
+      "file_views",
+      "file_reviews",
       "users",
       "students",
       "academicfiles",
@@ -1291,6 +1293,35 @@ describe.skipIf(!canRunRealMysql)("Real MySQL / TiDB Integration Tests (drizzle-
         userId: uploaderId,
         fileId: vidFileId,
         seenNoteVersion: 1,
+      })
+    ).rejects.toThrow();
+
+    // Verify Phase 3 `file_views` & `file_reviews` unique constraints (no duplicate course tables created!)
+    await db.insert(schema.fileViews).values({
+      collegeId: 1,
+      userId: uploaderId,
+      fileId: vidFileId,
+      openCount: 1,
+    });
+    await expect(
+      db.insert(schema.fileViews).values({
+        collegeId: 1,
+        userId: uploaderId,
+        fileId: vidFileId,
+        openCount: 1,
+      })
+    ).rejects.toThrow();
+
+    await db.insert(schema.fileReviews).values({
+      collegeId: 1,
+      userId: uploaderId,
+      fileId: vidFileId,
+    });
+    await expect(
+      db.insert(schema.fileReviews).values({
+        collegeId: 1,
+        userId: uploaderId,
+        fileId: vidFileId,
       })
     ).rejects.toThrow();
   });

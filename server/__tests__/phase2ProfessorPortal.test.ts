@@ -250,6 +250,27 @@ vi.mock("../db", async (importOriginal) => {
           });
       }
     ),
+    getExistingLectureNumbers: vi.fn(
+      async (
+        subject: string,
+        _doctorName: string,
+        _academicYear: string,
+        options?: { collegeId?: number; onlyUploaderId?: number }
+      ) => {
+        return Array.from(mockFiles.values())
+          .filter(
+            (f) =>
+              !f.deletedAt &&
+              f.subject.includes(subject) &&
+              (!options?.collegeId || f.collegeId === options.collegeId) &&
+              (typeof options?.onlyUploaderId === "number"
+                ? f.uploadedByStudentID === options.onlyUploaderId
+                : true) &&
+              Number.isInteger(f.lectureNumber)
+          )
+          .map((f) => f.lectureNumber as number);
+      }
+    ),
     reportAcademicFileByStudent: vi.fn(async () => ({
       reported: true,
       alreadyReported: false,
@@ -274,6 +295,7 @@ import {
 import {
   evaluateFileAccessForRequest,
   evaluatePublicFilesRssAccess,
+  resolveRequestActor,
 } from "../_core/procedures";
 import { registerProfessorNoteUpdatedListener } from "../db";
 import { appRouter } from "../routers";
@@ -381,6 +403,7 @@ describe("Phase 2: One-Way Professor Portal, Penetration Suite, YouTube Facade, 
       year: 2025,
       semester: "Fall",
       academicYear: "2024-2025",
+      lectureNumber: 7,
       uploadedByStudentID: 101,
       visibility: "public",
       source: "student",
@@ -466,117 +489,168 @@ describe("Phase 2: One-Way Professor Portal, Penetration Suite, YouTube Facade, 
     });
   });
 
-  it("1) اختبار التسلل الشامل: يثبت أن حساب الأستاذ ممنوع 100% من الوصول لأي ملف طالب عبر القوائم والبحث والتنزيل ولوحة الصدارة والتعليقات والمجموعات وRSS", async () => {
+  it("1.1) عزل القوائم: يمنع الأستاذ بـ FORBIDDEN من files.list وmyFiles وgetFavorites وgetMyPrivateFiles وtoggleFavorite", async () => {
     const profToken = generateToken("dr.mansour", 301, "professor", "1h");
     const profCaller = appRouter.createCaller(makeCtx(profToken));
 
-    // (A) Lists: files.list, files.myFiles, files.getFavorites, files.getMyPrivateFiles, files.toggleFavorite
-    await expect(profCaller.files.list()).rejects.toMatchObject({
+    await expect(profCaller.files.list()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(profCaller.files.myFiles()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(profCaller.files.getFavorites()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(profCaller.files.getMyPrivateFiles()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(profCaller.files.toggleFavorite({ fileId: 501 })).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
-    await expect(profCaller.files.myFiles()).rejects.toMatchObject({
-      code: "FORBIDDEN",
-    });
-    await expect(profCaller.files.getFavorites()).rejects.toMatchObject({
-      code: "FORBIDDEN",
-    });
-    await expect(profCaller.files.getMyPrivateFiles()).rejects.toMatchObject({
-      code: "FORBIDDEN",
-    });
-    await expect(
-      profCaller.files.toggleFavorite({ fileId: 501 })
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
 
-    // (B) Search & Filters (even searching for the professor's own assigned subject!)
+  it("1.2) عزل البحث: يمنع الأستاذ بـ FORBIDDEN من البحث والفلاتر في files.list ويقصر getExistingLectures على منشوراته فقط", async () => {
+    const profToken = generateToken("dr.mansour", 301, "professor", "1h");
+    const profCaller = appRouter.createCaller(makeCtx(profToken));
+
     await expect(
       profCaller.files.list({
         search: "نظم",
         subject: "ITOS301 - نظم التشغيل",
         doctorName: "منصور الغرياني",
+        fileType: "summary",
+        year: 2025,
       })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
-    // (C) Download, Preview, ShareDetails, Analytics & HTTP Download Guard (on both student file 501 AND other professor file 502)
+    // Student file 501 has lectureNumber = 7; professor calling getExistingLectures must NOT see student lecture 7
+    const profLectures = await profCaller.files.getExistingLectures({
+      subject: "ITOS301",
+      doctorName: "منصور الغرياني",
+      academicYear: "2024-2025",
+    });
+    expect(profLectures).not.toContain(7);
+  });
+
+  it("1.3) عزل التنزيل والمعاينة والمشاركة: يمنع الأستاذ بـ FORBIDDEN وHTTP 403 عبر tRPC ومسار GET /api/files/download/:fileId", async () => {
+    const profToken = generateToken("dr.mansour", 301, "professor", "1h");
+    const profCaller = appRouter.createCaller(makeCtx(profToken));
+
     for (const targetFileId of [501, 502]) {
-      await expect(
-        profCaller.files.download({ fileId: targetFileId })
-      ).rejects.toMatchObject({ code: "FORBIDDEN" });
-      await expect(
-        profCaller.files.preview({ fileId: targetFileId })
-      ).rejects.toMatchObject({ code: "FORBIDDEN" });
-      await expect(
-        profCaller.files.shareDetails({ fileId: targetFileId })
-      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(profCaller.files.download({ fileId: targetFileId })).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      await expect(profCaller.files.preview({ fileId: targetFileId })).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      await expect(profCaller.files.shareDetails({ fileId: targetFileId })).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
       await expect(
         profCaller.analytics.getFileStats({ fileId: targetFileId })
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
-
-      const httpDecision = evaluateFileAccessForRequest(
-        mockFiles.get(targetFileId),
-        {
-          collegeId: 1,
-          studentID: "dr.mansour",
-          studentDbId: 301,
-          role: "professor",
-          verificationStatus: "VERIFIED",
-          isOAuth: false,
-          isAdmin: false,
-          isModerator: false,
-          moderatorPermissions: null,
-        }
-      );
-      expect(httpDecision.allowed).toBe(false);
-      if (!httpDecision.allowed) {
-        expect(httpDecision.code).toBe("FORBIDDEN");
-      }
     }
 
-    // (D) Leaderboard
+    // Live Express HTTP download endpoint check using resolveRequestActor + evaluateFileAccessForRequest
+    const dlApp = express();
+    dlApp.get("/api/files/download/:fileId", async (req, res) => {
+      const file = mockFiles.get(Number(req.params.fileId));
+      if (!file) {
+        res.status(404).json({ error: "not_found" });
+        return;
+      }
+      const actor = await resolveRequestActor(req);
+      const access = evaluateFileAccessForRequest(file, actor);
+      if (!access.allowed) {
+        res.status(access.status).json({ error: access.message });
+        return;
+      }
+      res.status(200).json({ ok: true });
+    });
+    const dlSrv = http.createServer(dlApp);
+    await new Promise<void>((r) => dlSrv.listen(0, "127.0.0.1", () => r()));
+    const dlPort = (dlSrv.address() as any).port;
+    try {
+      const studentFileResp = await fetch(
+        `http://127.0.0.1:${dlPort}/api/files/download/501`,
+        { headers: { Authorization: `Bearer ${profToken}` } }
+      );
+      expect(studentFileResp.status).toBe(403);
+
+      const ownFileResp = await fetch(
+        `http://127.0.0.1:${dlPort}/api/files/download/601`,
+        { headers: { Authorization: `Bearer ${profToken}` } }
+      );
+      expect(ownFileResp.status).toBe(200);
+    } finally {
+      dlSrv.close();
+    }
+  });
+
+  it("1.4) عزل لوحة الصدارة: يمنع الأستاذ بـ FORBIDDEN من stats.getLeaderboard", async () => {
+    const profToken = generateToken("dr.mansour", 301, "professor", "1h");
+    const profCaller = appRouter.createCaller(makeCtx(profToken));
+
     await expect(profCaller.stats.getLeaderboard()).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
+  });
 
-    // (E) Comments, Reviews & Citations
-    await expect(
-      profCaller.comments.list({ fileId: 501 })
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  it("1.5) عزل التعليقات والمراجعات والاقتباسات: يمنع الأستاذ بـ FORBIDDEN من جميع إجراءات comments وreviews وcitations", async () => {
+    const profToken = generateToken("dr.mansour", 301, "professor", "1h");
+    const profCaller = appRouter.createCaller(makeCtx(profToken));
+
+    await expect(profCaller.comments.list({ fileId: 501 })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
     await expect(
       profCaller.comments.create({ fileId: 501, content: "محاولة تعليق" })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(
-      profCaller.comments.reply({
-        commentId: 1,
-        content: "محاولة رد",
-      })
+      profCaller.comments.reply({ commentId: 1, content: "محاولة رد" })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(
-      profCaller.reviews.listByFile({ fileId: 501 })
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(
-      profCaller.reviews.create({ fileId: 501, rating: 5, comment: "تقييم" })
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(
-      profCaller.citations.listByFile({ fileId: 501 })
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(
-      profCaller.citations.add({ citingFileId: 601, citedFileId: 501 })
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-
-    // (F) Collections (including public student collections!)
-    await expect(profCaller.collections.list()).rejects.toMatchObject({
+    await expect(profCaller.comments.delete({ commentId: 1 })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(profCaller.comments.myComments()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(profCaller.reviews.listByFile({ fileId: 501 })).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
     await expect(
-      profCaller.collections.create({ title: "مجموعة", isPublic: true })
+      profCaller.reviews.create({ fileId: 501, rating: 5, comment: "تقييم" })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(profCaller.citations.listByFile({ fileId: 501 })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(
+      profCaller.citations.add({ citingFileId: 601, citedFileId: 501 })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("1.6) عزل المجموعات: يمنع الأستاذ بـ FORBIDDEN من جميع إجراءات collections حتى لو كانت المجموعة عامة", async () => {
+    const profToken = generateToken("dr.mansour", 301, "professor", "1h");
+    const profCaller = appRouter.createCaller(makeCtx(profToken));
+
+    await expect(profCaller.collections.list()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      profCaller.collections.create({ name: "مجموعة", isPublic: true })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      profCaller.collections.update({ id: 1, name: "تعديل" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(profCaller.collections.delete({ id: 1 })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
     await expect(
       profCaller.collections.addFile({ collectionId: 1, fileId: 501 })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(
-      profCaller.collections.getById({ id: 1 })
+      profCaller.collections.removeFile({ collectionId: 1, fileId: 501 })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(profCaller.collections.getById({ id: 1 })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
 
-    // (G) RSS `/api/rss/public-files` closed with 410 Gone (both policy & HTTP handler)
+  it("1.7) عزل RSS وإحصاءات الأستاذ: يغلق GET /api/rss/public-files بـ 410 Gone ويعيد للأستاذ إحصاءات محتواه فقط بلا أسماء طلاب", async () => {
+    const profToken = generateToken("dr.mansour", 301, "professor", "1h");
+    const profCaller = appRouter.createCaller(makeCtx(profToken));
+
     const rssPolicy = evaluatePublicFilesRssAccess();
     expect(rssPolicy.statusCode).toBe(410);
     expect(rssPolicy.body.error).toContain("RSS");
@@ -604,7 +678,6 @@ describe("Phase 2: One-Way Professor Portal, Penetration Suite, YouTube Facade, 
       srv.close();
     }
 
-    // (H) Verify Professor CAN still view their OWN content & anonymous stats (ZERO student names!)
     mockDownloads.set("101:601", { userId: 101, fileId: 601, seenNoteVersion: 1 });
     mockDownloads.set("102:601", { userId: 102, fileId: 601, seenNoteVersion: 1 });
 

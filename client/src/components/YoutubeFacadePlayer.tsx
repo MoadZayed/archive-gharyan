@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Play } from "lucide-react";
+import { Image as ImageIcon, Play, WifiOff } from "lucide-react";
 import {
   buildYoutubeNocookieEmbedUrl,
   buildYoutubeThumbnailUrl,
   isValidYoutubeId,
 } from "@shared/professorPortal";
+import { useDataSaver } from "@/contexts/DataSaverContext";
 
 interface YoutubeFacadePlayerProps {
   youtubeId: string;
@@ -13,17 +14,20 @@ interface YoutubeFacadePlayerProps {
 }
 
 /**
- * Privacy-enhanced YouTube facade player:
- * - Shows ONLY the static thumbnail from `i.ytimg.com` + Play button initially.
- * - Never loads any `<iframe>` until the user explicitly clicks Play.
- * - Uses `youtube-nocookie.com/embed/ID?rel=0` with NO autoplay.
+ * Privacy-enhanced & Data-Saver-aware YouTube facade player:
+ * - Normal mode: Shows static thumbnail from `i.ytimg.com` + Play button (lazy-loaded).
+ * - Data-Saver mode (`وضع توفير البيانات`): Defers even the external thumbnail image until requested (`صور مصغرة مؤجلة`),
+ *   keeping network usage at 0 bytes until explicit interaction!
+ * - Never loads any `<iframe>` until the user explicitly clicks Play (`youtube-nocookie.com/embed/ID?rel=0`, no autoplay).
  */
 export default function YoutubeFacadePlayer({
   youtubeId,
   title,
   onActivate,
 }: YoutubeFacadePlayerProps) {
+  const { dataSaverEnabled } = useDataSaver();
   const [activated, setActivated] = useState(false);
+  const [thumbnailRevealed, setThumbnailRevealed] = useState(false);
 
   if (!isValidYoutubeId(youtubeId)) {
     return (
@@ -64,47 +68,89 @@ export default function YoutubeFacadePlayer({
     );
   }
 
+  const shouldDeferThumbnail = dataSaverEnabled && !thumbnailRevealed;
+
   return (
-    <button
-      type="button"
-      onClick={() => {
-        setActivated(true);
-        onActivate?.();
-      }}
-      aria-label={`تشغيل المحاضرة المرئية: ${title}`}
-      className="group relative w-full aspect-video rounded-2xl overflow-hidden border shadow-xl cursor-pointer block focus:outline-none focus:ring-2 focus:ring-primary"
+    <div
+      className="relative w-full aspect-video rounded-2xl overflow-hidden border shadow-xl flex flex-col items-center justify-center"
       style={{
         backgroundColor: "var(--bg-secondary)",
         borderColor: "var(--border-pink)",
       }}
     >
-      <img
-        src={thumbUrl}
-        alt={title}
-        loading="lazy"
-        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-      />
+      {!shouldDeferThumbnail && (
+        <img
+          src={thumbUrl}
+          alt={title}
+          loading="lazy"
+          decoding="async"
+          className="absolute inset-0 w-full h-full object-cover"
+        />
+      )}
+
       <div
-        className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4 transition-opacity"
-        style={{ backgroundColor: "rgba(0, 0, 0, 0.38)" }}
+        className="relative z-10 w-full h-full flex flex-col items-center justify-center gap-3 p-4 text-center"
+        style={{
+          backgroundColor: shouldDeferThumbnail
+            ? "transparent"
+            : "rgba(0, 0, 0, 0.38)",
+        }}
       >
-        <div
-          className="w-16 h-16 md:w-20 md:h-20 rounded-full flex items-center justify-center text-white shadow-2xl transition-transform duration-200 group-hover:scale-110"
+        {shouldDeferThumbnail && (
+          <span
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border"
+            style={{
+              backgroundColor: "var(--bg-cards)",
+              borderColor: "var(--border-pink)",
+              color: "var(--text-muted)",
+            }}
+          >
+            <WifiOff className="w-3.5 h-3.5" />
+            وضع توفير البيانات مفعّل — الصورة المصغرة مؤجلة
+          </span>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            setActivated(true);
+            onActivate?.();
+          }}
+          aria-label={`تشغيل المحاضرة المرئية: ${title}`}
+          className="inline-flex items-center gap-2.5 px-5 py-3 rounded-2xl font-black text-sm md:text-base text-white shadow-lg transition-transform active:scale-95 cursor-pointer"
           style={{ background: "var(--button-gradient)" }}
         >
-          <Play className="w-8 h-8 fill-current ml-0.5" />
-        </div>
-        <span
-          className="px-4 py-1.5 rounded-full text-xs md:text-sm font-black backdrop-blur-md border"
-          style={{
-            backgroundColor: "var(--bg-cards)",
-            borderColor: "var(--border-pink)",
-            color: "var(--text-primary)",
-          }}
-        >
-          اضغط لتحميل مشغّل الفيديو
-        </span>
+          <Play className="w-5 h-5 fill-current" />
+          <span>تشغيل المحاضرة المرئية</span>
+        </button>
+
+        {shouldDeferThumbnail ? (
+          <button
+            type="button"
+            onClick={() => setThumbnailRevealed(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer"
+            style={{
+              backgroundColor: "var(--bg-cards)",
+              borderColor: "var(--border-pink)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <ImageIcon className="w-3.5 h-3.5" />
+            عرض الصورة المصغرة فقط
+          </button>
+        ) : (
+          <span
+            className="px-3.5 py-1 rounded-full text-xs font-bold backdrop-blur-md border"
+            style={{
+              backgroundColor: "var(--bg-cards)",
+              borderColor: "var(--border-pink)",
+              color: "var(--text-primary)",
+            }}
+          >
+            لا يبدأ استهلاك الفيديو إلا عند الضغط
+          </span>
+        )}
       </div>
-    </button>
+    </div>
   );
 }

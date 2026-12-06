@@ -3,6 +3,14 @@ import { useLocation } from "wouter";
 import { useEffect, ReactNode } from "react";
 import { Loader2, Clock, ShieldX, RefreshCw } from "lucide-react";
 import { SERVER_WAKEUP_MESSAGE } from "@/lib/serverWakeup";
+import { sanitizeInternalRedirectPath } from "@shared/libraryCatalog";
+
+function getLoginUrlWithRedirect(): string {
+  if (typeof window === "undefined") return "/login";
+  const current = `${window.location.pathname}${window.location.search}`;
+  const safe = sanitizeInternalRedirectPath(current, "");
+  return safe ? `/login?redirect=${encodeURIComponent(safe)}` : "/login";
+}
 
 export default function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, loading: isLoading, error, refresh } = useAuth();
@@ -11,14 +19,14 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!isLoading) {
       if (error && (error.data?.code === "UNAUTHORIZED" || error.data?.httpStatus === 401)) {
-        navigate("/login", { replace: true });
+        navigate(getLoginUrlWithRedirect(), { replace: true });
         return;
       }
       
       // ONLY redirect if user is null AND it's an unauthorized error
       // Do NOT redirect if it's a network error or a timeout
       if (!user && error && (error.data?.code === "UNAUTHORIZED" || error.data?.httpStatus === 401)) {
-        navigate("/login", { replace: true });
+        navigate(getLoginUrlWithRedirect(), { replace: true });
         return;
       }
       
@@ -54,15 +62,20 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
           return;
         }
 
-        // Force Onboarding redirect for students
-        if (!user.onboardingCompleted && location !== "/my-subjects" && location !== "/onboarding") {
-          navigate("/my-subjects", { replace: true });
+        // Allow `/library` and `/subject/:id` even when `onboardingCompleted === false` so students with 0 courses see `/library`'s Empty State and deep-linked subject files work directly
+        const isAllowedZeroCourseRoute =
+          location === "/library" ||
+          location.startsWith("/subject/") ||
+          location === "/my-subjects" ||
+          location === "/onboarding";
+        if (!user.onboardingCompleted && !isAllowedZeroCourseRoute) {
+          navigate("/library", { replace: true });
           return;
         }
 
         // Prevent accessing onboarding if already completed
         if (user.onboardingCompleted && location === "/onboarding") {
-          navigate("/files", { replace: true });
+          navigate("/library", { replace: true });
           return;
         }
       }
@@ -178,7 +191,12 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
     if (user?.onboardingCompleted && location === "/onboarding") {
       return null;
     }
-    if (!user?.onboardingCompleted && location !== "/onboarding" && location !== "/my-subjects") {
+    const isAllowedZeroCourseRoute =
+      location === "/library" ||
+      location.startsWith("/subject/") ||
+      location === "/onboarding" ||
+      location === "/my-subjects";
+    if (!user?.onboardingCompleted && !isAllowedZeroCourseRoute) {
       return null;
     }
   }

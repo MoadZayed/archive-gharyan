@@ -7,6 +7,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ThemeProvider } from "./contexts/ThemeContext";
+import { DataSaverProvider } from "./contexts/DataSaverContext";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { useAuth } from "./_core/hooks/useAuth";
 import {
@@ -34,6 +35,8 @@ const Register = lazy(() => import("./pages/Register"));
 const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const ChangePassword = lazy(() => import("./pages/ChangePassword"));
+const Library = lazy(() => import("./pages/Library"));
+const SubjectPage = lazy(() => import("./pages/SubjectPage"));
 const Files = lazy(() => import("./pages/Files"));
 const Upload = lazy(() => import("./pages/Upload"));
 const Profile = lazy(() => import("./pages/Profile"));
@@ -109,6 +112,20 @@ function Router() {
             <Route path="/my-subjects">
               <ProtectedRoute>
                 <Onboarding />
+              </ProtectedRoute>
+            </Route>
+            <Route path="/library">
+              <ProtectedRoute>
+                <ErrorBoundary>
+                  <Library />
+                </ErrorBoundary>
+              </ProtectedRoute>
+            </Route>
+            <Route path="/subject/:id">
+              <ProtectedRoute>
+                <ErrorBoundary>
+                  <SubjectPage />
+                </ErrorBoundary>
               </ProtectedRoute>
             </Route>
             <Route path="/files">
@@ -221,7 +238,8 @@ function App() {
     <ErrorBoundary>
       <MotionProvider>
         <ThemeProvider>
-          <TooltipProvider>
+          <DataSaverProvider>
+            <TooltipProvider>
             <AnimatePresence>
               {!isOnline && (
                 <m.div
@@ -241,9 +259,10 @@ function App() {
             <ServerWakeupBanner />
             <Toaster />
             <AppContent />
-            <MobileBottomNav />
-            <WhatsAppButton />
-          </TooltipProvider>
+              <MobileBottomNav />
+              <WhatsAppButton />
+            </TooltipProvider>
+          </DataSaverProvider>
         </ThemeProvider>
       </MotionProvider>
     </ErrorBoundary>

@@ -96,6 +96,7 @@ export const students = mysqlTable('students', {
   professorOnboardingCompleted: boolean("professorOnboardingCompleted").default(false).notNull(),
   consecutiveApprovedUploads: int("consecutiveApprovedUploads").default(0).notNull(),
   isTrustedUploader: boolean("isTrustedUploader").default(false).notNull(),
+  dataSaverEnabled: boolean("dataSaverEnabled").default(false).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, (table) => ({
@@ -607,3 +608,39 @@ export const fileDownloads = mysqlTable("file_downloads", {
 
 export type FileDownloadRow = typeof fileDownloads.$inferSelect;
 export type InsertFileDownloadRow = typeof fileDownloads.$inferInsert;
+
+/**
+ * Phase 3: Per-student file view history (`file_views`) for "تابع من حيث توقفت" and "جديد" indicators.
+ */
+export const fileViews = mysqlTable("file_views", {
+  id: int("id").autoincrement().primaryKey(),
+  collegeId: int("collegeId").default(DEFAULT_COLLEGE_ID).notNull().references(() => colleges.id, { onDelete: "restrict" }),
+  userId: int("userId").notNull().references(() => students.id, { onDelete: "cascade" }),
+  fileId: int("fileId").notNull().references(() => academicFiles.id, { onDelete: "cascade" }),
+  firstOpenedAt: timestamp("firstOpenedAt").defaultNow().notNull(),
+  lastOpenedAt: timestamp("lastOpenedAt").defaultNow().notNull(),
+  openCount: int("openCount").default(1).notNull(),
+}, (table) => ({
+  userFileUq: uniqueIndex("file_views_user_file_uq").on(table.userId, table.fileId),
+  userLastIdx: index("file_views_user_last_idx").on(table.userId, table.lastOpenedAt),
+}));
+
+export type FileViewRow = typeof fileViews.$inferSelect;
+export type InsertFileViewRow = typeof fileViews.$inferInsert;
+
+/**
+ * Phase 3: Per-student study review checklist (`file_reviews`) for "راجعتها" and book cover progress bars.
+ */
+export const fileReviews = mysqlTable("file_reviews", {
+  id: int("id").autoincrement().primaryKey(),
+  collegeId: int("collegeId").default(DEFAULT_COLLEGE_ID).notNull().references(() => colleges.id, { onDelete: "restrict" }),
+  userId: int("userId").notNull().references(() => students.id, { onDelete: "cascade" }),
+  fileId: int("fileId").notNull().references(() => academicFiles.id, { onDelete: "cascade" }),
+  reviewedAt: timestamp("reviewedAt").defaultNow().notNull(),
+}, (table) => ({
+  userFileUq: uniqueIndex("file_reviews_user_file_uq").on(table.userId, table.fileId),
+  userIdx: index("file_reviews_user_idx").on(table.userId),
+}));
+
+export type FileReviewRow = typeof fileReviews.$inferSelect;
+export type InsertFileReviewRow = typeof fileReviews.$inferInsert;

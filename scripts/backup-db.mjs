@@ -43,6 +43,8 @@ export const FK_ORDERED_TABLES = [
   // Tier 2: Tables referencing `academicFiles` / `collections` / `students`
   "takedown_requests",
   "file_downloads",
+  "file_views",
+  "file_reviews",
   "fileVotes",
   "fileReports",
   "comments",

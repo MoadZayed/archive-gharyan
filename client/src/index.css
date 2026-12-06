@@ -734,6 +734,35 @@ html:not([data-mode="dark"]) {
   --hero-gradient: #f7f8fa;
   --card-gradient: #ffffff;
   --navbar-gradient: #ffffff;
+
+  /* Phase 3 Book Cover Palette — derived from theme variables & harmonized with --accent-primary (Light Mode) */
+  --book-spine-1: var(--accent-primary);
+  --book-spine-2: color-mix(in srgb, var(--accent-primary) 55%, hsl(var(--chart-2)) 45%);
+  --book-spine-3: color-mix(in srgb, var(--accent-primary) 52%, hsl(var(--chart-4)) 48%);
+  --book-spine-4: color-mix(in srgb, var(--accent-primary) 52%, hsl(var(--chart-5)) 48%);
+  --book-spine-5: color-mix(in srgb, var(--accent-primary) 58%, hsl(var(--chart-3)) 42%);
+  --book-spine-6: var(--accent-tertiary);
+
+  --book-cover-1: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-1) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-1) 6%, var(--bg-cards)));
+  --book-cover-2: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-2) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-2) 6%, var(--bg-cards)));
+  --book-cover-3: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-3) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-3) 6%, var(--bg-cards)));
+  --book-cover-4: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-4) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-4) 6%, var(--bg-cards)));
+  --book-cover-5: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-5) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-5) 6%, var(--bg-cards)));
+  --book-cover-6: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-6) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-6) 6%, var(--bg-cards)));
+
+  --book-accent-1: var(--book-spine-1);
+  --book-accent-2: var(--book-spine-2);
+  --book-accent-3: var(--book-spine-3);
+  --book-accent-4: var(--book-spine-4);
+  --book-accent-5: var(--book-spine-5);
+  --book-accent-6: var(--book-spine-6);
+
+  --book-badge-1: color-mix(in srgb, var(--book-spine-1) 14%, var(--bg-cards));
+  --book-badge-2: color-mix(in srgb, var(--book-spine-2) 14%, var(--bg-cards));
+  --book-badge-3: color-mix(in srgb, var(--book-spine-3) 14%, var(--bg-cards));
+  --book-badge-4: color-mix(in srgb, var(--book-spine-4) 14%, var(--bg-cards));
+  --book-badge-5: color-mix(in srgb, var(--book-spine-5) 14%, var(--bg-cards));
+  --book-badge-6: color-mix(in srgb, var(--book-spine-6) 14%, var(--bg-cards));
 }
 
 html[data-mode="dark"][data-gender],
@@ -792,6 +821,35 @@ html[data-mode="dark"] {
   --hero-gradient: #171b20;
   --card-gradient: #20262c;
   --navbar-gradient: #1d2329;
+
+  /* Phase 3 Book Cover Palette — derived from theme variables & harmonized with --accent-primary (Dark Mode) */
+  --book-spine-1: var(--accent-tertiary);
+  --book-spine-2: color-mix(in srgb, var(--accent-primary) 50%, hsl(var(--chart-2)) 50%);
+  --book-spine-3: color-mix(in srgb, var(--accent-primary) 48%, hsl(var(--chart-4)) 52%);
+  --book-spine-4: color-mix(in srgb, var(--accent-primary) 48%, hsl(var(--chart-5)) 52%);
+  --book-spine-5: color-mix(in srgb, var(--accent-primary) 52%, hsl(var(--chart-3)) 48%);
+  --book-spine-6: var(--accent-primary);
+
+  --book-cover-1: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-1) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-1) 10%, var(--bg-cards)));
+  --book-cover-2: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-2) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-2) 10%, var(--bg-cards)));
+  --book-cover-3: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-3) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-3) 10%, var(--bg-cards)));
+  --book-cover-4: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-4) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-4) 10%, var(--bg-cards)));
+  --book-cover-5: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-5) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-5) 10%, var(--bg-cards)));
+  --book-cover-6: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-6) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-6) 10%, var(--bg-cards)));
+
+  --book-accent-1: color-mix(in srgb, var(--accent-secondary) 70%, var(--book-spine-1) 30%);
+  --book-accent-2: color-mix(in srgb, var(--accent-secondary) 55%, var(--book-spine-2) 45%);
+  --book-accent-3: color-mix(in srgb, var(--accent-secondary) 55%, var(--book-spine-3) 45%);
+  --book-accent-4: color-mix(in srgb, var(--accent-secondary) 55%, var(--book-spine-4) 45%);
+  --book-accent-5: color-mix(in srgb, var(--accent-secondary) 55%, var(--book-spine-5) 45%);
+  --book-accent-6: var(--accent-secondary);
+
+  --book-badge-1: color-mix(in srgb, var(--book-spine-1) 26%, var(--bg-cards));
+  --book-badge-2: color-mix(in srgb, var(--book-spine-2) 26%, var(--bg-cards));
+  --book-badge-3: color-mix(in srgb, var(--book-spine-3) 26%, var(--bg-cards));
+  --book-badge-4: color-mix(in srgb, var(--book-spine-4) 26%, var(--bg-cards));
+  --book-badge-5: color-mix(in srgb, var(--book-spine-5) 26%, var(--bg-cards));
+  --book-badge-6: color-mix(in srgb, var(--book-spine-6) 26%, var(--bg-cards));
 }
 
 html,
@@ -905,6 +963,35 @@ html[data-gender][data-mode="light"] {
   --hero-gradient: #f7f8fa;
   --card-gradient: #ffffff;
   --navbar-gradient: #ffffff;
+
+  /* Phase 3 Book Cover Palette — derived from theme variables & harmonized with --accent-primary (Light Mode) */
+  --book-spine-1: var(--accent-primary);
+  --book-spine-2: color-mix(in srgb, var(--accent-primary) 55%, hsl(var(--chart-2)) 45%);
+  --book-spine-3: color-mix(in srgb, var(--accent-primary) 52%, hsl(var(--chart-4)) 48%);
+  --book-spine-4: color-mix(in srgb, var(--accent-primary) 52%, hsl(var(--chart-5)) 48%);
+  --book-spine-5: color-mix(in srgb, var(--accent-primary) 58%, hsl(var(--chart-3)) 42%);
+  --book-spine-6: var(--accent-tertiary);
+
+  --book-cover-1: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-1) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-1) 6%, var(--bg-cards)));
+  --book-cover-2: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-2) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-2) 6%, var(--bg-cards)));
+  --book-cover-3: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-3) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-3) 6%, var(--bg-cards)));
+  --book-cover-4: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-4) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-4) 6%, var(--bg-cards)));
+  --book-cover-5: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-5) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-5) 6%, var(--bg-cards)));
+  --book-cover-6: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-6) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-6) 6%, var(--bg-cards)));
+
+  --book-accent-1: var(--book-spine-1);
+  --book-accent-2: var(--book-spine-2);
+  --book-accent-3: var(--book-spine-3);
+  --book-accent-4: var(--book-spine-4);
+  --book-accent-5: var(--book-spine-5);
+  --book-accent-6: var(--book-spine-6);
+
+  --book-badge-1: color-mix(in srgb, var(--book-spine-1) 14%, var(--bg-cards));
+  --book-badge-2: color-mix(in srgb, var(--book-spine-2) 14%, var(--bg-cards));
+  --book-badge-3: color-mix(in srgb, var(--book-spine-3) 14%, var(--bg-cards));
+  --book-badge-4: color-mix(in srgb, var(--book-spine-4) 14%, var(--bg-cards));
+  --book-badge-5: color-mix(in srgb, var(--book-spine-5) 14%, var(--bg-cards));
+  --book-badge-6: color-mix(in srgb, var(--book-spine-6) 14%, var(--bg-cards));
 }
 html[data-gender][data-mode="dark"] {
   color-scheme: dark;
@@ -953,6 +1040,35 @@ html[data-gender][data-mode="dark"] {
   --hero-gradient: #171b20;
   --card-gradient: #20262c;
   --navbar-gradient: #1d2329;
+
+  /* Phase 3 Book Cover Palette — derived from theme variables & harmonized with --accent-primary (Dark Mode) */
+  --book-spine-1: var(--accent-tertiary);
+  --book-spine-2: color-mix(in srgb, var(--accent-primary) 50%, hsl(var(--chart-2)) 50%);
+  --book-spine-3: color-mix(in srgb, var(--accent-primary) 48%, hsl(var(--chart-4)) 52%);
+  --book-spine-4: color-mix(in srgb, var(--accent-primary) 48%, hsl(var(--chart-5)) 52%);
+  --book-spine-5: color-mix(in srgb, var(--accent-primary) 52%, hsl(var(--chart-3)) 48%);
+  --book-spine-6: var(--accent-primary);
+
+  --book-cover-1: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-1) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-1) 10%, var(--bg-cards)));
+  --book-cover-2: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-2) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-2) 10%, var(--bg-cards)));
+  --book-cover-3: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-3) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-3) 10%, var(--bg-cards)));
+  --book-cover-4: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-4) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-4) 10%, var(--bg-cards)));
+  --book-cover-5: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-5) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-5) 10%, var(--bg-cards)));
+  --book-cover-6: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-6) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-6) 10%, var(--bg-cards)));
+
+  --book-accent-1: color-mix(in srgb, var(--accent-secondary) 70%, var(--book-spine-1) 30%);
+  --book-accent-2: color-mix(in srgb, var(--accent-secondary) 55%, var(--book-spine-2) 45%);
+  --book-accent-3: color-mix(in srgb, var(--accent-secondary) 55%, var(--book-spine-3) 45%);
+  --book-accent-4: color-mix(in srgb, var(--accent-secondary) 55%, var(--book-spine-4) 45%);
+  --book-accent-5: color-mix(in srgb, var(--accent-secondary) 55%, var(--book-spine-5) 45%);
+  --book-accent-6: var(--accent-secondary);
+
+  --book-badge-1: color-mix(in srgb, var(--book-spine-1) 26%, var(--bg-cards));
+  --book-badge-2: color-mix(in srgb, var(--book-spine-2) 26%, var(--bg-cards));
+  --book-badge-3: color-mix(in srgb, var(--book-spine-3) 26%, var(--bg-cards));
+  --book-badge-4: color-mix(in srgb, var(--book-spine-4) 26%, var(--bg-cards));
+  --book-badge-5: color-mix(in srgb, var(--book-spine-5) 26%, var(--bg-cards));
+  --book-badge-6: color-mix(in srgb, var(--book-spine-6) 26%, var(--bg-cards));
 }
 
 .files-screen select.appearance-none {

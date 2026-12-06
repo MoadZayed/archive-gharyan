@@ -27,6 +27,25 @@ import {
   teacherUsernameSchema,
   validatePasswordAgainstPolicy,
 } from "@shared/authValidation";
+import { sanitizeInternalRedirectPath } from "@shared/libraryCatalog";
+
+const POST_LOGIN_REDIRECT_KEY = "gita_post_login_redirect";
+
+function resolvePostLoginStudentPath(): string {
+  if (typeof window === "undefined") return "/library";
+  const paramRedirect = new URLSearchParams(window.location.search).get("redirect");
+  if (paramRedirect) {
+    return sanitizeInternalRedirectPath(paramRedirect, "/library");
+  }
+  try {
+    const stored = sessionStorage.getItem(POST_LOGIN_REDIRECT_KEY);
+    if (stored) {
+      sessionStorage.removeItem(POST_LOGIN_REDIRECT_KEY);
+      return sanitizeInternalRedirectPath(stored, "/library");
+    }
+  } catch {}
+  return "/library";
+}
 
 const API_BASE = getApiBaseUrl();
 
@@ -74,7 +93,7 @@ export default function Login() {
       } else {
         toast.success("تم تسجيل الدخول عبر Google بنجاح");
       }
-      navigate("/files", { replace: true });
+      navigate(resolvePostLoginStudentPath(), { replace: true });
     },
     onError: (err) => {
       toast.error(err.message || "فشل إتمام تسجيل الدخول عبر Google");
@@ -136,7 +155,7 @@ export default function Login() {
       } else if (data.student.role === "moderator") {
         navigate("/moderator/panel", { replace: true });
       } else {
-        navigate("/files", { replace: true });
+        navigate(resolvePostLoginStudentPath(), { replace: true });
       }
     },
     onError: (err) => handleAuthError(err, "رقم القيد أو كلمة المرور غير صحيحة"),
@@ -161,7 +180,7 @@ export default function Login() {
       await setAuthSession(data.token);
       toast.success("تم التحقق من ملكية حسابك وربطه بـ Google بنجاح");
       setGoogleTicket(null);
-      navigate("/files", { replace: true });
+      navigate(resolvePostLoginStudentPath(), { replace: true });
     },
     onError: (err) => handleAuthError(err, "رقم القيد أو كلمة المرور غير صحيحة"),
   });
@@ -171,7 +190,7 @@ export default function Login() {
       await setAuthSession(data.token);
       toast.success(data.message);
       setGoogleTicket(null);
-      navigate("/files", { replace: true });
+      navigate(resolvePostLoginStudentPath(), { replace: true });
     },
     onError: (err) => handleAuthError(err, "فشل إنشاء الحساب"),
   });
@@ -235,6 +254,13 @@ export default function Login() {
   };
 
   const handleStartGoogleLogin = () => {
+    try {
+      const paramRedirect = new URLSearchParams(window.location.search).get("redirect");
+      if (paramRedirect) {
+        const safe = sanitizeInternalRedirectPath(paramRedirect, "");
+        if (safe) sessionStorage.setItem(POST_LOGIN_REDIRECT_KEY, safe);
+      }
+    } catch {}
     window.location.href = `${API_BASE}/api/auth/google/start?mode=login`;
   };
 
