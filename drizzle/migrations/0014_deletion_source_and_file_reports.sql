@@ -22,7 +22,9 @@
 ALTER TABLE `academicFiles`
   ADD COLUMN `deletedBy` INT NULL,
   ADD COLUMN `deletedByRole` ENUM('student', 'professor', 'moderator', 'admin') NULL,
-  ADD COLUMN `deletionReason` VARCHAR(500) NULL,
+  ADD COLUMN `deletionReason` VARCHAR(500) NULL;
+
+ALTER TABLE `academicFiles`
   ADD CONSTRAINT `academicFiles_deletedBy_fk`
     FOREIGN KEY (`deletedBy`) REFERENCES `students`(`id`) ON DELETE SET NULL;
 

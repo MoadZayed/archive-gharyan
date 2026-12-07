@@ -12,9 +12,43 @@ type ClientEntry = { ws: any; collegeId: number };
 const clients = new Map<number, Set<ClientEntry>>();
 
 export function setupWebSocket(server: any) {
-  const wss = new WebSocketServer({ server, maxPayload: MAX_WS_PAYLOAD_BYTES });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
+
+  wss.on("error", (err: any) => {
+    console.warn("⚠️ [WS Server Error]:", err?.message || err);
+  });
+
+  if (server && typeof server.on === "function") {
+    server.on("upgrade", (req: any, socket: any, head: any) => {
+      socket?.on?.("error", () => {});
+
+      const protocolHeader = String(req?.headers?.["sec-websocket-protocol"] || "");
+      if (protocolHeader.includes("vite-hmr")) {
+        // Leave Vite dev HMR WebSocket upgrades untouched
+        return;
+      }
+
+      const rawUrl = String(req?.url || "/");
+      const pathname = rawUrl.split("?")[0] || "/";
+      if (pathname !== "/" && pathname !== "/ws" && pathname !== "/api/ws") {
+        return;
+      }
+
+      wss.handleUpgrade(req, socket, head, (ws: any) => {
+        wss.emit("connection", ws, req);
+      });
+    });
+  }
 
   wss.on("connection", async (ws: any, req: any) => {
+    // Attach error listener synchronously before any `await` so malformed frames never crash Node
+    ws.on("error", (err: any) => {
+      console.warn("⚠️ [WS Client Error]:", err?.message || err);
+      try {
+        ws.terminate();
+      } catch {}
+    });
+
     try {
       const origin = req.headers?.origin;
       if (origin && !isOriginAllowed(origin)) {

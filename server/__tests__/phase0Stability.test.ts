@@ -1,7 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import fs from "node:fs";
+import http from "node:http";
+import net from "node:net";
 import path from "node:path";
 import zlib from "node:zlib";
+import { createRequire } from "node:module";
+import { setupWebSocket } from "../ws";
+
+const requireCjs = createRequire(import.meta.url);
+const WebSocketClient = requireCjs("ws");
+const { WebSocketServer } = requireCjs("ws");
 
 vi.hoisted(() => {
   process.env.JWT_SECRET = process.env.JWT_SECRET || "vitest-phase0-student-jwt-secret-32-chars";
@@ -593,5 +601,78 @@ describe("Phase 0: Stability, Launch Readiness, Indexing, Exam Policy, Takedowns
     });
     expect(downloaded.key).toBe("backups/gita-db-2026-12-06T02-00-00-000Z.sql.gz");
     expect(zlib.gunzipSync(downloaded.buffer).toString("utf8")).toBe("SELECT 1;\n");
+  });
+
+  it("9) يعزل ترقيات vite-hmr عن خادم WebSocket للتطبيق ويمنع انهيار الخادم عند استقبال إطار WebSocket تالف", async () => {
+    const server = http.createServer((_req, res) => res.end("ok"));
+    const viteHmrWss = new WebSocketServer({ noServer: true });
+
+    viteHmrWss.on("connection", (ws: any) => {
+      ws.send(JSON.stringify({ type: "connected" }));
+    });
+
+    server.on("upgrade", (req, socket, head) => {
+      if (String(req.headers["sec-websocket-protocol"] || "").includes("vite-hmr")) {
+        viteHmrWss.handleUpgrade(req, socket, head, (ws: any) => {
+          viteHmrWss.emit("connection", ws, req);
+        });
+      }
+    });
+
+    setupWebSocket(server);
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as net.AddressInfo).port;
+
+    try {
+      // 1) Vite HMR subprotocol connects cleanly without collision
+      const hmrMsg = await new Promise<string>((resolve, reject) => {
+        const client = new WebSocketClient(`ws://127.0.0.1:${port}/`, "vite-hmr");
+        client.once("message", (data: Buffer) => {
+          const text = data.toString("utf8");
+          client.close();
+          resolve(text);
+        });
+        client.once("error", reject);
+      });
+      expect(hmrMsg).toBe(JSON.stringify({ type: "connected" }));
+
+      // 2) Malformed WebSocket close frame (invalid status code 55752) on /ws does not crash process
+      const validStudentToken = generateToken("20250010", 10, "student");
+      await new Promise<void>((resolve, reject) => {
+        const sock = net.connect(port, "127.0.0.1", () => {
+          const key = Buffer.from("1234567890123456").toString("base64");
+          sock.write(
+            [
+              `GET /ws?token=${encodeURIComponent(validStudentToken)} HTTP/1.1`,
+              `Host: 127.0.0.1:${port}`,
+              "Upgrade: websocket",
+              "Connection: Upgrade",
+              `Sec-WebSocket-Key: ${key}`,
+              "Sec-WebSocket-Version: 13",
+              "\r\n",
+            ].join("\r\n")
+          );
+        });
+
+        let upgraded = false;
+        sock.on("data", (chunk) => {
+          if (!upgraded && chunk.toString("utf8").includes("101 Switching Protocols")) {
+            upgraded = true;
+            // Masked close frame (FIN=1, opcode=0x8, MASK=1, len=2, mask=0,0,0,0, code=55752 = 0xD9C8)
+            sock.write(Buffer.from([0x88, 0x82, 0x00, 0x00, 0x00, 0x00, 0xd9, 0xc8]));
+          }
+        });
+        sock.on("close", () => resolve());
+        sock.on("error", () => resolve());
+        setTimeout(() => {
+          sock.destroy();
+          if (upgraded) resolve();
+          else reject(new Error("Did not upgrade /ws"));
+        }, 500);
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
