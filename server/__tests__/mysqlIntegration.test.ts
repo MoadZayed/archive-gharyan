@@ -22,6 +22,7 @@ import {
   permanentlyDeletePerson,
   setPersonTemporarilyDisabled,
 } from "../_core/personDeletion";
+import { applyPendingMigrations } from "../../scripts/apply-migrations.mjs";
 import type { StudentSessionContext } from "../_core/procedures";
 
 const MYSQLD_CANDIDATES = [
@@ -1324,5 +1325,27 @@ describe.skipIf(!canRunRealMysql)("Real MySQL / TiDB Integration Tests (drizzle-
         fileId: vidFileId,
       })
     ).rejects.toThrow();
+
+    // Verify `applyPendingMigrations` runs 0010 + 0012..0018 (skipping 0011) cleanly on real MySQL 8 and is idempotent on re-run
+    const conn = await pool.getConnection();
+    try {
+      const run1 = await applyPendingMigrations({
+        connection: conn,
+        logger: { log: () => {} },
+      });
+      expect(run1.skippedOptional).toEqual([
+        "0011_multi_college_contract_optional.sql",
+      ]);
+      expect(run1.appliedNow.length).toBe(8);
+
+      const run2 = await applyPendingMigrations({
+        connection: conn,
+        logger: { log: () => {} },
+      });
+      expect(run2.alreadyApplied.length).toBe(8);
+      expect(run2.appliedNow.length).toBe(0);
+    } finally {
+      conn.release();
+    }
   });
 });

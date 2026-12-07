@@ -308,23 +308,32 @@ export function sanitizeInternalRedirectPath(
   raw: string | null | undefined,
   fallback = "/library"
 ): string {
-  if (!raw || typeof raw !== "string") return fallback;
+  if (typeof raw !== "string") return fallback;
   const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
-    return fallback;
-  }
-  if (/[\u0000-\u001F\u007F]/.test(trimmed)) {
-    return fallback;
-  }
-  const pathOnly = trimmed.split(/[?#]/, 1)[0] || "/";
   if (
-    pathOnly === "/" ||
-    pathOnly === "/login" ||
-    pathOnly === "/register" ||
-    pathOnly === "/choose-role" ||
-    pathOnly === "/admin-login"
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("..") ||
+    /[\\\u0000-\u0020\u007F]/.test(trimmed)
   ) {
     return fallback;
   }
-  return trimmed;
+  let parsed: URL;
+  let decodedPath: string;
+  try {
+    parsed = new URL(trimmed, "https://gita.local");
+    decodedPath = decodeURIComponent(parsed.pathname);
+  } catch {
+    return fallback;
+  }
+  if (
+    parsed.origin !== "https://gita.local" ||
+    decodedPath.startsWith("//") ||
+    decodedPath.includes("\\") ||
+    decodedPath.includes("..") ||
+    /^\/(|login|register|choose-role|admin-login)(\/|$)/.test(decodedPath)
+  ) {
+    return fallback;
+  }
+  return `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }

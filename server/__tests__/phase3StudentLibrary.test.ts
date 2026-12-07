@@ -346,6 +346,11 @@ import {
   resolveSubjectMetadata,
   sanitizeInternalRedirectPath,
 } from "../../shared/libraryCatalog";
+import {
+  applyPendingMigrations,
+  discoverOrderedMigrations,
+  resolveAndAuthorizeMigrationTarget,
+} from "../../scripts/apply-migrations.mjs";
 import { appRouter } from "../routers";
 import { generateToken } from "../auth";
 
@@ -746,9 +751,9 @@ describe("Phase 3: Student Library (`مكتبتي`), Subject Tabs, Views/Reviews
     expect(formatFileSizeAr(2 * 1024 * 1024, "file")).toBe("2.00 MB");
     expect(formatFileSizeAr(0, "video")).toBe("فيديو مدمج");
 
-    // Post-login redirect sanitizer preserves deep file links & blocks Open Redirects
-    expect(sanitizeInternalRedirectPath("/subject/ITSE303?file=802")).toBe(
-      "/subject/ITSE303?file=802"
+    // Post-login redirect sanitizer preserves ONLY relative internal paths & blocks ALL Open Redirects
+    expect(sanitizeInternalRedirectPath("/subject/ITSE303?file=802#top")).toBe(
+      "/subject/ITSE303?file=802#top"
     );
     expect(sanitizeInternalRedirectPath("/files?file=802-os")).toBe(
       "/files?file=802-os"
@@ -756,8 +761,142 @@ describe("Phase 3: Student Library (`مكتبتي`), Subject Tabs, Views/Reviews
     expect(sanitizeInternalRedirectPath("https://evil.example/phish")).toBe(
       "/library"
     );
+    expect(sanitizeInternalRedirectPath("http://127.0.0.1:4000/files")).toBe(
+      "/library"
+    );
+    expect(sanitizeInternalRedirectPath("javascript:alert(1)")).toBe("/library");
+    expect(sanitizeInternalRedirectPath("data:text/html,<script>1</script>")).toBe(
+      "/library"
+    );
     expect(sanitizeInternalRedirectPath("//evil.example")).toBe("/library");
+    expect(sanitizeInternalRedirectPath("///evil.example")).toBe("/library");
     expect(sanitizeInternalRedirectPath("/\\evil.example")).toBe("/library");
+    expect(sanitizeInternalRedirectPath("/subject\\evil")).toBe("/library");
+    expect(sanitizeInternalRedirectPath("/subject/\tevil")).toBe("/library");
+    expect(sanitizeInternalRedirectPath("/subject/../admin")).toBe("/library");
+    expect(sanitizeInternalRedirectPath("/%2fevil.example")).toBe("/library");
+    expect(sanitizeInternalRedirectPath("/%5cevil.example")).toBe("/library");
+    expect(sanitizeInternalRedirectPath("evil.example/files")).toBe("/library");
     expect(sanitizeInternalRedirectPath("/login")).toBe("/library");
+    expect(sanitizeInternalRedirectPath("/login/callback")).toBe("/library");
+  });
+
+  it("4) يرتّب أداة الترحيل 0010 ثم 0012..0018 مع تجاهل 0011، ويحمي الإنتاج من التشغيل بلا تأكيد، ويتوقف عند أول خطأ", async () => {
+    const discovered = discoverOrderedMigrations();
+    expect(discovered.skippedOptional).toEqual([
+      "0011_multi_college_contract_optional.sql",
+    ]);
+    expect(discovered.runnable.map((m: any) => m.name)).toEqual([
+      "0010_multi_college_expand.sql",
+      "0012_announcement_presentation.sql",
+      "0013_announcement_image.sql",
+      "0014_deletion_source_and_file_reports.sql",
+      "0015_phase0_settings_and_takedowns.sql",
+      "0016_phase1_audit_trusted_reports.sql",
+      "0017_phase2_professor_portal.sql",
+      "0018_phase3_student_library.sql",
+    ]);
+
+    // Production guard blocks running on DATABASE_URL without --confirm-production (and never leaks password!)
+    let guardErr = "";
+    try {
+      resolveAndAuthorizeMigrationTarget({
+        env: {
+          DATABASE_URL:
+            "mysql://u:SuperSecret99@gateway01.prod.aws.tidbcloud.com:4000/test",
+        },
+        dryRun: false,
+        confirmProduction: false,
+      });
+    } catch (e: any) {
+      guardErr = e.message;
+    }
+    expect(guardErr).toMatch(/Production protection guard/i);
+    expect(guardErr).not.toContain("SuperSecret99");
+
+    // Dry-run is allowed without --confirm-production
+    const dryTarget = resolveAndAuthorizeMigrationTarget({
+      env: {
+        DATABASE_URL:
+          "mysql://u:SuperSecret99@gateway01.prod.aws.tidbcloud.com:4000/test",
+      },
+      dryRun: true,
+      confirmProduction: false,
+    });
+    expect(dryTarget.mode).toBe("production");
+
+    // Explicit --confirm-production authorizes execution
+    const confirmedTarget = resolveAndAuthorizeMigrationTarget({
+      env: {
+        DATABASE_URL:
+          "mysql://u:SuperSecret99@gateway01.prod.aws.tidbcloud.com:4000/test",
+      },
+      dryRun: false,
+      confirmProduction: true,
+    });
+    expect(confirmedTarget.mode).toBe("production");
+
+    // Staging guard rejects matching production DATABASE_URL
+    expect(() =>
+      resolveAndAuthorizeMigrationTarget({
+        env: {
+          DATABASE_URL: "mysql://u:p@host:4000/gita_db",
+          STAGING_DATABASE_URL: "mysql://u:p@host:4000/gita_db",
+        },
+        staging: true,
+      })
+    ).toThrow(/same database as production/i);
+
+    // Stop-on-first-error verification
+    const executedSql: string[] = [];
+    const recordedMigrations: string[] = [];
+    const fakeConn = {
+      async query(sqlStr: string, params?: any[]) {
+        if (sqlStr.includes("SELECT `name` FROM `_gita_migrations`")) {
+          return [recordedMigrations.map((name) => ({ name }))];
+        }
+        if (sqlStr.startsWith("INSERT INTO `_gita_migrations`")) {
+          recordedMigrations.push(params![0]);
+          return [{ affectedRows: 1 }];
+        }
+        if (sqlStr.includes("CREATE TABLE IF NOT EXISTS `_gita_migrations`")) {
+          return [{}];
+        }
+        executedSql.push(sqlStr.trim());
+        if (sqlStr.includes("BROKEN_SQL")) {
+          throw new Error("Syntax error near BROKEN_SQL");
+        }
+        return [{}];
+      },
+    };
+
+    let caughtFailure: any = null;
+    try {
+      await applyPendingMigrations({
+        connection: fakeConn,
+        logger: { log: () => {} },
+        migrationsList: [
+          { name: "0010_first.sql", sql: "SELECT 1;", sha256: "a".repeat(64) },
+          {
+            name: "0012_second_broken.sql",
+            sql: "SELECT 2; BROKEN_SQL;",
+            sha256: "b".repeat(64),
+          },
+          {
+            name: "0013_third_must_not_run.sql",
+            sql: "SELECT 3;",
+            sha256: "c".repeat(64),
+          },
+        ],
+      });
+    } catch (err) {
+      caughtFailure = err;
+    }
+
+    expect(caughtFailure).not.toBeNull();
+    expect(caughtFailure.failedMigration).toBe("0012_second_broken.sql");
+    expect(caughtFailure.failedStatementIndex).toBe(2);
+    expect(recordedMigrations).toEqual(["0010_first.sql"]);
+    expect(executedSql).not.toContain("SELECT 3");
   });
 });

@@ -500,9 +500,12 @@ describe("Phase 2: One-Way Professor Portal, Penetration Suite, YouTube Facade, 
     await expect(profCaller.files.toggleFavorite({ fileId: 501 })).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
+    await expect(profCaller.library.getOverview()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
   });
 
-  it("1.2) عزل البحث: يمنع الأستاذ بـ FORBIDDEN من البحث والفلاتر في files.list ويقصر getExistingLectures على منشوراته فقط", async () => {
+  it("1.2) عزل البحث: يمنع الأستاذ بـ FORBIDDEN من البحث والفلاتر في files.list وlibrary.getSubjectContent ويقصر getExistingLectures على منشوراته فقط", async () => {
     const profToken = generateToken("dr.mansour", 301, "professor", "1h");
     const profCaller = appRouter.createCaller(makeCtx(profToken));
 
@@ -514,6 +517,9 @@ describe("Phase 2: One-Way Professor Portal, Penetration Suite, YouTube Facade, 
         fileType: "summary",
         year: 2025,
       })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      profCaller.library.getSubjectContent({ subjectId: "ITOS301" })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     // Student file 501 has lectureNumber = 7; professor calling getExistingLectures must NOT see student lecture 7
@@ -541,6 +547,12 @@ describe("Phase 2: One-Way Professor Portal, Penetration Suite, YouTube Facade, 
       });
       await expect(
         profCaller.analytics.getFileStats({ fileId: targetFileId })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(
+        profCaller.files.openVideo({ fileId: targetFileId })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(
+        profCaller.files.markProfessorNoteSeen({ fileId: targetFileId, version: 1 })
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
     }
 

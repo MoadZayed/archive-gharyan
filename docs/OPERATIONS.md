@@ -98,7 +98,13 @@
    8. `drizzle/migrations/0017_phase2_professor_portal.sql` — بوابة الأستاذ أحادية الاتجاه: أعمدة الفيديو ورسائل الأستاذ على `academicFiles`، وجدول مواد الأستاذ `professor_subjects`، وجدول تتبّع التنزيلات `file_downloads`.
    9. `drizzle/migrations/0018_phase3_student_library.sql` — مكتبة الطالب (`مكتبتي`): عمود وضع توفير البيانات `dataSaverEnabled` على `students`، وجدول تتبّع المشاهدات `file_views`، وجدول تتبّع المراجعة `file_reviews` (مع إعادة استخدام جدولي `userCourses` و`studentCourses`).
 
-2. **الخطوة أ — التطبيق على قاعدة Staging أولاً:**
+2. **أمر موحّد لتطبيق الترحيلات الناقصة بالترتيب (`apply-migrations.mjs`):**
+   - يتعرّف السكربت تلقائياً على الترحيلات من `0010` ثم `0012` إلى `0018`، **ويتجاهل `0011` الاختياري تلقائياً**، ويسجّل ما طُبِّق في جدول `_gita_migrations`، **ويتوقف فوراً عند أول خطأ** دون متابعة ما بعده:
+     - معاينة الترحيلات الناقصة دون تعديل (Dry-Run): `npm run db:migrate:dry`
+     - التطبيق على قاعدة Staging (`STAGING_DATABASE_URL`): `npm run db:migrate:staging`
+     - التطبيق على قاعدة الإنتاج (`DATABASE_URL` — محمي ويرفض العمل بلا راية التأكيد الصريحة): `npm run db:migrate -- --confirm-production`
+
+3. **الخطوة أ — التطبيق على قاعدة Staging أولاً:**
    - خذ نسخة احتياطية فورية قبل أي تغيير.
    - نفّذ ملفات SQL بالترتيب أعلاه عبر محرر TiDB Cloud SQL Editor لقاعدة **Staging** أو عبر عميل `mysql` متصلاً بـ `STAGING_DATABASE_URL`.
    - افتح `GET https://<STAGING_BACKEND>/readyz` وتأكد من عودة `{"status":"ready","db":"ok"}`.
