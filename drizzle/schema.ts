@@ -486,6 +486,7 @@ export const professorInviteCodes = mysqlTable('professorInviteCodes', {
   createdAt: timestamp('createdAt').defaultNow().notNull(),
   usedAt: timestamp('usedAt'),
   revokedAt: timestamp('revokedAt'),
+  hiddenAt: timestamp('hiddenAt'),
 }, (table) => ({
   collegeStatusIdx: index("invite_codes_college_status_idx").on(table.collegeId, table.status),
 }));

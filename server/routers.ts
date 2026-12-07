@@ -1433,37 +1433,70 @@ export const appRouter = router({
         };
       }),
 
-    listAllInvites: adminProcedure.query(async ({ ctx }) => {
-      if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
-      const db_inst = await getDb();
-      if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      const { professorInviteCodes, students } = await import("../drizzle/schema");
-      const { eq, desc } = await import("drizzle-orm");
+    listAllInvites: adminProcedure
+      .input(
+        z
+          .object({
+            view: z.enum(["default", "revoked", "all"]).optional().default("default"),
+            includeHiddenUsed: z.boolean().optional().default(false),
+          })
+          .optional()
+      )
+      .query(async ({ input, ctx }) => {
+        if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
+        const db_inst = await getDb();
+        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const { professorInviteCodes, students } = await import("../drizzle/schema");
+        const { eq, desc } = await import("drizzle-orm");
 
-      const records = await db_inst
-        .select({
-          id: professorInviteCodes.id,
-          codePrefix: professorInviteCodes.codePrefix,
-          status: professorInviteCodes.status,
-          expiresAt: professorInviteCodes.expiresAt,
-          createdByAdmin: professorInviteCodes.createdByAdmin,
-          createdAt: professorInviteCodes.createdAt,
-          usedAt: professorInviteCodes.usedAt,
-          revokedAt: professorInviteCodes.revokedAt,
-          studentName: students.fullName,
-          teacherUsername: students.teacherUsername,
-        })
-        .from(professorInviteCodes)
-        .leftJoin(students, eq(professorInviteCodes.usedByStudentId, students.id))
-        .orderBy(desc(professorInviteCodes.createdAt));
+        const view = input?.view ?? "default";
+        const includeHiddenUsed = Boolean(input?.includeHiddenUsed);
 
-      const now = Date.now();
-      return records.map((r) => ({
-        ...r,
-        codePrefix: r.codePrefix || "PROF-****…",
-        isExpired: Boolean(r.expiresAt && new Date(r.expiresAt).getTime() <= now),
-      }));
-    }),
+        const records = await db_inst
+          .select({
+            id: professorInviteCodes.id,
+            collegeId: professorInviteCodes.collegeId,
+            codePrefix: professorInviteCodes.codePrefix,
+            status: professorInviteCodes.status,
+            expiresAt: professorInviteCodes.expiresAt,
+            createdByAdmin: professorInviteCodes.createdByAdmin,
+            usedByStudentId: professorInviteCodes.usedByStudentId,
+            createdAt: professorInviteCodes.createdAt,
+            usedAt: professorInviteCodes.usedAt,
+            revokedAt: professorInviteCodes.revokedAt,
+            hiddenAt: professorInviteCodes.hiddenAt,
+            studentName: students.fullName,
+            teacherUsername: students.teacherUsername,
+          })
+          .from(professorInviteCodes)
+          .leftJoin(students, eq(professorInviteCodes.usedByStudentId, students.id))
+          .orderBy(desc(professorInviteCodes.createdAt));
+
+        const now = Date.now();
+        return records
+          .filter((r) => {
+            if (view === "revoked") {
+              return r.status === "revoked";
+            }
+            if (view === "default") {
+              if (r.status === "revoked") return false;
+              if (r.status === "used" && r.hiddenAt && !includeHiddenUsed) return false;
+              return true;
+            }
+            return true;
+          })
+          .map((r) => {
+            const isLinkedToAccount = r.usedByStudentId !== null && r.usedByStudentId !== undefined;
+            return {
+              ...r,
+              codePrefix: r.codePrefix || "PROF-****…",
+              isExpired: Boolean(r.expiresAt && new Date(r.expiresAt).getTime() <= now),
+              isHidden: Boolean(r.hiddenAt),
+              isLinkedToAccount,
+              canHardDelete: r.status === "revoked" && !isLinkedToAccount,
+            };
+          });
+      }),
 
     revokeInvite: adminProcedure
       .input(z.object({ id: z.number().int().positive() }))
@@ -1474,6 +1507,25 @@ export const appRouter = router({
         const { professorInviteCodes } = await import("../drizzle/schema");
         const { eq, and } = await import("drizzle-orm");
 
+        const existing = await db_inst
+          .select({
+            id: professorInviteCodes.id,
+            status: professorInviteCodes.status,
+          })
+          .from(professorInviteCodes)
+          .where(eq(professorInviteCodes.id, input.id))
+          .limit(1);
+
+        if (!existing.length) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "كود الدعوة غير موجود" });
+        }
+        if (existing[0].status === "used") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "لا يمكن إبطال كود مستخدم؛ يمكنك إخفاؤه فقط",
+          });
+        }
+
         await db_inst
           .update(professorInviteCodes)
           .set({ status: "revoked", revokedAt: new Date() })
@@ -1481,6 +1533,184 @@ export const appRouter = router({
 
         return { success: true };
       }),
+
+    hideUsedInvite: adminProcedure
+      .input(z.object({ id: z.number().int().positive(), hidden: z.boolean().optional().default(true) }))
+      .mutation(async ({ input, ctx }) => {
+        if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
+        const db_inst = await getDb();
+        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const { professorInviteCodes } = await import("../drizzle/schema");
+        const { eq, and } = await import("drizzle-orm");
+
+        const existing = await db_inst
+          .select({
+            id: professorInviteCodes.id,
+            collegeId: professorInviteCodes.collegeId,
+            codePrefix: professorInviteCodes.codePrefix,
+            status: professorInviteCodes.status,
+            usedByStudentId: professorInviteCodes.usedByStudentId,
+          })
+          .from(professorInviteCodes)
+          .where(eq(professorInviteCodes.id, input.id))
+          .limit(1);
+
+        if (!existing.length) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "كود الدعوة غير موجود" });
+        }
+        if (existing[0].status !== "used") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "الإخفاء مخصّص فقط للأكواد المستخدمة المرتبطة بحساب أستاذ",
+          });
+        }
+
+        await db_inst
+          .update(professorInviteCodes)
+          .set({ hiddenAt: input.hidden ? new Date() : null })
+          .where(and(eq(professorInviteCodes.id, input.id), eq(professorInviteCodes.status, "used")));
+
+        await recordAuditLog({
+          collegeId: existing[0].collegeId ?? 1,
+          actorId: null,
+          actorRole: "admin",
+          actorLabel: ctx.student.studentID || "admin",
+          action: input.hidden ? "invite.hide_used" : "invite.unhide_used",
+          entityType: "professor_invite",
+          entityId: existing[0].id,
+          meta: {
+            codePrefix: existing[0].codePrefix || "PROF-****…",
+            usedByStudentId: existing[0].usedByStudentId ?? null,
+          },
+        });
+
+        return { success: true };
+      }),
+
+    hardDeleteInvite: adminProcedure
+      .input(z.object({ id: z.number().int().positive() }))
+      .mutation(async ({ input, ctx }) => {
+        if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
+        const db_inst = await getDb();
+        if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const { professorInviteCodes } = await import("../drizzle/schema");
+        const { eq, and, isNull } = await import("drizzle-orm");
+
+        const existing = await db_inst
+          .select({
+            id: professorInviteCodes.id,
+            collegeId: professorInviteCodes.collegeId,
+            codePrefix: professorInviteCodes.codePrefix,
+            status: professorInviteCodes.status,
+            usedByStudentId: professorInviteCodes.usedByStudentId,
+          })
+          .from(professorInviteCodes)
+          .where(eq(professorInviteCodes.id, input.id))
+          .limit(1);
+
+        if (!existing.length) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "كود الدعوة غير موجود" });
+        }
+        const target = existing[0];
+
+        if (target.status === "used") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "الكود المستخدم لا يُحذف نهائياً؛ يمكنك إخفاؤه فقط",
+          });
+        }
+        if (target.status !== "revoked") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "لا يمكن الحذف النهائي إلا للأكواد الملغاة",
+          });
+        }
+        if (target.usedByStudentId !== null && target.usedByStudentId !== undefined) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "لا يمكن الحذف النهائي لكود مرتبط بحساب",
+          });
+        }
+
+        await db_inst
+          .delete(professorInviteCodes)
+          .where(
+            and(
+              eq(professorInviteCodes.id, target.id),
+              eq(professorInviteCodes.status, "revoked"),
+              isNull(professorInviteCodes.usedByStudentId)
+            )
+          );
+
+        await recordAuditLog({
+          collegeId: target.collegeId ?? 1,
+          actorId: null,
+          actorRole: "admin",
+          actorLabel: ctx.student.studentID || "admin",
+          action: "invite.hard_delete",
+          entityType: "professor_invite",
+          entityId: target.id,
+          meta: {
+            codePrefix: target.codePrefix || "PROF-****…",
+          },
+        });
+
+        return { success: true, deletedId: target.id };
+      }),
+
+    purgeRevokedInvites: adminProcedure.mutation(async ({ ctx }) => {
+      if (!ctx.student.isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
+      const db_inst = await getDb();
+      if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const { professorInviteCodes } = await import("../drizzle/schema");
+      const { eq, and, isNull } = await import("drizzle-orm");
+
+      const candidates = await db_inst
+        .select({
+          id: professorInviteCodes.id,
+          collegeId: professorInviteCodes.collegeId,
+          codePrefix: professorInviteCodes.codePrefix,
+          status: professorInviteCodes.status,
+          usedByStudentId: professorInviteCodes.usedByStudentId,
+        })
+        .from(professorInviteCodes);
+
+      const deletable = candidates.filter(
+        (r) =>
+          r.status === "revoked" &&
+          (r.usedByStudentId === null || r.usedByStudentId === undefined)
+      );
+
+      if (deletable.length === 0) {
+        return { success: true, deletedCount: 0 };
+      }
+
+      await db_inst
+        .delete(professorInviteCodes)
+        .where(
+          and(
+            eq(professorInviteCodes.status, "revoked"),
+            isNull(professorInviteCodes.usedByStudentId)
+          )
+        );
+
+      await recordAuditLog({
+        collegeId: deletable[0]?.collegeId ?? 1,
+        actorId: null,
+        actorRole: "admin",
+        actorLabel: ctx.student.studentID || "admin",
+        action: "invite.purge_revoked",
+        entityType: "professor_invite",
+        entityId: "bulk",
+        meta: {
+          deletedCount: deletable.length,
+          deletedIds: deletable.map((r) => r.id),
+          codePrefixes: deletable.slice(0, 20).map((r) => r.codePrefix || "PROF-****…"),
+        },
+      });
+
+      return { success: true, deletedCount: deletable.length };
+    }),
 
     /**
      * Admin-assisted password recovery for professors (especially when no email is registered).

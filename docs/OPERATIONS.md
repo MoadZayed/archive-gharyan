@@ -97,9 +97,10 @@
    7. `drizzle/migrations/0016_phase1_audit_trusted_reports.sql` — جدول سجل التدقيق `audit_log`، وأعمدة الرافع الموثوق، وأسباب البلاغ المهيكلة.
    8. `drizzle/migrations/0017_phase2_professor_portal.sql` — بوابة الأستاذ أحادية الاتجاه: أعمدة الفيديو ورسائل الأستاذ على `academicFiles`، وجدول مواد الأستاذ `professor_subjects`، وجدول تتبّع التنزيلات `file_downloads`.
    9. `drizzle/migrations/0018_phase3_student_library.sql` — مكتبة الطالب (`مكتبتي`): عمود وضع توفير البيانات `dataSaverEnabled` على `students`، وجدول تتبّع المشاهدات `file_views`، وجدول تتبّع المراجعة `file_reviews` (مع إعادة استخدام جدولي `userCourses` و`studentCourses`).
+   10. `drizzle/migrations/0019_invite_codes_hidden_at.sql` — عمود `hiddenAt` لإخفاء أكواد الدعوة المستخدمة دون حذفها نهائياً.
 
 2. **أمر موحّد لتطبيق الترحيلات الناقصة بالترتيب (`apply-migrations.mjs`):**
-   - يتعرّف السكربت تلقائياً على الترحيلات من `0010` ثم `0012` إلى `0018`، **ويتجاهل `0011` الاختياري تلقائياً**، ويسجّل ما طُبِّق في جدول `_gita_migrations`، **ويتوقف فوراً عند أول خطأ** دون متابعة ما بعده:
+   - يتعرّف السكربت تلقائياً على الترحيلات من `0010` ثم `0012` إلى `0019`، **ويتجاهل `0011` الاختياري تلقائياً**، ويسجّل ما طُبِّق في جدول `_gita_migrations`، **ويتوقف فوراً عند أول خطأ** دون متابعة ما بعده:
      - معاينة الترحيلات الناقصة دون تعديل (Dry-Run): `npm run db:migrate:dry`
      - التطبيق على قاعدة Staging (`STAGING_DATABASE_URL`): `npm run db:migrate:staging`
      - التطبيق على قاعدة الإنتاج (`DATABASE_URL` — محمي ويرفض العمل بلا راية التأكيد الصريحة): `npm run db:migrate -- --confirm-production`

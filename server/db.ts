@@ -214,6 +214,7 @@ const SCHEMA_SQL = [
   `ALTER TABLE announcements ADD COLUMN sticker VARCHAR(16) NULL`,
   `ALTER TABLE announcements ADD COLUMN imageKey VARCHAR(512) NULL`,
   `ALTER TABLE professorInviteCodes ADD COLUMN collegeId INT DEFAULT 1 NOT NULL`,
+  `ALTER TABLE professorInviteCodes ADD COLUMN hiddenAt TIMESTAMP NULL`,
   `ALTER TABLE professorInviteCodes MODIFY COLUMN code VARCHAR(20) NULL`,
   `ALTER TABLE academicFiles ADD COLUMN deletedBy INT NULL`,
   `ALTER TABLE academicFiles ADD COLUMN deletedByRole ENUM('student', 'professor', 'moderator', 'admin') NULL`,
@@ -1018,11 +1019,33 @@ export async function getAdvancedSystemStats() {
   ]);
   const totalStorage = await db.select({ total: sql<number>`COALESCE(SUM(${academicFiles.fileSize}),0)` }).from(academicFiles).where(isNull(academicFiles.deletedAt));
   const topSubjects = await db.select({ subject: academicFiles.subject, count: sql<number>`count(*)` }).from(academicFiles).where(isNull(academicFiles.deletedAt)).groupBy(academicFiles.subject).orderBy(sql`count(*) DESC`).limit(5);
-  const last7Days = await db.select({ date: sql<string>`DATE(${academicFiles.createdAt})`, count: sql<number>`count(*)` }).from(academicFiles).where(and(isNull(academicFiles.deletedAt), sql`${academicFiles.createdAt} >= DATE_SUB(NOW(), INTERVAL 7 DAY)`)).groupBy(sql`DATE(${academicFiles.createdAt})`).orderBy(sql`DATE(${academicFiles.createdAt}) ASC`);
+  // TiDB ONLY_FULL_GROUP_BY strictness: compute DATE(createdAt) as a named column in a derived table
+  // so SELECT, GROUP BY, and ORDER BY all reference the exact same column identifier (`daily_src`.`uploadDay`)
+  // instead of mismatched table-qualified vs unqualified DATE(...) expressions.
+  const dailyUploadsSource = db
+    .select({
+      uploadDay: sql<string>`DATE(${academicFiles.createdAt})`.as("uploadDay"),
+    })
+    .from(academicFiles)
+    .where(
+      and(
+        isNull(academicFiles.deletedAt),
+        sql`${academicFiles.createdAt} >= DATE_SUB(NOW(), INTERVAL 7 DAY)`
+      )
+    )
+    .as("daily_src");
+  const last7Days = await db
+    .select({
+      date: dailyUploadsSource.uploadDay,
+      count: sql<number>`count(*)`,
+    })
+    .from(dailyUploadsSource)
+    .groupBy(dailyUploadsSource.uploadDay)
+    .orderBy(sql`${dailyUploadsSource.uploadDay} ASC`);
 
   const result = {
-    totalStudents: Number(s[0].count), totalFiles: Number(f[0].count),
-    totalStorageBytes: Number(totalStorage[0].total), topSubjects, dailyUploads: last7Days
+    totalStudents: Number(s[0]?.count ?? 0), totalFiles: Number(f[0]?.count ?? 0),
+    totalStorageBytes: Number(totalStorage[0]?.total ?? 0), topSubjects, dailyUploads: last7Days
   };
   serverCache.set(cacheKey, result, 60);
   return result;

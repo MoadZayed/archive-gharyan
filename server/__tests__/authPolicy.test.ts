@@ -48,6 +48,9 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
   ];
   const commentsTable: Array<Record<string, any>> = [];
   const adminNotificationsTable: Array<Record<string, any>> = [];
+  const auditLogTable: Array<Record<string, any>> = [];
+  let nextAuditId = 1;
+  const capturedSelectQueries: string[] = [];
 
   let resetAuthRateLimitBuckets: () => void;
   let resetGoogleOAuthStoresForTest: () => void;
@@ -155,6 +158,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
           for (const tokens of tuples) {
             const obj: Record<string, any> = {
               id: nextInviteId++,
+              collegeId: 1,
               code: null,
               codeHash: null,
               codePrefix: null,
@@ -165,6 +169,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
               createdAt: new Date(),
               usedAt: null,
               revokedAt: null,
+              hiddenAt: null,
             };
             cols.forEach((c, idx) => {
               const tok = tokens[idx];
@@ -223,9 +228,43 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
           return [{ affectedRows: 1 }, []];
         }
 
+        if (low.startsWith("delete from `professorinvitecodes`")) {
+          const beforeLen = invitesTable.length;
+          if (low.includes("`professorinvitecodes`.`id` = ?")) {
+            const targetId = Number(params[0]);
+            const expectedStatus = params[1] ? String(params[1]) : null;
+            for (let idx = invitesTable.length - 1; idx >= 0; idx--) {
+              const row = invitesTable[idx];
+              const statusOk = expectedStatus ? row.status === expectedStatus : true;
+              const unlinkedOk = low.includes("`usedbystudentid` is null")
+                ? row.usedByStudentId === null || row.usedByStudentId === undefined
+                : true;
+              if (row.id === targetId && statusOk && unlinkedOk) {
+                invitesTable.splice(idx, 1);
+              }
+            }
+          } else if (low.includes("`professorinvitecodes`.`status` = ?")) {
+            const expectedStatus = String(params[0]);
+            for (let idx = invitesTable.length - 1; idx >= 0; idx--) {
+              const row = invitesTable[idx];
+              const unlinkedOk = low.includes("`usedbystudentid` is null")
+                ? row.usedByStudentId === null || row.usedByStudentId === undefined
+                : true;
+              if (row.status === expectedStatus && unlinkedOk) {
+                invitesTable.splice(idx, 1);
+              }
+            }
+          }
+          return [{ affectedRows: beforeLen - invitesTable.length }, []];
+        }
+
         if (low.startsWith("select") && low.includes("from `professorinvitecodes`")) {
           if (low.includes("`professorinvitecodes`.`codehash` = ?")) {
             const found = invitesTable.find((i) => i.codeHash === String(params[0]));
+            return found ? [[mapColumns(sql, found, rowsAsArray)], []] : [[], []];
+          }
+          if (low.includes("`professorinvitecodes`.`id` = ?")) {
+            const found = invitesTable.find((i) => i.id === Number(params[0]));
             return found ? [[mapColumns(sql, found, rowsAsArray)], []] : [[], []];
           }
           const rows = [...invitesTable]
@@ -356,6 +395,10 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
         }
 
         // --- academicFiles ---
+        if (low.startsWith("select") && low.includes("`daily_src`")) {
+          capturedSelectQueries.push(sql);
+          return [[], []];
+        }
         if (low.startsWith("select") && low.includes("from `academicfiles`")) {
           let m: Record<string, any> | undefined;
           if (low.includes("`academicfiles`.`filehash` = ?")) {
@@ -410,6 +453,21 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
             if (tokens[idx] === "?") obj[c] = params[p++];
           });
           adminNotificationsTable.push(obj);
+          return [{ insertId: obj.id, affectedRows: 1 }, []];
+        }
+
+        // --- audit_log ---
+        if (low.startsWith("insert into `audit_log`")) {
+          const cols = parseInsertCols(sql);
+          const tokens = parseMultiRowValues(sql)[0] || [];
+          const obj: Record<string, any> = { id: nextAuditId++, createdAt: new Date() };
+          let p = 0;
+          cols.forEach((c, idx) => {
+            const tok = tokens[idx];
+            if (tok === "?") obj[c] = params[p++];
+            else if (tok?.toLowerCase() === "null") obj[c] = null;
+          });
+          auditLogTable.push(obj);
           return [{ insertId: obj.id, affectedRows: 1 }, []];
         }
 
@@ -1738,5 +1796,148 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
       if (prevSheetId === undefined) delete process.env.GOOGLE_SHEET_ID;
       else process.env.GOOGLE_SHEET_ID = prevSheetId;
     }
+  });
+
+  it("20) يعزل أكواد الدعوة الملغاة في تبويب منفصل، ويمنع الحذف النهائي للمستخدمة أو المرتبطة بحساب مع السماح بإخفاء المستخدمة، ويسجّل الحذف النهائي والتنظيف في audit_log، ويولّد GROUP BY متوافقاً مع TiDB", async () => {
+    const genRes = await trpcPost(
+      "admin.generateInvites",
+      { count: 4, expiresInDays: 30 },
+      { Authorization: `Bearer ${adminToken}` }
+    );
+    expect(genRes.status).toBe(200);
+    const issued: string[] = genRes.body?.result?.data?.json?.codes || [];
+    expect(issued.length).toBe(4);
+
+    const findRowByRaw = (raw: string) => {
+      const h = crypto.createHash("sha256").update(raw).digest("hex");
+      return invitesTable.find((i) => i.codeHash === h)!;
+    };
+
+    // 1) Use issued[0] to register a professor (now status='used', linked via usedByStudentId)
+    const regProf = await trpcPost("auth.registerProfessor", {
+      inviteCode: issued[0],
+      teacherUsername: "dr.invite_lifecycle",
+      fullName: "د. دورة حياة الكود",
+      password: "ProfLifecyclePassword2026",
+    });
+    expect(regProf.status).toBe(200);
+    const usedRow = findRowByRaw(issued[0]);
+    expect(usedRow.status).toBe("used");
+    expect(typeof usedRow.usedByStudentId).toBe("number");
+
+    // 2) Revoke issued[1], issued[2], issued[3]
+    const rev1 = findRowByRaw(issued[1]);
+    const rev2 = findRowByRaw(issued[2]);
+    const rev3 = findRowByRaw(issued[3]);
+    for (const r of [rev1, rev2, rev3]) {
+      const rr = await trpcPost(
+        "admin.revokeInvite",
+        { id: r.id },
+        { Authorization: `Bearer ${adminToken}` }
+      );
+      expect(rr.status).toBe(200);
+    }
+
+    // Default list MUST exclude all revoked codes and include active + unhidden used codes
+    const defaultList1 = await trpcGet("admin.listAllInvites", undefined, {
+      Authorization: `Bearer ${adminToken}`,
+    });
+    expect(defaultList1.status).toBe(200);
+    const defaultItems1: any[] = defaultList1.body?.result?.data?.json || [];
+    expect(defaultItems1.some((x) => x.status === "revoked")).toBe(false);
+    expect(defaultItems1.some((x) => x.id === usedRow.id)).toBe(true);
+
+    // Revoked tab returns ONLY revoked codes
+    const revokedList1 = await trpcGet(
+      "admin.listAllInvites",
+      { view: "revoked" },
+      { Authorization: `Bearer ${adminToken}` }
+    );
+    expect(revokedList1.status).toBe(200);
+    const revokedItems1: any[] = revokedList1.body?.result?.data?.json || [];
+    expect(revokedItems1.every((x) => x.status === "revoked")).toBe(true);
+    expect(revokedItems1.map((x) => x.id)).toEqual(
+      expect.arrayContaining([rev1.id, rev2.id, rev3.id])
+    );
+
+    // 3) Used code CANNOT be hard-deleted or revoked — only hidden/unhidden
+    const deleteUsedAttempt = await trpcPost(
+      "admin.hardDeleteInvite",
+      { id: usedRow.id },
+      { Authorization: `Bearer ${adminToken}` }
+    );
+    expect(deleteUsedAttempt.status).toBe(400);
+    expect(invitesTable.some((i) => i.id === usedRow.id)).toBe(true);
+
+    const revokeUsedAttempt = await trpcPost(
+      "admin.revokeInvite",
+      { id: usedRow.id },
+      { Authorization: `Bearer ${adminToken}` }
+    );
+    expect(revokeUsedAttempt.status).toBe(400);
+
+    const hideUsedRes = await trpcPost(
+      "admin.hideUsedInvite",
+      { id: usedRow.id, hidden: true },
+      { Authorization: `Bearer ${adminToken}` }
+    );
+    expect(hideUsedRes.status).toBe(200);
+
+    const defaultListAfterHide = await trpcGet("admin.listAllInvites", undefined, {
+      Authorization: `Bearer ${adminToken}`,
+    });
+    const defaultItemsAfterHide: any[] = defaultListAfterHide.body?.result?.data?.json || [];
+    expect(defaultItemsAfterHide.some((x) => x.id === usedRow.id)).toBe(false);
+    expect(invitesTable.some((i) => i.id === usedRow.id)).toBe(true);
+
+    // 4) Revoked code linked to an account CANNOT be hard-deleted and MUST survive bulk purge
+    rev3.usedByStudentId = usedRow.usedByStudentId;
+    const deleteLinkedRevoked = await trpcPost(
+      "admin.hardDeleteInvite",
+      { id: rev3.id },
+      { Authorization: `Bearer ${adminToken}` }
+    );
+    expect(deleteLinkedRevoked.status).toBe(400);
+
+    // 5) Single hard-delete on unlinked revoked code rev1 succeeds and writes audit_log
+    const auditCountBefore = auditLogTable.length;
+    const hardDel1 = await trpcPost(
+      "admin.hardDeleteInvite",
+      { id: rev1.id },
+      { Authorization: `Bearer ${adminToken}` }
+    );
+    expect(hardDel1.status).toBe(200);
+    expect(invitesTable.some((i) => i.id === rev1.id)).toBe(false);
+    const singleAudit = auditLogTable.find(
+      (a, idx) => idx >= auditCountBefore && a.action === "invite.hard_delete"
+    );
+    expect(singleAudit).toBeDefined();
+    expect(singleAudit?.entityType).toBe("professor_invite");
+    expect(singleAudit?.entityId).toBe(String(rev1.id));
+
+    // 6) Bulk purge ("تنظيف الملغاة") deletes remaining unlinked revoked codes (rev2), preserves linked rev3 and usedRow, and writes audit_log
+    const purgeRes = await trpcPost(
+      "admin.purgeRevokedInvites",
+      undefined,
+      { Authorization: `Bearer ${adminToken}` }
+    );
+    expect(purgeRes.status).toBe(200);
+    expect(purgeRes.body?.result?.data?.json?.deletedCount).toBeGreaterThanOrEqual(1);
+    expect(invitesTable.some((i) => i.id === rev2.id)).toBe(false);
+    expect(invitesTable.some((i) => i.id === rev3.id)).toBe(true);
+    expect(invitesTable.some((i) => i.id === usedRow.id)).toBe(true);
+
+    const purgeAudit = auditLogTable.find((a) => a.action === "invite.purge_revoked");
+    expect(purgeAudit).toBeDefined();
+    expect(purgeAudit?.entityId).toBe("bulk");
+
+    // 7) Verify getAdvancedSystemStats uses TiDB ONLY_FULL_GROUP_BY-safe derived column `daily_src`.`uploadDay`
+    const dbMod = await import("../db");
+    capturedSelectQueries.length = 0;
+    await dbMod.getAdvancedSystemStats();
+    expect(capturedSelectQueries.length).toBe(1);
+    const statsSql = capturedSelectQueries[0];
+    expect(statsSql).toContain("`daily_src`");
+    expect(statsSql).toMatch(/group by (`daily_src`\.)?`uploadDay`/i);
   });
 });
