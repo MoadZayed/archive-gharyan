@@ -92,14 +92,25 @@ export default function AnnouncementsManager() {
     setUploadingImage(true);
     try {
       if (imageFile) {
+        const imageHashBuffer = await crypto.subtle.digest(
+          "SHA-256",
+          await imageFile.arrayBuffer()
+        );
+        const fileHash = Array.from(new Uint8Array(imageHashBuffer))
+          .map((byte) => byte.toString(16).padStart(2, "0"))
+          .join("");
         const intent = await imageUploadIntentMutation.mutateAsync({
           fileName: imageFile.name,
           mimeType: imageFile.type as "image/jpeg" | "image/png" | "image/webp",
           fileSize: imageFile.size,
+          fileHash,
         });
         const upload = await fetch(intent.uploadUrl, {
           method: "PUT",
-          headers: { "Content-Type": imageFile.type },
+          headers: {
+            "Content-Type": imageFile.type,
+            "x-amz-checksum-sha256": intent.checksumSha256,
+          },
           body: imageFile,
         });
         if (!upload.ok) throw new Error("تعذّر رفع صورة الإعلان إلى التخزين");

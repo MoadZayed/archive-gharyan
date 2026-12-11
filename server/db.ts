@@ -1058,7 +1058,9 @@ export async function getAllFilesWithUploader() {
   return db.select({
     id: academicFiles.id, fileName: academicFiles.fileName,
     fileType: academicFiles.fileType, subject: academicFiles.subject,
-    year: academicFiles.year, fileUrl: academicFiles.fileUrl,
+    year: academicFiles.year, semester: academicFiles.semester,
+    academicYear: academicFiles.academicYear, status: academicFiles.status,
+    fileUrl: academicFiles.fileUrl,
     uploadedBy: students.fullName,
     studentID: students.studentID,
     uploadedByStudentID: academicFiles.uploadedByStudentID, source: academicFiles.source,
@@ -1074,7 +1076,9 @@ export async function getDeletedAcademicFiles() {
   return db.select({
     id: academicFiles.id, fileName: academicFiles.fileName,
     fileType: academicFiles.fileType, subject: academicFiles.subject,
-    year: academicFiles.year, fileUrl: academicFiles.fileUrl,
+    year: academicFiles.year, semester: academicFiles.semester,
+    academicYear: academicFiles.academicYear, status: academicFiles.status,
+    fileUrl: academicFiles.fileUrl,
     uploadedBy: students.fullName,
     studentID: students.studentID,
     uploadedByStudentID: academicFiles.uploadedByStudentID, source: academicFiles.source,

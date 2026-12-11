@@ -9,12 +9,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import FilePreviewModal from "@/components/FilePreviewModal";
 import { buildApiUrl } from "@/lib/apiBase";
+import { isExamFileType } from "@shared/examPolicy";
 
 export default function PendingFilesTab({ focusedFileId }: { focusedFileId?: number }) {
   const { data: files, isLoading, refetch } = trpc.admin.getPendingFiles.useQuery();
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState<number | null>(null);
   const [rejectReason, setRejectReason] = useState("");
+  const [examHeldByFile, setExamHeldByFile] = useState<Record<number, boolean>>({});
   
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
   const [previewFile, setPreviewFile] = useState<{ id: number; fileName: string; fileUrl: string; mimeType: string; uploadedByStudentID: number } | null>(null);
@@ -72,7 +74,10 @@ export default function PendingFilesTab({ focusedFileId }: { focusedFileId?: num
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-      {files.map((file) => (
+      {files.map((file) => {
+        const requiresExamDecision = file.status === "flagged" || isExamFileType(file.fileType);
+        const examActuallyHeld = examHeldByFile[file.id] ?? false;
+        return (
         <Card
           key={file.id}
           className={`p-5 flex flex-col justify-between gap-4 rounded-2xl transition-all duration-1000 ${focusedFileId === file.id ? 'ring-4 ring-primary shadow-[0_0_20px_rgba(66,109,114,0.5)] scale-[1.02]' : ''}`}
@@ -88,7 +93,27 @@ export default function PendingFilesTab({ focusedFileId }: { focusedFileId?: num
               <span className="px-2 py-0.5 rounded-full bg-accent/20 text-accent-foreground font-bold">
                 {file.fileType}
               </span>
+              <span>السنة الأكاديمية: {file.academicYear || "—"}</span>
+              <span>الفصل: {file.semester || "—"}</span>
+              <span>السنة: {file.year}</span>
             </div>
+            {file.status === "flagged" && (
+              <p role="alert" className="mt-3 rounded-lg bg-amber-500/10 p-3 text-sm font-semibold text-amber-700 dark:text-amber-300">
+                تنبيه: تعذّر تأكيد أن الملف ليس امتحاناً؛ راجع محتواه وبياناته قبل اعتماده.
+              </p>
+            )}
+            {requiresExamDecision && (
+              <label className="mt-3 flex items-center justify-end gap-2 text-sm font-semibold">
+                <input
+                  type="checkbox"
+                  checked={examActuallyHeld}
+                  onChange={(event) =>
+                    setExamHeldByFile((current) => ({ ...current, [file.id]: event.target.checked }))
+                  }
+                />
+                هل أُجري هذا الامتحان فعلاً؟
+              </label>
+            )}
           </div>
           
           <div className="flex items-center gap-2 mt-2">
@@ -101,8 +126,14 @@ export default function PendingFilesTab({ focusedFileId }: { focusedFileId?: num
               معاينة
             </Button>
             <Button
-              disabled={approveMutation.isPending}
-              onClick={() => approveMutation.mutate({ fileId: file.id })}
+              disabled={
+                approveMutation.isPending ||
+                (isExamFileType(file.fileType) && !examActuallyHeld)
+              }
+              onClick={() => approveMutation.mutate({
+                fileId: file.id,
+                ...(requiresExamDecision ? { examActuallyHeld } : {}),
+              })}
               className="flex-1 bg-green-600 hover:bg-green-700 text-white rounded-xl h-10"
             >
               {approveMutation.isPending && approveMutation.variables?.fileId === file.id ? <Loader2 className="animate-spin ml-1 h-4 w-4" /> : <Check className="ml-1 h-4 w-4" />}
@@ -118,7 +149,8 @@ export default function PendingFilesTab({ focusedFileId }: { focusedFileId?: num
             </Button>
           </div>
         </Card>
-      ))}
+        );
+      })}
 
       <Dialog open={rejectModalOpen} onOpenChange={setRejectModalOpen}>
         <DialogContent dir="rtl" className="max-w-md rounded-[2rem]">

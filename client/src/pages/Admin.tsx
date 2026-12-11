@@ -91,6 +91,7 @@ import PermanentDeleteDialog from "@/components/admin/PermanentDeleteDialog";
 import PersonHardDeleteDialog from "@/components/admin/PersonHardDeleteDialog";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { FileWarning, Settings2, Flag, ScrollText, BookOpen } from "lucide-react";
+import { isExamFileType } from "@shared/examPolicy";
 
 const ExamSettingsTab = lazy(() => import("@/components/admin/ExamSettingsTab"));
 const TakedownRequestsTab = lazy(() => import("@/components/admin/TakedownRequestsTab"));
@@ -119,6 +120,7 @@ export default function Admin() {
   const [personFilter, setPersonFilter] = useState<"all" | "active" | "disabled">("all");
   const [isResetAllOpen, setIsResetAllOpen] = useState(false);
   const [focusedItemId, setFocusedItemId] = useState<number | undefined>();
+  const [examHeldByFile, setExamHeldByFile] = useState<Record<number, boolean>>({});
   const [hardDeleteFileTarget, setHardDeleteFileTarget] = useState<{ id: number; fileName: string } | null>(null);
   const [hardDeleteFileError, setHardDeleteFileError] = useState<string | null>(null);
   const [hardDeletePersonTarget, setHardDeletePersonTarget] = useState<{ id: number; fullName: string; role?: string } | null>(null);
@@ -159,6 +161,7 @@ export default function Admin() {
       statsQuery.refetch();
       toast.success("تم اعتماد الملف ونشره بنجاح");
     },
+    onError: (err) => toast.error(err.message || "تعذّر اعتماد الملف"),
   });
 
   const deleteFileMutation = trpc.admin.deleteFileAdmin.useMutation({
@@ -1069,6 +1072,9 @@ export default function Admin() {
                               <td className="px-8 py-6">
                                 <p className="font-bold text-sm text-slate-900 dark:text-white">{file.subject}</p>
                                 <p className="text-[10px] font-black text-primary dark:text-primary-foreground uppercase">السنة: {file.year}</p>
+                                <p className="text-[10px] text-muted-foreground">
+                                  {file.academicYear || "—"} · {file.semester || "—"}
+                                </p>
                               </td>
                               <td className="px-8 py-6">
                                 <div className="flex items-center gap-2">
@@ -1103,6 +1109,11 @@ export default function Admin() {
                                 ) : file.reportsCount >= 10 ? (
                                   <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-500 text-white text-[10px] font-black animate-pulse">
                                     تحت المراجعة القصوى
+                                  </div>
+                                ) : file.status === "flagged" ? (
+                                  <div role="alert" className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 text-amber-700 border border-amber-500/20 text-[10px] font-black">
+                                    <AlertTriangle className="h-3 w-3" />
+                                    تحقق من تصنيف الامتحان
                                   </div>
                                 ) : file.isApproved ? (
                                   <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-green-500/10 text-green-600 border border-green-500/20 text-[10px] font-black">
@@ -1174,7 +1185,36 @@ export default function Admin() {
                                   ) : (
                                     <>
                                       {!file.isApproved && (
-                                        <Button size="sm" onClick={() => approveFileMutation.mutate({ fileId: file.id })} className="h-8 bg-green-600 hover:bg-green-700 text-white rounded-lg px-3 text-xs font-semibold">موافقة</Button>
+                                        <>
+                                          {(file.status === "flagged" || isExamFileType(file.fileType)) && (
+                                            <label className="flex items-center gap-1 text-[10px] font-semibold">
+                                              <input
+                                                type="checkbox"
+                                                checked={examHeldByFile[file.id] ?? false}
+                                                onChange={(event) =>
+                                                  setExamHeldByFile((current) => ({
+                                                    ...current,
+                                                    [file.id]: event.target.checked,
+                                                  }))
+                                                }
+                                              />
+                                              أُجري فعلاً
+                                            </label>
+                                          )}
+                                          <Button
+                                            size="sm"
+                                            disabled={isExamFileType(file.fileType) && !(examHeldByFile[file.id] ?? false)}
+                                            onClick={() => approveFileMutation.mutate({
+                                              fileId: file.id,
+                                              ...((file.status === "flagged" || isExamFileType(file.fileType))
+                                                ? { examActuallyHeld: examHeldByFile[file.id] ?? false }
+                                                : {}),
+                                            })}
+                                            className="h-8 bg-green-600 hover:bg-green-700 text-white rounded-lg px-3 text-xs font-semibold"
+                                          >
+                                            موافقة
+                                          </Button>
+                                        </>
                                       )}
                                       
                                       <Button

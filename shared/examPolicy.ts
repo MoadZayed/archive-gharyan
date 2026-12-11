@@ -25,6 +25,30 @@ export function isExamFileType(fileType: string | null | undefined): boolean {
   return EXAM_FILE_TYPES.has(fileType.trim());
 }
 
+export type UploadReviewStatus = "approved" | "pending" | "flagged";
+
+export function resolveUploadReviewStatus(params: {
+  fileType: string;
+  uploaderRole: "admin" | "professor" | "moderator" | "student";
+  isTrustedStudent: boolean;
+  isPrivate: boolean;
+}): UploadReviewStatus {
+  if (params.isPrivate) return "approved";
+
+  const declaredExam = isExamFileType(params.fileType);
+  if (params.uploaderRole === "student" && declaredExam) return "pending";
+
+  if (
+    params.uploaderRole === "admin" ||
+    params.uploaderRole === "professor" ||
+    (params.uploaderRole === "student" && params.isTrustedStudent)
+  ) {
+    return "approved";
+  }
+
+  return "pending";
+}
+
 /**
  * Maps Arabic and English term variants to a canonical identifier (`Spring` | `Fall` | `Summer`).
  */

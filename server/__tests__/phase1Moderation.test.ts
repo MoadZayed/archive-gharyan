@@ -26,6 +26,8 @@ const mockAuditStore: Array<{
 const mockStudents = new Map<number, any>();
 const mockFiles = new Map<number, any>();
 const mockReportsByFile = new Map<number, Array<any>>();
+let mockFileSelectedAfterReject: any = null;
+const mockNotificationInsert = vi.fn(async () => [{ insertId: 1 }]);
 
 vi.mock("../db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../db")>();
@@ -56,6 +58,13 @@ vi.mock("../db", async (importOriginal) => {
   return {
     ...actual,
     getDb: vi.fn(async () => ({
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => mockFileSelectedAfterReject ? [mockFileSelectedAfterReject] : [],
+          }),
+        }),
+      }),
       update: () => ({
         set: (vals: any) => ({
           where: async () => {
@@ -69,6 +78,7 @@ vi.mock("../db", async (importOriginal) => {
           },
         }),
       }),
+      insert: () => ({ values: mockNotificationInsert }),
     }) as any),
     getStudentByDbId: vi.fn(async (id: number) => mockStudents.get(id) ?? null),
     getAcademicFileById: vi.fn(async (id: number) => mockFiles.get(id) ?? null),
@@ -190,6 +200,7 @@ import {
 } from "../../shared/moderationPolicy";
 import { appRouter } from "../routers";
 import { generateAdminToken, generateToken } from "../auth";
+import { applyTrustedUploaderEventInDb } from "../db";
 import { resetAuthRateLimitBuckets } from "../_core/authRateLimit";
 
 function makeCtx(token?: string, ip: string = "10.90.0.1") {
@@ -211,6 +222,10 @@ describe("Phase 1: Audit Log, Moderator Boundaries, Trusted Uploader & Structure
     mockStudents.clear();
     mockFiles.clear();
     mockReportsByFile.clear();
+    mockFileSelectedAfterReject = null;
+    mockNotificationInsert.mockReset();
+    mockNotificationInsert.mockResolvedValue([{ insertId: 1 }]);
+    vi.mocked(applyTrustedUploaderEventInDb).mockClear();
     resetAuthRateLimitBuckets();
 
     // Trusted student uploader in College 1
@@ -375,6 +390,7 @@ describe("Phase 1: Audit Log, Moderator Boundaries, Trusted Uploader & Structure
       manageExamSchedule: true,
       isAdmin: true, // malicious extra key MUST be stripped
     });
+
     expect(parsed).toEqual({
       can_approve_students: false,
       can_approve_files: true,
@@ -427,6 +443,42 @@ describe("Phase 1: Audit Log, Moderator Boundaries, Trusted Uploader & Structure
     await expect(
       modCaller.admin.rejectFile({ fileId: 501, reason: "  " })
     ).rejects.toThrow();
+  });
+
+  it("does not create student records or notifications when a rejected file has a non-positive uploader id", async () => {
+    const adminCaller = appRouter.createCaller(
+      makeCtx(generateAdminToken("superadmin", "1h"))
+    );
+
+    for (const uploaderId of [-1, 0]) {
+      mockFileSelectedAfterReject = {
+        ...mockFiles.get(501),
+        uploadedByStudentID: uploaderId,
+      };
+      await expect(
+        adminCaller.admin.rejectFile({ fileId: 501, reason: "محتوى غير مناسب" })
+      ).resolves.toMatchObject({ success: true });
+    }
+
+    expect(mockNotificationInsert).not.toHaveBeenCalled();
+    expect(applyTrustedUploaderEventInDb).not.toHaveBeenCalled();
+  });
+
+  it("keeps a file rejection successful if creating the uploader notification fails", async () => {
+    mockFileSelectedAfterReject = {
+      ...mockFiles.get(501),
+      uploadedByStudentID: 101,
+    };
+    mockNotificationInsert.mockRejectedValueOnce(new Error("notification storage unavailable"));
+    const adminCaller = appRouter.createCaller(
+      makeCtx(generateAdminToken("superadmin", "1h"))
+    );
+
+    await expect(
+      adminCaller.admin.rejectFile({ fileId: 501, reason: "محتوى غير مناسب" })
+    ).resolves.toMatchObject({ success: true });
+    expect(mockNotificationInsert).toHaveBeenCalledTimes(1);
+    expect(mockAuditStore.some((row) => row.action === "file.reject")).toBe(true);
   });
 
   it("3) يقبل البلاغات المهيكلة ويعزل الكليات ويسحب الرافع الموثوق ويكتب في audit_log عند تأكيد البلاغ", async () => {

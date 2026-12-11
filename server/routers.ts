@@ -185,6 +185,40 @@ function extractAssistantText(result: InvokeResult): string {
   return "";
 }
 
+async function assertExamApprovalConfirmed(
+  file: typeof academicFiles.$inferSelect,
+  examActuallyHeld?: boolean,
+): Promise<void> {
+  const declaredExam = isExamFileType(file.fileType);
+  if (!declaredExam && file.status !== "flagged") return;
+  if (typeof examActuallyHeld !== "boolean") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "يرجى تحديد ما إذا كان الملف امتحاناً أُجري فعلاً قبل اعتماده.",
+    });
+  }
+  if (declaredExam && !examActuallyHeld) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "لا يمكن اعتماد ملف مصنّف كامتحان دون تأكيد إجرائه فعلاً.",
+    });
+  }
+  if (!examActuallyHeld) return;
+
+  const { getAppSettingsForCollege } = await import("./db");
+  const examPolicy = await getAppSettingsForCollege(file.collegeId ?? DEFAULT_COLLEGE_ID);
+  const check = evaluateExamUploadPolicy({
+    fileType: declaredExam ? file.fileType : "exam_mid",
+    academicYear: file.academicYear,
+    semester: file.semester,
+    confirmPastExam: true,
+    policy: examPolicy,
+  });
+  if (!check.allowed) {
+    throw new TRPCError({ code: check.code, message: check.message });
+  }
+}
+
 import {
   studentProcedure,
   optionalStudentProcedure,
@@ -202,6 +236,16 @@ import {
   consumeForgotPasswordRequestLimits,
   tryConsumeGlobalDailyEmailQuota,
 } from "./_core/authRateLimit";
+
+const studentOrAdminProcedure = optionalStudentProcedure.use(({ ctx, next }) => {
+  if (!ctx.student) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "يرجى تسجيل الدخول" });
+  }
+  if (ctx.student.mustChangePassword) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "يجب تعيين كلمة مرور جديدة قبل رفع الملفات" });
+  }
+  return next({ ctx: { ...ctx, student: ctx.student } });
+});
 
 const STUDENT_INVALID_CREDENTIALS_MSG = "رقم القيد أو كلمة المرور غير صحيحة";
 const ADMIN_INVALID_CREDENTIALS_MSG = "بيانات الدخول غير صحيحة";
@@ -1375,7 +1419,11 @@ import { professorRouter } from "./routers/professor";
 import { settingsRouter, takedownRouter, normalizePlainUserText } from "./routers/phase0Router";
 import { auditRouter, moderationRouter } from "./routers/phase1Router";
 import { libraryRouter } from "./routers/libraryRouter";
-import { evaluateExamUploadPolicy, isExamFileType } from "../shared/examPolicy";
+import {
+  evaluateExamUploadPolicy,
+  isExamFileType,
+  resolveUploadReviewStatus,
+} from "../shared/examPolicy";
 export const appRouter = router({
   system: systemRouter,
   auth: authRouter,
@@ -1510,6 +1558,8 @@ export const appRouter = router({
         const existing = await db_inst
           .select({
             id: professorInviteCodes.id,
+            collegeId: professorInviteCodes.collegeId,
+            codePrefix: professorInviteCodes.codePrefix,
             status: professorInviteCodes.status,
           })
           .from(professorInviteCodes)
@@ -1526,10 +1576,23 @@ export const appRouter = router({
           });
         }
 
-        await db_inst
+        const updateResult = await db_inst
           .update(professorInviteCodes)
           .set({ status: "revoked", revokedAt: new Date() })
           .where(and(eq(professorInviteCodes.id, input.id), eq(professorInviteCodes.status, "active")));
+
+        if (updateResult[0]?.affectedRows > 0) {
+          await recordAuditLog({
+            collegeId: existing[0].collegeId ?? DEFAULT_COLLEGE_ID,
+            actorId: ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null,
+            actorRole: "admin",
+            actorLabel: ctx.student.studentID || "admin",
+            action: "invite.revoke",
+            entityType: "professor_invite",
+            entityId: existing[0].id,
+            meta: { codePrefix: existing[0].codePrefix || "PROF-****…" },
+          });
+        }
 
         return { success: true };
       }),
@@ -2207,6 +2270,21 @@ export const appRouter = router({
         const numericAdminId = (adminId as string | number) === "super-admin" ? -1 : (adminId as number);
 
         const academicYear = `${input.metadata.year}-${input.metadata.year + 1}`;
+        if (isExamFileType(input.metadata.fileType)) {
+          const { getAppSettingsForCollege } = await import("./db");
+          const examPolicy = await getAppSettingsForCollege(ctx.student.collegeId ?? DEFAULT_COLLEGE_ID);
+          const check = evaluateExamUploadPolicy({
+            fileType: input.metadata.fileType,
+            academicYear,
+            semester: input.metadata.semester,
+            confirmPastExam: true,
+            policy: examPolicy,
+          });
+          if (!check.allowed) {
+            throw new TRPCError({ code: check.code, message: check.message });
+          }
+        }
+
         let count = 0;
         let skipped = 0;
         for (const f of input.files) {
@@ -2435,7 +2513,7 @@ export const appRouter = router({
 
       // Never expose deleted or private files in the public moderation queue
       const fileConds: any[] = [
-        eq(academicFiles.status, 'pending'),
+        inArray(academicFiles.status, ["pending", "flagged"]),
         isNull(academicFiles.deletedAt),
         ne(academicFiles.visibility, 'private'),
       ];
@@ -2446,7 +2524,10 @@ export const appRouter = router({
     }),
 
     approveFile: moderatorProcedure
-      .input(z.object({ fileId: z.number() }))
+      .input(z.object({
+        fileId: z.number(),
+        examActuallyHeld: z.boolean().optional(),
+      }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin && (ctx.student.role as string) !== "moderator") throw new TRPCError({ code: "FORBIDDEN" });
         if (!ctx.student.isAdmin) {
@@ -2467,6 +2548,7 @@ export const appRouter = router({
         if (targetFile.visibility === "private") {
           throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن نشر ملف خاص عبر قائمة الاعتماد" });
         }
+        await assertExamApprovalConfirmed(targetFile, input.examActuallyHeld);
         
         // Privacy safeguard: explicitly exclude private files and NEVER alter visibility
         const updateResult = await db_inst.update(academicFiles).set({
@@ -2476,7 +2558,7 @@ export const appRouter = router({
           approvedBy: typeof ctx.student.studentDbId === 'number' && ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null
         }).where(and(
           eq(academicFiles.id, input.fileId),
-          eq(academicFiles.status, 'pending'),
+          inArray(academicFiles.status, ["pending", "flagged"]),
           ne(academicFiles.visibility, 'private'),
           isNull(academicFiles.deletedAt)
         ));
@@ -2495,7 +2577,16 @@ export const appRouter = router({
              action: "file.approve",
              entityType: "file",
              entityId: input.fileId,
-             meta: { fileName: targetFile.fileName, subject: targetFile.subject },
+             meta: {
+               fileName: targetFile.fileName,
+               subject: targetFile.subject,
+               fileType: targetFile.fileType,
+               year: targetFile.year,
+               semester: targetFile.semester,
+               academicYear: targetFile.academicYear,
+               aiFlagged: targetFile.status === "flagged",
+               examActuallyHeld: input.examActuallyHeld ?? null,
+             },
            });
 
            const fileToApprove = await db_inst.select().from(academicFiles).where(eq(academicFiles.id, input.fileId)).limit(1);
@@ -2581,9 +2672,10 @@ export const appRouter = router({
            });
 
            const fileToReject = await db_inst.select().from(academicFiles).where(eq(academicFiles.id, input.fileId)).limit(1);
-           if (fileToReject[0] && fileToReject[0].uploadedByStudentID != null) {
+           const uploaderStudentId = fileToReject[0]?.uploadedByStudentID;
+           if (typeof uploaderStudentId === "number" && uploaderStudentId > 0) {
                await applyTrustedUploaderEventInDb({
-                 uploaderStudentId: fileToReject[0].uploadedByStudentID,
+                 uploaderStudentId,
                  event: "file_rejected",
                  actorId,
                  actorRole,
@@ -2591,12 +2683,16 @@ export const appRouter = router({
                  triggerFileId: input.fileId,
                });
                const { notifications } = await import("../drizzle/schema");
-               await db_inst.insert(notifications).values({
-                 studentId: fileToReject[0].uploadedByStudentID,
-                 type: 'file_rejected',
-                 title: `تم رفض ملفك`,
-                 body: `نأسف، تم رفض ملفك "${fileToReject[0].fileName}". السبب: ${input.reason}`,
-               });
+               try {
+                 await db_inst.insert(notifications).values({
+                   studentId: uploaderStudentId,
+                   type: 'file_rejected',
+                   title: `تم رفض ملفك`,
+                   body: `نأسف، تم رفض ملفك "${fileToReject[0].fileName}". السبب: ${input.reason}`,
+                 });
+               } catch {
+                 console.warn("[file.reject] Failed to create uploader notification");
+               }
            }
         }
         return { success: true, message: "تم رفض الملف" };
@@ -2974,6 +3070,7 @@ export const appRouter = router({
         fileName: z.string().min(1).max(255),
         mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
         fileSize: z.number().int().positive().max(5 * 1024 * 1024),
+        fileHash: z.string().regex(/^[a-f0-9]{64}$/i),
       }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.student.isAdmin) {
@@ -2985,8 +3082,13 @@ export const appRouter = router({
         }
         const safeName = input.fileName.replace(/[\\/]+/g, "_").replace(/\.\.+/g, ".").trim().slice(-120) || "announcement-image";
         const key = `announcements/${ctx.student.collegeId}/${crypto.randomUUID()}-${safeName}`;
-        const { url, finalKey } = await storageGetSignedPutUrl(key, input.mimeType, input.fileSize);
-        return { uploadUrl: url, imageKey: finalKey };
+        const { url, finalKey, checksumSha256 } = await storageGetSignedPutUrl(
+          key,
+          input.mimeType,
+          input.fileSize,
+          input.fileHash
+        );
+        return { uploadUrl: url, imageKey: finalKey, checksumSha256 };
       }),
 
     create: moderatorProcedure
@@ -3231,11 +3333,45 @@ export const appRouter = router({
         if (!file || file.deletedAt || file.uploadedByStudentID !== ctx.student.studentDbId) {
           throw new TRPCError({ code: "FORBIDDEN", message: "لا تملك صلاحية تعديل هذا الملف" });
         }
-        
+        if (file.visibility !== "private") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "يمكن نشر الملفات الخاصة فقط من هذا المسار" });
+        }
+        if (isExamFileType(file.fileType)) {
+          const { getAppSettingsForCollege } = await import("./db");
+          const examPolicy = await getAppSettingsForCollege(file.collegeId ?? DEFAULT_COLLEGE_ID);
+          const check = evaluateExamUploadPolicy({
+            fileType: file.fileType,
+            academicYear: file.academicYear,
+            semester: file.semester,
+            requireConfirmation: false,
+            policy: examPolicy,
+          });
+          if (!check.allowed) {
+            throw new TRPCError({ code: check.code, message: check.message });
+          }
+        }
+
+        const nextStatus = file.status === "flagged" ? "flagged" : "pending";
         await db_inst.update(academicFiles)
-          .set({ visibility: "public", isApproved: false, status: "pending" })
+          .set({
+            visibility: "public",
+            isApproved: false,
+            status: nextStatus,
+            approvedAt: null,
+            approvedBy: null,
+          })
           .where(eq(academicFiles.id, input.fileId));
         serverCache.clear();
+        if (nextStatus === "flagged" || isExamFileType(file.fileType)) {
+          await db_inst.insert(adminNotifications).values({
+            type: "NEW_FILE",
+            title: nextStatus === "flagged" ? "تنبيه: ملف خاص يحتاج مراجعة التصنيف" : "امتحان بانتظار المراجعة",
+            message: nextStatus === "flagged"
+              ? `تم إرسال الملف "${file.fileName}" للمراجعة بعد تغيير تصنيفه؛ تحقق من السنة والفصل ومحتواه.`
+              : `تم إرسال الامتحان "${file.fileName}" للمراجعة؛ تحقق من أنه أُجري فعلاً ومن السنة والفصل.`,
+            referenceId: file.id.toString(),
+          });
+        }
         return { success: true };
       }),
     deleteMyPrivateFile: studentProcedure
@@ -3328,7 +3464,7 @@ export const appRouter = router({
         });
       }),
 
-    createUploadIntent: studentProcedure
+    createUploadIntent: studentOrAdminProcedure
       .input(
         z.object({
           fileName: z.string().trim().min(1).max(255),
@@ -3402,11 +3538,16 @@ export const appRouter = router({
 
         const safeFileName = input.fileName.replace(/[/\\]+/g, "_").replace(/\.\.+/g, ".").trim() || "file";
         const safePrefix = `uploads/${ctx.student.studentDbId}/`;
-        const { url, finalKey } = await storageGetSignedPutUrl(`${safePrefix}${safeFileName}`, input.mimeType, input.fileSize);
-        return { uploadUrl: url, fileKey: finalKey };
+        const { url, finalKey, checksumSha256 } = await storageGetSignedPutUrl(
+          `${safePrefix}${safeFileName}`,
+          input.mimeType,
+          input.fileSize,
+          input.fileHash
+        );
+        return { uploadUrl: url, fileKey: finalKey, checksumSha256 };
       }),
 
-    finalizeUpload: studentProcedure
+    finalizeUpload: studentOrAdminProcedure
       .input(
         z.object({
           fileName: z.string().trim().min(1).max(255),
@@ -3443,6 +3584,22 @@ export const appRouter = router({
         const expectedPrefix = `uploads/${ctx.student.studentDbId}/`;
         if (!input.fileKey.startsWith(expectedPrefix)) {
            throw new TRPCError({ code: "BAD_REQUEST", message: "مسار الملف غير صحيح أو لا تملك صلاحية لرفعه" });
+        }
+
+        if (isExamFileType(input.fileType)) {
+          const { getAppSettingsForCollege } = await import("./db");
+          const examPolicy = await getAppSettingsForCollege(ctx.student.collegeId ?? DEFAULT_COLLEGE_ID);
+          const check = evaluateExamUploadPolicy({
+            fileType: input.fileType,
+            academicYear: input.academicYear,
+            semester: input.semester,
+            confirmPastExam: input.confirmPastExam,
+            policy: examPolicy,
+          });
+          if (!check.allowed) {
+            await storageDelete(input.fileKey);
+            throw new TRPCError({ code: check.code, message: check.message });
+          }
         }
 
         const db_inst = await getDb();
@@ -3574,18 +3731,30 @@ export const appRouter = router({
           Boolean
         );
 
-        const userInDb = typeof ctx.student.studentDbId === "number" ? await getStudentByDbId(ctx.student.studentDbId) : null;
-        const reallyIsAdmin = userInDb?.role === "admin";
+        const userInDb =
+          typeof ctx.student.studentDbId === "number" && ctx.student.studentDbId > 0
+            ? await getStudentByDbId(ctx.student.studentDbId)
+            : null;
+        const reallyIsAdmin = ctx.student.isAdmin || userInDb?.role === "admin";
         const isProfessorUpload = ctx.student.role === "professor" || userInDb?.role === "professor";
         const isTrustedStudent =
           userInDb?.role === "student" && Boolean((userInDb as any)?.isTrustedUploader);
         const serverCollegeId = userInDb?.collegeId ?? ctx.student.collegeId ?? DEFAULT_COLLEGE_ID;
-        
+        const uploaderRole = reallyIsAdmin
+          ? "admin"
+          : isProfessorUpload
+            ? "professor"
+            : ctx.student.isModerator
+              ? "moderator"
+              : "student";
         let visibility: "public" | "private" | "unlisted" = "public";
-        // Phase 2: No prior approval queue for Professor uploads; auto-approve immediately
-        let finalIsApproved = reallyIsAdmin || isProfessorUpload || isTrustedStudent;
-        let finalStatus: "pending" | "approved" | "rejected" | "flagged" | "uploading" | "processing" | "failed" | "ready" =
-          finalIsApproved ? "approved" : "pending";
+        let finalStatus = resolveUploadReviewStatus({
+          fileType: input.fileType,
+          uploaderRole,
+          isTrustedStudent,
+          isPrivate: Boolean(input.isPrivate),
+        });
+        let finalIsApproved = finalStatus === "approved";
 
         if (input.isPrivate) {
           const { getDb } = await import("./db");
@@ -3723,7 +3892,7 @@ export const appRouter = router({
         }
 
         // Prevent bypassing "Past-Exams-Only" by uploading as `summary` then editing `fileType` to `exam_mid`/`exam_final`
-        if (input.fileType && isExamFileType(input.fileType) && !ctx.student.isAdmin) {
+        if (input.fileType && isExamFileType(input.fileType)) {
           const { getAppSettingsForCollege } = await import("./db");
           const examPolicy = await getAppSettingsForCollege(file.collegeId ?? DEFAULT_COLLEGE_ID);
           const check = evaluateExamUploadPolicy({
@@ -3740,12 +3909,32 @@ export const appRouter = router({
 
         const updateData: any = {};
         if (input.fileName) updateData.fileName = input.fileName;
+        const examClassificationChanged =
+          Boolean(input.fileType) &&
+          isExamFileType(input.fileType) !== isExamFileType(file.fileType);
         if (input.fileType) updateData.fileType = input.fileType;
+        if (examClassificationChanged) {
+          updateData.status = "flagged";
+          updateData.isApproved = false;
+          updateData.approvedAt = null;
+          updateData.approvedBy = null;
+        }
         if (input.subject) updateData.subject = input.subject;
         if (input.doctorName) updateData.doctorName = input.doctorName;
         if (input.year) updateData.year = input.year;
 
         await updateAcademicFile(input.fileId, updateData);
+        serverCache.clear();
+        if (examClassificationChanged) {
+          const db_inst = await getDb();
+          if (!db_inst) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+          await db_inst.insert(adminNotifications).values({
+            type: "NEW_FILE",
+            title: "تنبيه: تغيّر تصنيف امتحان",
+            message: `تم تغيير تصنيف الملف "${file.fileName}" من أو إلى نوع امتحان؛ راجع السنة والفصل وتحقق من محتواه قبل اعتماده.`,
+            referenceId: file.id.toString(),
+          });
+        }
 
         return { success: true };
       }),
@@ -3791,13 +3980,17 @@ export const appRouter = router({
       }),
 
     approve: adminProcedure
-      .input(z.object({ fileId: z.number() }))
+      .input(z.object({
+        fileId: z.number(),
+        examActuallyHeld: z.boolean().optional(),
+      }))
       .mutation(async ({ input, ctx }) => {
         const file = await getAcademicFileById(input.fileId);
         if (!file || file.deletedAt) throw new TRPCError({ code: "NOT_FOUND", message: "الملف غير موجود" });
         if (file.visibility === "private") {
           throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن تحويل ملف خاص إلى عام عبر الاعتماد" });
         }
+        await assertExamApprovalConfirmed(file, input.examActuallyHeld);
         await approveAcademicFile(input.fileId);
         const actorId = ctx.student.studentDbId > 0 ? ctx.student.studentDbId : null;
         const actorLabel = ctx.student.studentID || "المدير العام";
@@ -3809,7 +4002,16 @@ export const appRouter = router({
           action: "file.approve",
           entityType: "file",
           entityId: file.id,
-          meta: { fileName: file.fileName, subject: file.subject },
+          meta: {
+            fileName: file.fileName,
+            subject: file.subject,
+            fileType: file.fileType,
+            year: file.year,
+            semester: file.semester,
+            academicYear: file.academicYear,
+            aiFlagged: file.status === "flagged",
+            examActuallyHeld: input.examActuallyHeld ?? null,
+          },
         });
         if (file.uploadedByStudentID) {
           await applyTrustedUploaderEventInDb({

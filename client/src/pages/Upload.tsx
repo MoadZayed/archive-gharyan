@@ -256,6 +256,7 @@ export default function Upload() {
       await axios.put(intent.uploadUrl, fileToUpload, {
         headers: {
           'Content-Type': fileToUpload.type,
+          'x-amz-checksum-sha256': intent.checksumSha256,
         },
         signal: abortControllerRef.current.signal,
         onUploadProgress: (progressEvent) => {

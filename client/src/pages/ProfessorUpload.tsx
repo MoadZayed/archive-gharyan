@@ -191,7 +191,10 @@ export default function ProfessorUpload() {
       });
 
       await axios.put(intent.uploadUrl, selectedFile, {
-        headers: { "Content-Type": selectedFile.type },
+        headers: {
+          "Content-Type": selectedFile.type,
+          "x-amz-checksum-sha256": intent.checksumSha256,
+        },
         onUploadProgress: (ev) => {
           if (ev.total) {
             setUploadProgress(Math.round((ev.loaded * 100) / ev.total));

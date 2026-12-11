@@ -336,27 +336,37 @@ export async function storageGetSignedUrl(key: string, expiresIn = 3600): Promis
 export async function storageGetSignedPutUrl(
   key: string,
   mimeType: string,
-  fileSize?: number,
+  fileSize: number | undefined,
+  expectedSha256: string,
   _expiresIn = 600
-): Promise<{ url: string; finalKey: string }> {
+): Promise<{ url: string; finalKey: string; checksumSha256: string }> {
   if (!(ALLOWED_UPLOAD_MIME_TYPES as readonly string[]).includes(mimeType)) {
     throw new Error("Unsupported MIME type for presigned URL");
+  }
+  if (!expectedSha256 || !/^[a-f0-9]{64}$/i.test(expectedSha256)) {
+    throw new Error("A valid SHA-256 checksum is required for presigned uploads");
   }
   const maxAllowed = isOfficeUpload(mimeType, key) ? MAX_OFFICE_FILE_SIZE_BYTES : MAX_UPLOAD_SIZE_BYTES;
   if (fileSize !== undefined && (fileSize <= 0 || fileSize > maxAllowed)) {
     throw new Error("File size exceeds maximum allowed limit");
   }
+  const checksumSha256 = Buffer.from(expectedSha256, "hex").toString("base64");
   const finalKey = appendHashSuffix(normalizeKey(key));
   const command = new PutObjectCommand({
     Bucket: process.env.B2_BUCKET_NAME,
     Key: finalKey,
     ContentType: mimeType,
+    ChecksumSHA256: checksumSha256,
     ...(fileSize !== undefined ? { ContentLength: fileSize } : {}),
   });
   const url = await getSignedUrl(s3, command, {
     expiresIn: _expiresIn,
-    signableHeaders: fileSize !== undefined ? new Set(["content-type", "content-length"]) : new Set(["content-type"]),
+    signableHeaders:
+      fileSize !== undefined
+        ? new Set(["content-type", "content-length", "x-amz-checksum-sha256"])
+        : new Set(["content-type", "x-amz-checksum-sha256"]),
+    unhoistableHeaders: new Set(["x-amz-checksum-sha256"]),
   });
 
-  return { url, finalKey };
+  return { url, finalKey, checksumSha256 };
 }

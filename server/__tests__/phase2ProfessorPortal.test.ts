@@ -29,6 +29,7 @@ const mockDownloads = new Map<
 const mockComments: Array<any> = [];
 const mockCollections = new Map<number, any>();
 let fileIdSeq = 700;
+let mockAllowCurrentTermExams = false;
 
 vi.mock("../storage", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../storage")>();
@@ -40,6 +41,11 @@ vi.mock("../storage", async (importOriginal) => {
     storageGetSignedPutUrl: vi.fn(async (key: string) => ({
       url: `https://put.example.invalid/${key}`,
       finalKey: key,
+      checksumSha256: Buffer.alloc(32).toString("base64"),
+    })),
+    storagePut: vi.fn(async (key: string) => ({
+      key,
+      url: `https://put.example.invalid/${key}`,
     })),
     storageHeadObject: vi.fn(async () => ({ exists: true })),
     storageDelete: vi.fn(async () => {}),
@@ -47,7 +53,7 @@ vi.mock("../storage", async (importOriginal) => {
     storageGetFirstBytes: vi.fn(async () => Buffer.alloc(16)),
     storageGetFullObject: vi.fn(async () => Buffer.alloc(16)),
     storageInspectObjectStream: vi.fn(async () => ({
-      firstBytes: Buffer.alloc(16),
+      firstBytes: Buffer.from("%PDF-1.4 test"),
       sha256Hex: "a".repeat(64),
       totalBytes: 16,
     })),
@@ -107,6 +113,8 @@ vi.mock("../db", async (importOriginal) => {
     ),
     getStudentByDbId: vi.fn(async (id: number) => mockStudents.get(id) ?? null),
     getAcademicFileById: vi.fn(async (id: number) => mockFiles.get(id) ?? null),
+    getFileByHash: vi.fn(async () => undefined),
+    createAcademicFile: vi.fn(async () => [{ insertId: 701 }]),
     getAllAcademicFiles: vi.fn(async () =>
       Array.from(mockFiles.values())
         .filter((f) => !f.deletedAt && f.visibility === "public" && f.isApproved)
@@ -279,7 +287,7 @@ vi.mock("../db", async (importOriginal) => {
       collegeId: 1,
       currentAcademicYear: "2025-2026",
       currentTerm: "Spring" as const,
-      allowCurrentTermExams: false,
+      allowCurrentTermExams: mockAllowCurrentTermExams,
       trustedUploaderThreshold: 5,
     })),
   };
@@ -298,6 +306,9 @@ import {
   resolveRequestActor,
 } from "../_core/procedures";
 import { registerProfessorNoteUpdatedListener } from "../db";
+import { createAcademicFile, getStudentByDbId } from "../db";
+import { generateAdminToken } from "../auth";
+import { storagePut } from "../storage";
 import { appRouter } from "../routers";
 import { generateToken } from "../auth";
 import { resetAuthRateLimitBuckets } from "../_core/authRateLimit";
@@ -325,6 +336,10 @@ describe("Phase 2: One-Way Professor Portal, Penetration Suite, YouTube Facade, 
     mockCollections.clear();
     resetAuthRateLimitBuckets();
     fileIdSeq = 700;
+    mockAllowCurrentTermExams = false;
+    vi.mocked(storagePut).mockClear();
+    vi.mocked(getStudentByDbId).mockClear();
+    vi.mocked(createAcademicFile).mockClear();
 
     // Verified Student 101 in College 1
     mockStudents.set(101, {
@@ -487,6 +502,69 @@ describe("Phase 2: One-Way Professor Portal, Penetration Suite, YouTube Facade, 
       deletedAt: null,
       createdAt: new Date(),
     });
+  });
+
+  it("blocks bulk current-term exam imports until the admin enables the exam policy", async () => {
+    const adminCaller = appRouter.createCaller(
+      makeCtx(generateAdminToken("superadmin", "1h"))
+    );
+    const input = {
+      files: [{
+        fileName: "exam.pdf",
+        fileContent: Buffer.from("%PDF-1.4 test").toString("base64"),
+        mimeType: "application/pdf",
+      }],
+      metadata: {
+        fileType: "exam_mid",
+        subject: "ITOS301 - نظم التشغيل",
+        year: 2025,
+        semester: "Spring",
+        doctorName: "د. اختبار",
+      },
+    };
+
+    await expect(adminCaller.admin.bulkUploadFiles(input)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(storagePut).not.toHaveBeenCalled();
+
+    mockAllowCurrentTermExams = true;
+    await expect(adminCaller.admin.bulkUploadFiles(input)).resolves.toMatchObject({
+      count: 1,
+      skipped: 0,
+    });
+    expect(storagePut).toHaveBeenCalledTimes(1);
+  });
+
+  it("recognizes the -1 admin account during file finalization without querying students", async () => {
+    const adminCaller = appRouter.createCaller(
+      makeCtx(generateAdminToken("superadmin", "1h"))
+    );
+
+    await adminCaller.files.finalizeUpload({
+      fileName: "admin-summary.pdf",
+      fileType: "summary",
+      subject: "ITOS301 - نظم التشغيل",
+      year: 2025,
+      semester: "Fall",
+      doctorName: "د. اختبار",
+      academicYear: "2024-2025",
+      mimeType: "application/pdf",
+      fileKey: "uploads/-1/admin-summary.pdf",
+      fileHash: "a".repeat(64),
+      fileSize: 16,
+    });
+
+    expect(getStudentByDbId).not.toHaveBeenCalledWith(-1);
+    expect(createAcademicFile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        uploadedByStudentID: -1,
+        uploaderRole: "admin",
+        source: "student",
+        isApproved: true,
+        status: "approved",
+      })
+    );
   });
 
   it("1.1) عزل القوائم: يمنع الأستاذ بـ FORBIDDEN من files.list وmyFiles وgetFavorites وgetMyPrivateFiles وtoggleFavorite", async () => {
