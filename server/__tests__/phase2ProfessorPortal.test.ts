@@ -504,6 +504,24 @@ describe("Phase 2: One-Way Professor Portal, Penetration Suite, YouTube Facade, 
     });
   });
 
+  it("blocks pending students from reviews and replies", async () => {
+    const pending = mockStudents.get(101)!;
+    pending.registrationStatus = "pending";
+    pending.verificationStatus = "PENDING";
+    const caller = appRouter.createCaller(makeCtx(generateToken("20250101", 101, "student")));
+    await expect(caller.reviews.create({ fileId: 501, rating: 5 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller.comments.reply({ commentId: 1, content: "reply" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("rejects disguised content in admin bulk uploads", async () => {
+    const caller = appRouter.createCaller(makeCtx(generateAdminToken("superadmin", "1h")));
+    await expect(caller.admin.bulkUploadFiles({
+      files: [{ fileName: "fake.pdf", mimeType: "application/pdf", fileContent: Buffer.from("not a PDF").toString("base64") }],
+      metadata: { fileType: "summary", subject: "ITOS301 - نظم التشغيل", year: 2025, semester: "Fall", doctorName: "test" },
+    })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(storagePut).not.toHaveBeenCalled();
+  });
+
   it("blocks bulk current-term exam imports until the admin enables the exam policy", async () => {
     const adminCaller = appRouter.createCaller(
       makeCtx(generateAdminToken("superadmin", "1h"))

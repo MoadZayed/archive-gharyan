@@ -1,4 +1,4 @@
-import { eq, or, and, sql, desc, lt, isNull, isNotNull, like, inArray } from "drizzle-orm";
+import { gt, eq, or, and, sql, desc, lt, isNull, isNotNull, like, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import * as schema from "../drizzle/schema";
 import {
@@ -403,7 +403,7 @@ export async function getDb() {
         _initialized = true;
       }
     } catch (error) {
-      console.error("🚨 [DB Connection Error]:", error);
+      console.error("🚨 [DB Connection Error]:");
       throw error;
     }
   }
@@ -450,7 +450,7 @@ export async function upsertUser(user: InsertUser): Promise<void> {
 
     await db.insert(users).values(values).onDuplicateKeyUpdate({ set: updateSet });
   } catch (error) {
-    console.error("[Database] Failed to upsert user:", error);
+    console.error("[Database] Failed to upsert user:");
     throw error;
   }
 }
@@ -526,7 +526,6 @@ export async function getStudentByID(studentID: string, collegeId: number = DEFA
     .where(and(eq(students.studentID, studentID), eq(students.collegeId, collegeId), isNull(students.deletedAt)))
     .limit(1);
   if (result.length === 0) {
-    console.warn(`⚠️ [Auth] Active student not found in DB: ${studentID} (collegeId=${collegeId})`);
     return undefined;
   }
   return result[0];
@@ -592,6 +591,16 @@ export async function updateStudent(id: number, data: Partial<InsertStudent>) {
 export async function createAcademicFile(data: InsertAcademicFile) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
+  if (data.uploadedByStudentID === -1) {
+    const [systemUploader] = await db.select().from(students).where(eq(students.id, -1)).limit(1);
+    if (!systemUploader || systemUploader.role !== "admin" || !systemUploader.isAccountLocked ||
+        systemUploader.registrationStatus !== "suspended" || systemUploader.deletedAt ||
+        systemUploader.collegeId !== DEFAULT_COLLEGE_ID || systemUploader.studentID ||
+        systemUploader.teacherUsername || systemUploader.googleId || systemUploader.email ||
+        systemUploader.passwordHash) {
+      throw new Error("System uploader missing or unsafe. Apply and verify migration 0020.");
+    }
+  }
   return db.insert(academicFiles).values({
     ...data,
     collegeId: data.collegeId ?? DEFAULT_COLLEGE_ID,
@@ -986,7 +995,7 @@ export async function getAdminStats() {
   const db = await getDb();
   if (!db) return { students: 0, files: 0, comments: 0 };
   const [s, f, c] = await Promise.all([
-    db.select({ count: sql<number>`count(*)` }).from(students).where(isNull(students.deletedAt)),
+    db.select({ count: sql<number>`count(*)` }).from(students).where(and(isNull(students.deletedAt), gt(students.id, 0))),
     db.select({ count: sql<number>`count(*)` }).from(academicFiles).where(isNull(academicFiles.deletedAt)),
     db.select({ count: sql<number>`count(*)` }).from(comments),
   ]);
@@ -999,7 +1008,7 @@ export async function getPublicPlatformStats() {
   const db = await getDb();
   if (!db) return { students: 0, files: 0, aiFeatures: 3 };
   const [s, f] = await Promise.all([
-    db.select({ count: sql<number>`count(*)` }).from(students).where(isNull(students.deletedAt)),
+    db.select({ count: sql<number>`count(*)` }).from(students).where(and(isNull(students.deletedAt), gt(students.id, 0))),
     db.select({ count: sql<number>`count(*)` }).from(academicFiles).where(isNull(academicFiles.deletedAt)),
   ]);
   return { students: Number(s[0].count), files: Number(f[0].count), aiFeatures: 3 };
@@ -1014,7 +1023,7 @@ export async function getAdvancedSystemStats() {
   if (!db) return null;
 
   const [s, f] = await Promise.all([
-    db.select({ count: sql<number>`count(*)` }).from(students).where(isNull(students.deletedAt)),
+    db.select({ count: sql<number>`count(*)` }).from(students).where(and(isNull(students.deletedAt), gt(students.id, 0))),
     db.select({ count: sql<number>`count(*)` }).from(academicFiles).where(isNull(academicFiles.deletedAt)),
   ]);
   const totalStorage = await db.select({ total: sql<number>`COALESCE(SUM(${academicFiles.fileSize}),0)` }).from(academicFiles).where(isNull(academicFiles.deletedAt));
@@ -1150,7 +1159,7 @@ export async function getAllStudents() {
     professorOnboardingCompleted: students.professorOnboardingCompleted,
     createdAt: students.createdAt,
     updatedAt: students.updatedAt,
-  }).from(students).where(isNull(students.deletedAt));
+  }).from(students).where(and(isNull(students.deletedAt), gt(students.id, 0)));
 }
 
 // -------------------- Course Reset --------------------

@@ -66,7 +66,7 @@ export function setupWebSocket(server: any) {
       }
 
       const actor = await resolveRequestActor(req);
-      if (!actor || typeof actor.studentDbId !== "number" || actor.studentDbId <= 0) {
+      if (!actor || actor.role === "professor" || typeof actor.studentDbId !== "number" || actor.studentDbId <= 0) {
         ws.close(1008, "Unauthorized");
         return;
       }
@@ -117,11 +117,11 @@ export function setupWebSocket(server: any) {
         }
       }
     },
-    broadcast: (data: any, collegeId?: number) => {
+    broadcast: (data: any, collegeId: number) => {
       const payload = JSON.stringify(data);
       clients.forEach((sockets) => {
         for (const entry of sockets) {
-          if (collegeId !== undefined && entry.collegeId !== collegeId) continue;
+          if (entry.collegeId !== collegeId) continue;
           if (entry.ws.readyState === 1) {
             entry.ws.send(payload);
           }

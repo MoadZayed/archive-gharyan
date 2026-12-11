@@ -191,6 +191,7 @@ function extractAuthenticatedUserKey(req: Request, fallbackUserId?: number | str
 export function checkLoginRateLimitBeforeAttempt(req: Request, rawInput: unknown): {
   ipKey: string;
   ipStudentKey: string;
+  accountKey: string;
 } {
   const ip = getClientIp(req);
   const studentID = extractStudentIdFromRawInput(rawInput);
@@ -209,13 +210,17 @@ export function checkLoginRateLimitBeforeAttempt(req: Request, rawInput: unknown
     throwRateLimitError(ipStudentBucket.resetAt, now);
   }
 
-  return { ipKey, ipStudentKey };
+  const accountKey = `login:account:${studentID}`;
+  const account = getActiveBucket(buckets, accountKey, now);
+  if (account && account.count >= LOGIN_IP_MAX_FAILED) throwRateLimitError(account.resetAt, now);
+  return { ipKey, ipStudentKey, accountKey };
 }
 
-export function recordFailedLoginAttempt(keys: { ipKey: string; ipStudentKey: string }): void {
+export function recordFailedLoginAttempt(keys: { ipKey: string; ipStudentKey: string; accountKey: string }): void {
   const now = Date.now();
   incrementBucket(buckets, keys.ipKey, now);
   incrementBucket(buckets, keys.ipStudentKey, now);
+  incrementBucket(buckets, keys.accountKey, now);
 }
 
 /**

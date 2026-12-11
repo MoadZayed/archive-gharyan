@@ -202,7 +202,7 @@ describe("1) مصفوفة الصلاحيات وعزل الكليات وهوية 
       expected: boolean;
     }> = [
       // Guest: only approved public in default college 1
-      { actorKey: "guest", fileKey: "publicApprovedCol1", expected: true },
+      { actorKey: "guest", fileKey: "publicApprovedCol1", expected: false },
       { actorKey: "guest", fileKey: "privateOwnedBy11", expected: false },
       { actorKey: "guest", fileKey: "pendingOwnedBy12", expected: false },
       { actorKey: "guest", fileKey: "softDeletedCol1", expected: false },

@@ -224,14 +224,14 @@ async function startServer() {
         // Serve file directly from local storage
         res.download(filePath, file.fileName, (err) => {
           if (err) {
-            console.error("❌ [Download Error]:", err);
+            console.error("❌ [Download Error]:");
             if (!res.headersSent) {
               sendDownloadError(500, "فشل تحميل الملف. حاول مرة أخرى لاحقاً.");
             }
           }
         });
       } catch (err) {
-        console.error("❌ [Download Route Error]:", err);
+        console.error("❌ [Download Route Error]:");
         sendDownloadError(500, "حدث خطأ مؤقت أثناء تجهيز الملف.");
       }
     });
@@ -289,7 +289,7 @@ async function startServer() {
         res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
         res.send(xlsxBuf);
       } catch (err) {
-        console.error("❌ [Admin XLSX Export Error]:", err);
+        console.error("❌ [Admin XLSX Export Error]:");
         res.status(500).json({ error: "حدث خطأ في الخادم، حاول لاحقاً" });
       }
     });
@@ -314,7 +314,7 @@ async function startServer() {
         },
         onError({ error, path }) {
           if (error.code !== "UNAUTHORIZED" && error.code !== "FORBIDDEN") {
-            console.error(`❌ [tRPC Error] at "${path}":`, error.message);
+            console.error(`❌ [tRPC Error] at "${path}":`, error.code);
           }
         },
       })
@@ -333,7 +333,7 @@ async function startServer() {
         console.log("✅ [DB] Connection Pool Initialized.");
       }
     } catch (dbErr: any) {
-      console.warn("⚠️ [DB] Initial database check failed (HTTP server will still listen and return JSON errors):", dbErr?.message || dbErr);
+      console.warn("⚠️ [DB] Initial database check failed (HTTP server will still listen and return JSON errors):");
     }
 
     // ✅ Static/Vite: API-only in production (frontend is on Netlify), Vite dev server in development
@@ -363,7 +363,7 @@ async function startServer() {
 
     // ✅ Global Error Handler (never leak internal error details in production)
     app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
-      console.error("🔥 [Global Error Handler]:", err);
+      console.error("🔥 [Global Error Handler]:");
       const status = typeof err?.status === "number" && err.status >= 400 && err.status < 600 ? err.status : 500;
       const clientMessage = status < 500 && err?.message ? err.message : "حدث خطأ داخلي في الخادم";
       res.status(status).json({ error: clientMessage });
@@ -373,7 +373,7 @@ async function startServer() {
     const PORT = Number(process.env.PORT) || 4001;
 
     server.on("error", (error: any) => {
-      console.error("🔥 [Server Error]:", error);
+      console.error("🔥 [Server Error]:");
       if (error.code === "EADDRINUSE") {
         console.error(
           `❌ Port ${PORT} is already in use. Kill the process using it first.`
@@ -396,7 +396,7 @@ async function startServer() {
       console.log(`🗄️ [Probe] Readyz  → http://0.0.0.0:${PORT}/readyz`);
     });
   } catch (err) {
-    console.error("💥 [Critical Startup Failure]:", err);
+    console.error("💥 [Critical Startup Failure]:");
     process.exit(1);
   }
 }

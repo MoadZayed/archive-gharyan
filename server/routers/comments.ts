@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { router } from "../_core/trpc";
-import { studentProcedure, evaluateFileAccess, assertNotProfessorRole } from "../_core/procedures";
+import { studentProcedure, verifiedProcedure, evaluateFileAccess, assertNotProfessorRole } from "../_core/procedures";
 import { getDb, getStudentComments, getAcademicFileById } from "../db.ts";
 import { comments, students, academicFiles, DEFAULT_COLLEGE_ID } from "../../drizzle/schema.ts";
 import { eq, and, desc, asc, inArray } from "drizzle-orm";
@@ -125,7 +125,7 @@ export const commentsRouter = router({
       return { success: true };
     }),
 
-  reply: studentProcedure
+  reply: verifiedProcedure
     .input(z.object({ commentId: z.number(), content: z.string().trim().min(1, "الرد لا يمكن أن يكون فارغاً").max(500, "الحد الأقصى للرد 500 حرف") }))
     .mutation(async ({ ctx, input }) => {
       assertNotProfessorRole(ctx.student);

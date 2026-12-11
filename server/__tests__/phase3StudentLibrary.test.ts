@@ -796,6 +796,7 @@ describe("Phase 3: Student Library (`مكتبتي`), Subject Tabs, Views/Reviews
       "0017_phase2_professor_portal.sql",
       "0018_phase3_student_library.sql",
       "0019_invite_codes_hidden_at.sql",
+      "0020_system_archive_uploader.sql",
     ]);
 
     // Production guard blocks running on DATABASE_URL without --confirm-production (and never leaks password!)
@@ -853,7 +854,7 @@ describe("Phase 3: Student Library (`مكتبتي`), Subject Tabs, Views/Reviews
     const recordedMigrations: string[] = [];
     const fakeConn = {
       async query(sqlStr: string, params?: any[]) {
-        if (sqlStr.includes("SELECT `name` FROM `_gita_migrations`")) {
+        if (sqlStr.includes("SELECT `name`, `sha256` FROM `_gita_migrations`")) {
           return [recordedMigrations.map((name) => ({ name }))];
         }
         if (sqlStr.startsWith("INSERT INTO `_gita_migrations`")) {

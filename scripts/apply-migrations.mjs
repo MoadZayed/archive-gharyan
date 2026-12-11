@@ -75,7 +75,7 @@ export function discoverOrderedMigrations(migrationsDir = DEFAULT_MIGRATIONS_DIR
     }
     const fullPath = path.join(migrationsDir, name);
     const sql = fs.readFileSync(fullPath, "utf8");
-    const sha256 = crypto.createHash("sha256").update(sql).digest("hex");
+    const sha256 = crypto.createHash("sha256").update(sql.replace(/\r\n/g, "\n")).digest("hex");
     runnable.push({ name, fullPath, sql, sha256 });
   }
   return { runnable, skippedOptional };
@@ -274,12 +274,12 @@ export async function applyPendingMigrations({
     `);
   }
 
-  let appliedSet = new Set();
+  let recorded = new Map();
   try {
     const [rows] = await connection.query(
-      "SELECT `name` FROM `_gita_migrations`"
+      "SELECT `name`, `sha256` FROM `_gita_migrations`"
     );
-    appliedSet = new Set(rows.map((r) => r.name));
+    recorded = new Map(rows.map((r) => [r.name, r.sha256]));
   } catch (err) {
     // In `--dry-run` before `_gita_migrations` exists, ER_NO_SUCH_TABLE (1146) means 0 recorded migrations
     if (Number(err?.errno) !== 1146 && err?.code !== "ER_NO_SUCH_TABLE") {
@@ -290,7 +290,16 @@ export async function applyPendingMigrations({
   const alreadyApplied = [];
   const pending = [];
   for (const m of discovered.runnable) {
-    if (appliedSet.has(m.name)) {
+    if (recorded.has(m.name)) {
+      const normalizedSql = m.sql.replace(/\r\n/g, "\n");
+      const acceptedHashes = [
+        m.sha256,
+        crypto.createHash("sha256").update(normalizedSql).digest("hex"),
+        crypto.createHash("sha256").update(normalizedSql.replace(/\n/g, "\r\n")).digest("hex"),
+      ];
+      if (!acceptedHashes.includes(recorded.get(m.name))) {
+        throw new Error("Migration checksum mismatch: " + m.name);
+      }
       alreadyApplied.push(m.name);
     } else {
       pending.push(m);
@@ -315,6 +324,15 @@ export async function applyPendingMigrations({
     for (let idx = 0; idx < statements.length; idx++) {
       const normalizedStmt = normalizeStatementForMysqlAndTidb(statements[idx]);
       try {
+        // Legacy 0010 contains backfills. Preserve existing rows under the launch policy.
+        const backfill = normalizedStmt.match(/^UPDATE\s+(`\w+`)\s+SET\s+`collegeId`\s*=\s*1\s+WHERE\s+([\s\S]+)$/i);
+        if (backfill) {
+          const [rows] = await connection.query(`SELECT COUNT(*) AS affected FROM ${backfill[1]} WHERE ${backfill[2]}`);
+          if (Number(rows[0].affected) > 0) {
+            throw new Error("Legacy college backfill requires a separate data migration decision");
+          }
+          continue;
+        }
         await connection.query(normalizedStmt);
       } catch (err) {
         if (isBenignAlreadyExistsDdlError(normalizedStmt, err)) {

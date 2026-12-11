@@ -603,6 +603,46 @@ describe("Phase 0: Stability, Launch Readiness, Indexing, Exam Policy, Takedowns
     expect(zlib.gunzipSync(downloaded.buffer).toString("utf8")).toBe("SELECT 1;\n");
   });
 
+  it("rejects professors on WebSocket and confines broadcasts to one college", async () => {
+    mockStudentsStore.set(30, { ...mockStudentsStore.get(10), id: 30, role: "professor" });
+    const server = http.createServer();
+    const manager = setupWebSocket(server);
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as net.AddressInfo).port;
+    const sockets: any[] = [];
+    const connect = async (id: number) => {
+      const ws = new WebSocketClient(`ws://127.0.0.1:${port}/ws?token=${generateToken(String(id), id, "student")}`);
+      sockets.push(ws);
+      await new Promise<void>((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
+      return ws;
+    };
+    const ready = (ws: any) => new Promise<void>(resolve => {
+      ws.once("message", () => resolve());
+      ws.send("ping");
+    });
+    try {
+      const professor = new WebSocketClient(`ws://127.0.0.1:${port}/ws?token=${generateToken("professor", 30, "professor")}`);
+      sockets.push(professor);
+      const code = await new Promise<number>((resolve, reject) => {
+        professor.once("close", resolve); professor.once("error", reject);
+      });
+      expect(code).toBe(1008);
+      const first = await connect(10);
+      const second = await connect(99);
+      await Promise.all([ready(first), ready(second)]);
+      const otherMessages: string[] = [];
+      second.on("message", (value: Buffer) => otherMessages.push(value.toString()));
+      const delivered = new Promise<string>(resolve => first.once("message", (value: Buffer) => resolve(value.toString())));
+      manager.broadcast({ event: "college-one" }, 1);
+      expect(await delivered).toContain("college-one");
+      await ready(second);
+      expect(otherMessages.filter(value => value !== "pong")).toEqual([]);
+    } finally {
+      for (const ws of sockets) ws.terminate();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
   it("9) يعزل ترقيات vite-hmr عن خادم WebSocket للتطبيق ويمنع انهيار الخادم عند استقبال إطار WebSocket تالف", async () => {
     const server = http.createServer((_req, res) => res.end("ok"));
     const viteHmrWss = new WebSocketServer({ noServer: true });

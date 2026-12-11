@@ -406,6 +406,10 @@ export function evaluateFileAccess(
     return { allowed: true };
   }
 
+  if (!actor || actor.role === "guest") {
+    return { allowed: false, status: 403, code: "FORBIDDEN" as const, message: "يرجى تسجيل الدخول لتصفح ملفات الكلية" };
+  }
+
   // Phase 2 strict isolation: Professors may ONLY access their OWN files (`uploadedByStudentID === actor.studentDbId`).
   // They are strictly blocked from reading, previewing, downloading, or interacting with any student file.
   if (actor && actor.role === "professor" && actor.studentDbId !== file.uploadedByStudentID) {

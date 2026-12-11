@@ -309,10 +309,10 @@ async function executeStudentRegistration(input: {
   try {
     const safeRow = toSafeStudentExportRow(student);
     void appendStudentToGoogleSheet(safeRow).catch((sheetErr) => {
-      console.error("⚠️ [GoogleSheet] Unhandled background error:", sheetErr);
+      console.error("⚠️ [GoogleSheet] Unhandled background error:");
     });
   } catch (syncErr) {
-    console.error("⚠️ [GoogleSheet] Failed to schedule background sync:", syncErr);
+    console.error("⚠️ [GoogleSheet] Failed to schedule background sync:");
   }
 
   return {
@@ -394,7 +394,7 @@ function rethrowOrWrapServerError(tag: string, err: unknown): never {
   if (err instanceof TRPCError && err.code !== "INTERNAL_SERVER_ERROR") {
     throw err;
   }
-  console.error(`❌ [${tag}] Unexpected server/database error:`, err);
+  console.error(`❌ [${tag}] Unexpected server/database error:`);
   throw new TRPCError({
     code: "INTERNAL_SERVER_ERROR",
     message: GENERIC_SERVER_ERROR_MSG,
@@ -658,7 +658,7 @@ export const authRouter = router({
 
         return { success: true, message: FORGOT_PASSWORD_GENERIC_MSG };
       } catch (err) {
-        console.error("⚠️ [auth.forgotPassword] Unexpected error (returning generic response):", err);
+        console.error("⚠️ [auth.forgotPassword] Unexpected error (returning generic response):");
         return { success: true, message: FORGOT_PASSWORD_GENERIC_MSG };
       }
     }),
@@ -2290,13 +2290,13 @@ export const appRouter = router({
         for (const f of input.files) {
           const buf = Buffer.from(f.fileContent, "base64");
           
-          // ✅ Server-Side Magic Number Validation
-          const detectedType = await fileTypeFromBuffer(buf);
-          if (detectedType) {
-            const forbiddenMimes = ["application/x-msdownload", "application/x-executable", "application/x-sh", "application/x-bat", "application/vnd.microsoft.portable-executable"];
-            if (forbiddenMimes.includes(detectedType.mime)) {
-              throw new TRPCError({ code: "BAD_REQUEST", message: `الملف المرفوع غير مسموح به أمنياً: ${f.fileName}` });
-            }
+          if (!buf.length || buf.length > 15 * 1024 * 1024 ||
+              (isOfficeUpload(f.mimeType, f.fileName) && buf.length >= MAX_OFFICE_FILE_SIZE_BYTES)) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "حجم الملف خارج الحد المسموح" });
+          }
+          const detected = await verifyMagicBytes(buf, f.mimeType);
+          if (!detected.valid) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "محتوى الملف لا يطابق نوعه" });
           }
 
           const fileHash = crypto.createHash("sha256").update(buf).digest("hex");
@@ -3398,7 +3398,7 @@ export const appRouter = router({
         }
         return { success: true, alreadyDeleted: Boolean(result.alreadyDeleted) };
       }),
-    list: optionalStudentProcedure
+    list: studentOrAdminProcedure
       .input(
         z.object({
           search: z.string().trim().max(200).optional(),
@@ -3417,7 +3417,7 @@ export const appRouter = router({
           ctx.student && typeof ctx.student.studentDbId === "number"
             ? ctx.student.studentDbId
             : undefined;
-        // Derive college strictly from server-side session (defaults to IT Gharyan for unauthenticated public browsing)
+        // Derive the college strictly from the authenticated session.
         const scopedCollegeId = ctx.student?.isAdmin
           ? undefined
           : (ctx.student?.collegeId ?? DEFAULT_COLLEGE_ID);
@@ -3597,7 +3597,6 @@ export const appRouter = router({
             policy: examPolicy,
           });
           if (!check.allowed) {
-            await storageDelete(input.fileKey);
             throw new TRPCError({ code: check.code, message: check.message });
           }
         }
@@ -3620,7 +3619,6 @@ export const appRouter = router({
             ctx.student.collegeId ?? DEFAULT_COLLEGE_ID
           );
           if (!assigned.includes(input.subject)) {
-            await storageDelete(input.fileKey);
             throw new TRPCError({
               code: "FORBIDDEN",
               message: "يمكنك النشر في موادك المعيَّنة لك فقط.",
@@ -3628,28 +3626,9 @@ export const appRouter = router({
           }
           const noteCheck = validateProfessorNote(input.professorNote);
           if (!noteCheck.valid) {
-            await storageDelete(input.fileKey);
             throw new TRPCError({ code: "BAD_REQUEST", message: noteCheck.message });
           }
           validatedProfNote = noteCheck.value;
-        }
-
-        // 1.c Enforce "Past-Exams-Only" (`امتحانات منتهية فقط`) server-side BEFORE streaming/storing
-        if (isExamFileType(input.fileType)) {
-          const { getAppSettingsForCollege } = await import("./db");
-          const uploaderCollegeId = ctx.student.collegeId ?? DEFAULT_COLLEGE_ID;
-          const examPolicy = await getAppSettingsForCollege(uploaderCollegeId);
-          const check = evaluateExamUploadPolicy({
-            fileType: input.fileType,
-            academicYear: input.academicYear,
-            semester: input.semester,
-            confirmPastExam: input.confirmPastExam,
-            policy: examPolicy,
-          });
-          if (!check.allowed) {
-            await storageDelete(input.fileKey);
-            throw new TRPCError({ code: check.code, message: check.message });
-          }
         }
 
         // 2. Head Object check on B2
@@ -3658,11 +3637,9 @@ export const appRouter = router({
            throw new TRPCError({ code: "NOT_FOUND", message: "لم يتم العثور على الملف الفعلي في التخزين، يرجى إعادة الرفع" });
         }
         if (headInfo.contentLength !== undefined && headInfo.contentLength !== input.fileSize) {
-           await storageDelete(input.fileKey);
            throw new TRPCError({ code: "BAD_REQUEST", message: "حجم الملف لا يتطابق مع الحجم المرفوع فعلياً" });
         }
         if (headInfo.contentType !== undefined && headInfo.contentType !== input.mimeType) {
-           await storageDelete(input.fileKey);
            throw new TRPCError({ code: "BAD_REQUEST", message: "نوع الملف الفعلي لا يطابق النوع المصرح به" });
         }
 
@@ -3672,17 +3649,15 @@ export const appRouter = router({
         const isOffice = isOfficeUpload(input.mimeType, input.fileName);
         const actualSize = headInfo.contentLength ?? input.fileSize;
         if (actualSize <= 0 || actualSize > MAX_UPLOAD_SIZE_BYTES) {
-          await storageDelete(input.fileKey);
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: "حجم الملف يتجاوز الحد المسموح به (50 ميجابايت)، تم حذف الملف.",
+            message: "حجم الملف يتجاوز الحد المسموح به (50 ميجابايت).",
           });
         }
         if (isOffice && actualSize >= MAX_OFFICE_FILE_SIZE_BYTES) {
-           await storageDelete(input.fileKey);
            throw new TRPCError({
              code: "BAD_REQUEST",
-             message: "حجم ملفات Office (docx/xlsx/pptx) يجب أن يكون أقل من 15 ميجابايت لفحص المحتوى بالكامل، تم حذف الملف.",
+             message: "حجم ملفات Office (docx/xlsx/pptx) يجب أن يكون أقل من 15 ميجابايت لفحص المحتوى بالكامل.",
            });
         }
 
@@ -3704,27 +3679,22 @@ export const appRouter = router({
               };
             })();
         if (!inspection.magicResult.valid) {
-           await storageDelete(input.fileKey);
            throw new TRPCError({
              code: "BAD_REQUEST",
-             message: "محتوى الملف الفعلي (Magic Bytes) لا يطابق النوع المعلن، تم حذف الملف.",
+             message: "محتوى الملف الفعلي (Magic Bytes) لا يطابق النوع المعلن.",
            });
         }
         if (inspection.fileSize !== actualSize || input.fileHash.toLowerCase() !== inspection.fileHash) {
-          await storageDelete(input.fileKey);
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: "محتوى الملف أو بصمته لا يطابق البيانات المرسلة، تم حذف النسخة غير المطابقة.",
+            message: "محتوى الملف أو بصمته لا يطابق البيانات المرسلة.",
           });
         }
 
         // 3. Dedup check (to protect against race conditions)
         const dupCheck = await getFileByHash(inspection.fileHash);
         if (dupCheck) {
-           if (dupCheck.fileKey !== input.fileKey) {
-             await storageDelete(input.fileKey);
-           }
-           return { duplicate: true, existingFileId: dupCheck.id };
+           throw new TRPCError({ code: "CONFLICT", message: "تعذّر قبول نسخة مكررة من الملف" });
         }
 
         const descParts = [input.description, input.semester ? `الفصل: ${input.semester}` : ""].filter(
@@ -3772,7 +3742,6 @@ export const appRouter = router({
                 )
               );
             if (Number(result[0].count) >= 3) {
-              await storageDelete(input.fileKey);
               throw new TRPCError({
                 code: "FORBIDDEN",
                 message: "لقد وصلت للحد المسموح للملفات الخاصة (الحد الأقصى: 3 ملفات). احذف ملفاً خاصاً لإضافة ملف آخر."
@@ -3858,16 +3827,8 @@ export const appRouter = router({
             starGained: reallyIsAdmin && visibility !== "private"
           };
         } catch (error: any) {
-           console.error("Finalize upload DB error:", error);
-           try {
-             const [storedFile] = await db_inst.select({ id: academicFiles.id })
-               .from(academicFiles)
-               .where(eq(academicFiles.fileKey, input.fileKey))
-               .limit(1);
-             if (!storedFile) await storageDeleteStrict(input.fileKey);
-           } catch (cleanupError) {
-             console.error("Finalize upload orphan cleanup failed:", cleanupError);
-           }
+           console.error("Finalize upload DB error:");
+           // Unreferenced uploads are handled by cleanOrphans after its grace period.
            throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "فشل حفظ بيانات الملف، يرجى المحاولة مرة أخرى" });
         }
       }),
@@ -4084,9 +4045,13 @@ export const appRouter = router({
         );
       }),
 
-    incrementViews: publicProcedure
+    incrementViews: studentProcedure
       .input(z.object({ fileId: z.number() }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
+        const file = await getAcademicFileById(input.fileId);
+        if (!file) throw new TRPCError({ code: "NOT_FOUND" });
+        const access = evaluateFileAccessForRequest(file, ctx.student);
+        if (!access.allowed) throw new TRPCError({ code: access.code, message: access.message });
         await incrementFileViews(input.fileId);
         return { success: true };
       }),
@@ -4312,7 +4277,7 @@ export const appRouter = router({
           createdAt: f.createdAt.toISOString(),
         }));
       } catch (err) {
-        console.error("Error fetching favorites:", err);
+        console.error("Error fetching favorites:");
         return [];
       }
     }),

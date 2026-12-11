@@ -4,7 +4,7 @@ import { TRPCError } from "@trpc/server";
 import { getDb } from "../db";
 import { reviews, academicFiles, students } from "../../drizzle/schema";
 import { eq, desc, and } from "drizzle-orm";
-import { studentProcedure, evaluateFileAccess, assertNotProfessorRole } from "../_core/procedures";
+import { studentProcedure, verifiedProcedure, evaluateFileAccess, assertNotProfessorRole } from "../_core/procedures";
 
 const nonProfStudentProcedure = studentProcedure.use(async ({ ctx, next }) => {
   assertNotProfessorRole(ctx.student);
@@ -12,9 +12,10 @@ const nonProfStudentProcedure = studentProcedure.use(async ({ ctx, next }) => {
 });
 
 export const reviewsRouter = router({
-  create: nonProfStudentProcedure
+  create: verifiedProcedure
     .input(z.object({ fileId: z.number(), rating: z.number().min(1).max(5), comment: z.string().optional() }))
     .mutation(async ({ input, ctx }) => {
+      assertNotProfessorRole(ctx.student);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 

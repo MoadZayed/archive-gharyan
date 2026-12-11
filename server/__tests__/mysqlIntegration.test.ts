@@ -1336,14 +1336,25 @@ describe.skipIf(!canRunRealMysql)("Real MySQL / TiDB Integration Tests (drizzle-
       expect(run1.skippedOptional).toEqual([
         "0011_multi_college_contract_optional.sql",
       ]);
-      expect(run1.appliedNow.length).toBe(9);
+      expect(run1.appliedNow.length).toBe(10);
 
       const run2 = await applyPendingMigrations({
         connection: conn,
         logger: { log: () => {} },
       });
-      expect(run2.alreadyApplied.length).toBe(9);
+      expect(run2.alreadyApplied.length).toBe(10);
       expect(run2.appliedNow.length).toBe(0);
+      const [systemUploader] = await db.select().from(schema.students).where(eq(schema.students.id, -1));
+      expect(systemUploader.isAccountLocked).toBe(true);
+      expect(systemUploader.passwordHash).toBeNull();
+      expect(systemUploader.registrationStatus).toBe("suspended");
+      await db.insert(schema.academicFiles).values({
+        collegeId: 1, uploadedByStudentID: -1, fileName: "system-test.pdf",
+        fileType: "summary", subject: "System test", year: 2026,
+        fileKey: "test-system-uploader.pdf", fileUrl: "https://example.invalid/file",
+        fileSize: 16, mimeType: "application/pdf",
+      });
+
     } finally {
       conn.release();
     }
