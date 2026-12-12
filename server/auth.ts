@@ -1,7 +1,9 @@
-import bcryptjs from "bcryptjs";
+import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
+import { availableParallelism } from "node:os";
 import { generateSecret, generateSync, verifySync, generateURI } from "otplib";
+import { createPasswordQueue } from "./_core/passwordQueue";
 
 const JWT_SECRET = process.env.JWT_SECRET?.trim();
 if (!JWT_SECRET) {
@@ -26,7 +28,13 @@ function getAdminJwtSecret(): string {
 
 // Precomputed cost-12 bcrypt hash used when a student or admin hash is missing
 // so login response time is constant.
-export const DUMMY_BCRYPT_HASH = bcryptjs.hashSync("gita-dummy-timing-equalizer-2026", 12);
+export const DUMMY_BCRYPT_HASH = "$2b$12$TMkQnbzfOAibUPdRA0/H1O821XLuRjDRYOcAXxUaRkFIbSWWSCfAq";
+
+const PASSWORD_COST = 12;
+// Leave at least one logical core for Node, and leave space in the default libuv pool for other work.
+const passwordConcurrency = Math.min(3, Math.max(1, availableParallelism() - 1));
+const passwordQueue = createPasswordQueue(passwordConcurrency, 256);
+const bcryptHash = /^\$2[aby]\$(?:0[4-9]|[12]\d|3[01])\$[./A-Za-z0-9]{53}$/;
 
 export interface Admin2FAStateStore {
   getLastAcceptedTimeStep: () => Promise<number>;
@@ -48,16 +56,15 @@ async function getDefaultAdmin2FAStateStore(): Promise<Admin2FAStateStore> {
 }
 
 export async function hashPassword(password: string): Promise<string> {
-  const salt = await bcryptjs.genSalt(12);
-  return bcryptjs.hash(password, salt);
+  return passwordQueue(() => bcrypt.hash(password, PASSWORD_COST));
 }
 
 export async function verifyPassword(password: string, hash: string): Promise<boolean> {
-  if (!hash || !hash.startsWith("$2")) {
-    await bcryptjs.compare(password, DUMMY_BCRYPT_HASH);
-    return false;
-  }
-  return bcryptjs.compare(password, hash);
+  const validHash = typeof hash === "string" && bcryptHash.test(hash);
+  // bcryptjs accepts the corrected $2y$ prefix. Native bcrypt uses $2b$ for the same variant.
+  const compatibleHash = validHash ? hash.replace(/^\$2y\$/, () => "$2b$") : DUMMY_BCRYPT_HASH;
+  const matches = await passwordQueue(() => bcrypt.compare(password, compatibleHash));
+  return validHash && matches;
 }
 
 export function constantTimeStringEqual(a: string, b: string): boolean {

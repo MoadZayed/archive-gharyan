@@ -1,4 +1,4 @@
-import bcryptjs from "bcryptjs";
+import bcrypt from "bcrypt";
 import readline from "node:readline";
 
 /**
@@ -42,7 +42,7 @@ async function main() {
     console.error("Error: Password must be at least 8 characters.");
     process.exit(1);
   }
-  const hash = await bcryptjs.hash(password, 12);
+  const hash = await bcrypt.hash(password, 12);
   // Output ONLY the hash
   process.stdout.write(`${hash}\n`);
 }

@@ -3,6 +3,7 @@ import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import { ZodError } from "zod";
 import type { TrpcContext } from "./context";
+import { PasswordQueueFullError } from "./passwordQueue";
 import {
   checkAdminLoginRateLimitBeforeAttempt,
   checkLoginRateLimitBeforeAttempt,
@@ -44,7 +45,7 @@ const authRateLimit = t.middleware(async ({ ctx, path, getRawInput, next }) => {
     const rawInput = await getRawInput();
     const loginKeys = checkLoginRateLimitBeforeAttempt(ctx.req, rawInput);
     const result = await next();
-    if (!result.ok) {
+    if (!result.ok && !(result.error instanceof PasswordQueueFullError)) {
       // Count failed login attempts only (successful logins are not counted)
       recordFailedLoginAttempt(loginKeys);
     }
@@ -54,7 +55,7 @@ const authRateLimit = t.middleware(async ({ ctx, path, getRawInput, next }) => {
   if (path === "auth.adminLogin") {
     const adminKey = checkAdminLoginRateLimitBeforeAttempt(ctx.req);
     const result = await next();
-    if (!result.ok) {
+    if (!result.ok && !(result.error instanceof PasswordQueueFullError)) {
       await recordFailedAdminLoginAttempt(adminKey);
     }
     return result;

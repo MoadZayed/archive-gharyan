@@ -8,9 +8,10 @@ services:
     region: frankfurt
     plan: free
     autoDeployTrigger: "off"
-    buildCommand: npm ci
+    # npm start runs TypeScript with tsx, including when NODE_ENV=production.
+    buildCommand: npm ci --include=dev
     startCommand: npm start
-    healthCheckPath: /healthz
+    healthCheckPath: /readyz
     envVars:
       - key: NODE_VERSION
         value: "22"

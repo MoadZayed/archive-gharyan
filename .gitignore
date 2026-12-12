@@ -13,6 +13,18 @@ stats.json
 .env.*
 !.env.example
 
+# Local credentials and hosting state
+*.pem
+*.key
+*.p12
+*.pfx
+.aws/
+.ssh/
+.netlify/
+credentials.json
+service-account*.json
+*.tfstate*
+
 # IDE and editor files
 .vscode/
 .idea/

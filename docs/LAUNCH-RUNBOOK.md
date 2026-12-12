@@ -1,6 +1,6 @@
 # دليل إطلاق منصة طالب
 
-يعتمد نشر «منصة طالب» بدومين خاص على أصلين HTTPS تحت الدومين نفسه. اربط `app` في Netlify و`api` في Render. اضبط `VITE_API_URL` على أصل `api`، و`VITE_STORAGE_ORIGIN` على أصل روابط B2 الموقّعة. يولّد البناء ترويسة CSP في `_headers`. ضع أصل `app` في `FRONTEND_URL` و`ALLOWED_ORIGINS` وأصل `api` في `BACKEND_URL`. تستخدم طلبات التطبيق رمز الجلسة في ترويسة التفويض. كوكي Google المؤقتة تبقى على مضيف API لأن بدء OAuth والعودة يتمان على المضيف نفسه. افحص Safari الفعلي بعد ربط DNS وGoogle قبل فتح التسجيل.
+للشهر التجريبي استخدم نطاق Netlify للواجهة ونطاق Render المجاني للخادم، ثم انقل الاستضافة إلى العنكبوت الليبي. اضبط `VITE_API_URL` على أصل Render و`VITE_STORAGE_ORIGIN` على أصل روابط B2 الموقّعة قبل بناء الواجهة. يولّد البناء ترويسة CSP في `_headers`. ضع أصل Netlify في `FRONTEND_URL` و`ALLOWED_ORIGINS` وأصل Render في `BACKEND_URL`. تستخدم طلبات التطبيق رمز الجلسة في ترويسة التفويض. كوكي Google المؤقتة تبقى على مضيف API لأن بدء OAuth والعودة يتمان على المضيف نفسه. افحص Safari الفعلي بعد ربط الخدمتين وقبل فتح التسجيل.
 
 شغّل `node scripts/smoke-deploy.mjs <APP_HTTPS_ORIGIN> <API_HTTPS_ORIGIN>` بعد توصيل الأصلين. يفحص الصفحة وCSP وCORS وواجهتي الصحة والعدادات دون جلسة أو تعديل بيانات. يبقى اختبار Google وتسجيل الدخول وتنزيل ملف خاص على iPhone خطوة مستقلة. [نطاقات Render](https://render.com/docs/custom-domains) و[قواعد إعادة الكتابة في Netlify](https://docs.netlify.com/manage/routing/redirects/rewrites-proxies/).
 
@@ -26,11 +26,11 @@
 
 ## Render
 
-اربط المستودع الخاص بخدمة Node 22 في Frankfurt. راجع render.yaml واضبط متغيراته السرية عبر لوحة الخدمة. البناء npm ci والتشغيل npm start. تحقّق من /healthz ثم /readyz. استخدم روابط الخدمة التي أنشأتها فعلاً.
+اربط فرع التجربة بخدمة Web Service مجانية في Frankfurt مع Node 22. اضبط أسرار التجربة وقاعدتها المعزولة عبر لوحة Render وفق render.yaml. استخدم `npm ci --include=dev` لتثبيت مشغّل TypeScript ثم `npm start`. تحقّق من /healthz ثم /readyz.
 
 ## Netlify وGoogle
 
-المخرجات dist/public وأمر البناء npm run build. يلزم استكمال proxy /api وترويسات CSP بأصول Render وB2 الحقيقية قبل الإطلاق. إعداد proxy الحالي في netlify.toml معلّق.
+المخرجات `dist/public` وأمر البناء `npm run build`. تصل طلبات الواجهة مباشرة إلى أصل Render. يعيد ملف `_redirects` صفحات التطبيق إلى index.html عند تحديث الصفحة.
 
 أضف أصل Netlify الفعلي إلى FRONTEND_URL وALLOWED_ORIGINS على Render. اضبط VITE_GOOGLE_CLIENT_ID العام فقط إذا فُعّل Google. مسار العودة الفعلي في الخادم /api/auth/google/callback. طابقه مع Authorized redirect URIs في Google Console، وأضف أصل الواجهة إلى Authorized origins.
 

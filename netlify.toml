@@ -25,32 +25,7 @@
 [build.environment]
   NODE_VERSION = "22"
 
-# ---------------------------------------------------------------------------
-# Optional Same-Origin API Reverse Proxy (Recommended ONLY after filling in
-# your verified backend origin — do NOT guess a Render or Railway URL):
-#
-# If you prefer same-origin `/api/*` requests (and leave `VITE_API_URL` empty),
-# uncomment the two blocks below and replace `<VERIFIED_BACKEND_ORIGIN>` with
-# your real backend HTTPS origin (e.g. `https://api.it-gharyan.edu.ly`).
-# Keep these rules ABOVE the `/* -> /index.html` SPA fallback.
-# ---------------------------------------------------------------------------
-# [[redirects]]
-#   from = "/api/*"
-#   to = "https://<VERIFIED_BACKEND_ORIGIN>/api/:splat"
-#   status = 200
-#   force = true
-#
-# [[redirects]]
-#   from = "/trpc/*"
-#   to = "https://<VERIFIED_BACKEND_ORIGIN>/api/trpc/:splat"
-#   status = 200
-#   force = true
-
-# SPA Fallback (required for wouter client-side routes such as /login, /files, /admin)
-[[redirects]]
-  from = "/*"
-  to = "/index.html"
-  status = 200
+# Vite copies client/public/_redirects to dist/public for client-side routes.
 
 # Security headers for all routes
 [[headers]]

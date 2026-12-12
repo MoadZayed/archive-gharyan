@@ -23,7 +23,7 @@ const queryClient = new QueryClient({
     },
     mutations: {
       // للمهمات الحساسة كالرفع، يمكننا أيضاً تفعيل إعادة المحاولة
-      retry: 1, 
+      retry: (count, err) => count < 1 && (err as any)?.data?.code !== "TOO_MANY_REQUESTS",
     }
   },
 });
