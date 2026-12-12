@@ -1,3 +1,4 @@
+import { trpc } from "@/lib/trpc";
 import { MessageCircle, Eye, EyeOff } from "lucide-react";
 import { useState } from "react";
 import { AnimatePresence, m, scaleVariants, getButtonTapProps, useReducedMotion } from "@/lib/motion";
@@ -6,9 +7,9 @@ export default function WhatsAppButton() {
   const [showTooltip, setShowTooltip] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
   const prefersReduced = useReducedMotion();
-  const phoneNumber = "218930959763";
-  const message = encodeURIComponent("السلام عليكم، أحتاج إلى دعم فني بخصوص منصة GITA");
-  const whatsappUrl = `https://wa.me/${phoneNumber}?text=${message}`;
+  const support = trpc.launch.getSupport.useQuery(undefined, { staleTime: 60_000 });
+  const whatsappUrl = support.data?.contact;
+  if (!whatsappUrl) return null;
 
   return (
     <div
@@ -34,7 +35,7 @@ export default function WhatsAppButton() {
             variants={scaleVariants}
             className="bg-[var(--glass-white)] backdrop-blur-xl border border-[var(--border-pink)] p-3 rounded-2xl shadow-2xl text-[var(--text-primary)] text-xs font-bold mb-1 max-w-[190px] text-center leading-relaxed"
           >
-            للدعم الفني تواصل عبر واتساب
+            مشكلة أو اقتراح
           </m.div>
         )}
       </AnimatePresence>
@@ -48,7 +49,7 @@ export default function WhatsAppButton() {
           onMouseLeave={() => setShowTooltip(false)}
           {...getButtonTapProps(Boolean(prefersReduced))}
           className="relative flex items-center justify-center size-12 min-h-12 min-w-12 bg-emerald-500 text-white rounded-full shadow-lg hover:bg-emerald-600 border-2 border-white/20"
-          aria-label="التواصل مع الدعم الفني عبر واتساب"
+          aria-label="مشكلة أو اقتراح"
         >
           <MessageCircle className="relative z-10 h-6 w-6" />
         </m.a>

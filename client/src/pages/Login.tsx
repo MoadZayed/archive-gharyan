@@ -1,3 +1,4 @@
+import TermsConsent from "@/components/TermsConsent";
 import { useEffect, useState } from "react";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { useLocation } from "wouter";
@@ -70,6 +71,7 @@ export default function Login() {
   // Google onboarding ticket state (when a Google account is not yet linked to a student)
   const [googleTicket, setGoogleTicket] = useState<string | null>(null);
   const [googleAction, setGoogleAction] = useState<"link" | "register">("link");
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [googleStudentID, setGoogleStudentID] = useState("");
   const [googleFullName, setGoogleFullName] = useState("");
   const [googlePassword, setGooglePassword] = useState("");
@@ -243,7 +245,9 @@ export default function Login() {
         return;
       }
       try {
+        if (!termsAccepted) { toast.error("يلزم قبول شروط الاستخدام"); return; }
         await registerGoogleMutation.mutateAsync({
+          termsAccepted: true,
           ticket: googleTicket,
           studentID: parsedId.data,
           fullName: googleFullName.trim(),
@@ -394,9 +398,10 @@ export default function Login() {
                 />
               </div>
 
+              {googleAction === "register" && <TermsConsent checked={termsAccepted} onChange={setTermsAccepted} />}
               <Button
                 type="submit"
-                disabled={linkGoogleMutation.isPending || registerGoogleMutation.isPending}
+                disabled={linkGoogleMutation.isPending || registerGoogleMutation.isPending || (googleAction === "register" && !termsAccepted)}
                 className="w-full min-h-[52px] font-black rounded-2xl border-none text-white"
                 style={{ background: "var(--button-gradient)" }}
               >

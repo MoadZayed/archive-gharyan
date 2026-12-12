@@ -1,3 +1,4 @@
+import SupportSettings from "@/components/admin/SupportSettings";
 import { useState, useRef, useEffect, lazy, Suspense } from "react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
@@ -390,8 +391,8 @@ export default function Admin() {
     <div className="min-h-screen font-sans pb-20" style={{ backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
 
       {/* Navigation */}
-      <nav className="sticky top-0 z-50 backdrop-blur-2xl border-b px-6 py-4" style={{ backgroundColor: 'var(--navbar-bg)', borderColor: 'var(--border-pink)' }}>
-        <div className="w-full px-4 md:px-10 mx-auto flex items-center justify-between">
+      <nav className="sticky top-0 z-50 backdrop-blur-2xl border-b px-4 md:px-6 py-4" style={{ backgroundColor: 'var(--navbar-bg)', borderColor: 'var(--border-pink)' }}>
+        <div className="w-full md:px-10 mx-auto flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <div className="w-12 h-12 rounded-2xl flex items-center justify-center shadow-[0_10px_30px_rgba(66,109,114,0.3)]" style={{ background: 'var(--button-gradient)' }}>
               <ShieldCheck className="h-6 w-6 text-white" />
@@ -401,7 +402,7 @@ export default function Admin() {
               <p className="text-[10px] font-black text-primary dark:text-slate-300 uppercase tracking-[0.2em]">Academic Archive CMS</p>
             </div>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
             <Popover>
               <PopoverTrigger asChild>
                 <Button variant="outline" size="icon" aria-label="الإشعارات الإدارية" className="relative bg-card/50 border-border rounded-xl">
@@ -499,8 +500,8 @@ export default function Admin() {
 
       <main className="w-full px-4 md:px-12 lg:px-20 mx-auto py-10">
         {/* Semester Management Header */}
-        <section className="mb-12 backdrop-blur-3xl border p-8 rounded-[3rem] shadow-2xl flex flex-col md:flex-row items-center justify-between gap-8" style={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-pink)' }}>
-          <div className="flex items-center gap-6 text-center md:text-right">
+        <section className="mb-12 backdrop-blur-3xl border p-4 sm:p-8 rounded-[3rem] shadow-2xl flex flex-col md:flex-row items-center justify-between gap-8" style={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-pink)' }}>
+          <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-6 text-center md:text-right">
             <div className="p-5 rounded-[2rem] bg-primary/10 text-primary border border-primary/20">
               <Calendar className="h-8 w-8 dark:text-white" />
             </div>
@@ -511,7 +512,7 @@ export default function Admin() {
           </div>
           <Button 
             onClick={() => setIsResetAllOpen(true)}
-            className="h-14 px-10 rounded-2xl font-black flex gap-3 shadow-xl btn-rgb"
+            className="h-14 px-4 sm:px-10 rounded-2xl font-black flex gap-3 shadow-xl btn-rgb"
           >
             <RefreshCcw className="h-5 w-5" />
             بدء فصل دراسي جديد للكل
@@ -940,7 +941,7 @@ export default function Admin() {
             </motion.div>
           ) : activeTab === "pendingStudents" ? (
             <motion.div key="pendingStudents" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
-              <PendingStudentsTab focusedStudentId={focusedItemId} />
+              <PendingStudentsTab allowBulk focusedStudentId={focusedItemId} />
             </motion.div>
           ) : activeTab === "pendingFiles" ? (
             <motion.div key="pendingFiles" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
@@ -962,6 +963,7 @@ export default function Admin() {
             <motion.div key="examSettings" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
               <Suspense fallback={<div className="p-12 flex justify-center"><Loader2 className="animate-spin text-primary" /></div>}>
                 <ExamSettingsTab />
+                <SupportSettings />
               </Suspense>
             </motion.div>
           ) : activeTab === "takedowns" ? (

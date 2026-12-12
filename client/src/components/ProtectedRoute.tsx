@@ -210,11 +210,11 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
       {isPendingStudent && (
         <div
           dir="rtl"
-          className="w-full bg-amber-500/15 border-b border-amber-500/30 text-amber-300 px-4 py-2 text-center text-xs font-bold flex items-center justify-center gap-2"
+          className="w-full bg-amber-500/15 border-b border-amber-500/30 text-amber-900 dark:text-amber-200 px-4 py-2 text-center text-xs font-bold flex items-center justify-center gap-2"
         >
           <Clock className="h-4 w-4 shrink-0" />
           <span>
-            حسابك قيد مراجعة الإدارة — يمكنك التصفح حالياً، وستُفعّل صلاحيات الرفع والتعليق فور اعتماد حسابك.
+            حسابك قيد المراجعة. تقدر تتصفح المواد وتحمّل الملفات توا. الرفع والتعليق والتقييم يفتحوا بعد اعتماد حسابك.
           </span>
         </div>
       )}

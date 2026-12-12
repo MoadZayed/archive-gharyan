@@ -1,3 +1,4 @@
+import { reviewPendingStudents } from "../studentReview";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -326,6 +327,40 @@ describe.skipIf(!canRunRealMysql)("Real MySQL / TiDB Integration Tests (drizzle-
       } catch {}
     }
   }, 30_000);
+
+  it("bulk approval handles 600 students once, rejects atomically, and excludes other roles", async () => {
+    const ids: number[] = [];
+    for (let i = 0; i < 600; i++) {
+      const [result] = await db.insert(schema.students).values({ studentID: `bulk_${runTag}_${i}`, fullName: "Bulk test", role: "student", registrationStatus: "pending", verificationStatus: "PENDING" });
+      ids.push(Number(result.insertId));
+    }
+    const [prof] = await db.insert(schema.students).values({ fullName: "Professor", role: "professor", registrationStatus: "pending" });
+    const result = await reviewPendingStudents(db as any, { ids: [...ids, Number(prof.insertId)], action: "approve" }, -1);
+    expect(result.changedIds).toHaveLength(600);
+    expect(result.skipped).toBe(1);
+    expect((await reviewPendingStudents(db as any, { ids, action: "approve" }, -1)).changedIds).toEqual([]);
+    const [pending] = await db.insert(schema.students).values({ fullName: "Reject test", studentID: `reject_${runTag}`, email: `reject_${runTag}@example.invalid`, role: "student", registrationStatus: "pending" });
+    const id = Number(pending.insertId);
+    await pool.query("CREATE TRIGGER fail_bulk_audit BEFORE INSERT ON audit_log FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'test audit rollback'");
+    try {
+      await expect(reviewPendingStudents(db as any, { ids: [id], action: "reject", reason: "test rejection" }, -1)).rejects.toThrow();
+      const [row] = await db.select().from(schema.students).where(eq(schema.students.id, id));
+      expect(row.registrationStatus).toBe("pending");
+      expect(row.studentID).toBe(`reject_${runTag}`);
+    } finally { await pool.query("DROP TRIGGER fail_bulk_audit"); }
+    const raced = await Promise.all([
+      reviewPendingStudents(db as any, { ids: [id], action: "reject", reason: "test rejection" }, -1),
+      reviewPendingStudents(db as any, { ids: [id], action: "approve" }, -1),
+    ]);
+    expect(raced.reduce((sum, r) => sum + r.changedIds.length, 0)).toBe(1);
+    const [row] = await db.select().from(schema.students).where(eq(schema.students.id, id));
+    if (row.registrationStatus === "rejected") {
+      expect(row.studentID).toBeNull(); expect(row.archivedStudentID).toBe(`reject_${runTag}`);
+      expect(row.email).toBeNull(); expect(row.archivedEmail).toBe(`reject_${runTag}@example.invalid`);
+    }
+    const [logs] = await pool.query("SELECT COUNT(*) AS n FROM audit_log WHERE entityType = 'student' AND entityId = ?", [String(id)]) as any;
+    expect(Number(logs[0].n)).toBe(1);
+  });
 
   it("1) يطبّق drizzle-kit push بنجاح على قاعدة MySQL فاضية وينشئ كامل جداول schema.ts الـ 31 (شاملة colleges وapp_settings وtakedown_requests وaudit_log وprofessor_subjects وfile_downloads وfile_views وfile_reviews)", () => {
     const lowerTables = pushedTables.map((t) => t.toLowerCase());
@@ -1336,13 +1371,13 @@ describe.skipIf(!canRunRealMysql)("Real MySQL / TiDB Integration Tests (drizzle-
       expect(run1.skippedOptional).toEqual([
         "0011_multi_college_contract_optional.sql",
       ]);
-      expect(run1.appliedNow.length).toBe(10);
+      expect(run1.appliedNow.length).toBe(11);
 
       const run2 = await applyPendingMigrations({
         connection: conn,
         logger: { log: () => {} },
       });
-      expect(run2.alreadyApplied.length).toBe(10);
+      expect(run2.alreadyApplied.length).toBe(11);
       expect(run2.appliedNow.length).toBe(0);
       const [systemUploader] = await db.select().from(schema.students).where(eq(schema.students.id, -1));
       expect(systemUploader.isAccountLocked).toBe(true);

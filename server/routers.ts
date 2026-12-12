@@ -1,3 +1,5 @@
+import { TERMS_VERSION, termsAcceptanceSchema } from "../shared/launchPolicy";
+import { launchRouter } from "./routers/launchRouter";
 console.log("🛣️ [Startup] Routers Module Loading...");
 import { fileTypeFromBuffer } from "file-type";
 import { statsRouter } from "./statsRouter";
@@ -286,6 +288,7 @@ async function executeStudentRegistration(input: {
     "student",
     input.email ? sanitize(input.email) : null,
     {
+      termsAcceptedAt: new Date(), termsVersion: TERMS_VERSION,
       teacherUsername: null,
       mustChangePassword: false,
       registrationStatus: "pending",
@@ -441,6 +444,7 @@ export const authRouter = router({
     .input(
       z
         .object({
+          termsAccepted: termsAcceptanceSchema,
           studentID: studentIdSchema,
           fullName: z.string().trim().min(1, "يرجى إدخال الاسم الكامل"),
           email: optionalEmailSchema,
@@ -468,6 +472,7 @@ export const authRouter = router({
     .input(
       z
         .object({
+          termsAccepted: termsAcceptanceSchema,
           studentID: studentIdSchema,
           fullName: z.string().trim().min(1, "يرجى إدخال الاسم الكامل"),
           email: optionalEmailSchema,
@@ -494,6 +499,7 @@ export const authRouter = router({
     .input(
       z
         .object({
+          termsAccepted: termsAcceptanceSchema,
           inviteCode: inviteCodeInputSchema,
           teacherUsername: teacherUsernameSchema,
           fullName: z.string().trim().min(2, "يرجى إدخال الاسم الكامل"),
@@ -540,6 +546,7 @@ export const authRouter = router({
         const passwordHash = await hashPassword(input.password);
         try {
           await createAccount({
+            termsAcceptedAt: new Date(), termsVersion: TERMS_VERSION,
             studentID: null,
             teacherUsername: input.teacherUsername,
             googleId: null,
@@ -1066,6 +1073,7 @@ export const authRouter = router({
     .input(
       z
         .object({
+          termsAccepted: termsAcceptanceSchema,
           ticket: z.string().min(1),
           studentID: studentIdSchema,
           fullName: z.string().trim().min(1, "يرجى إدخال الاسم الكامل"),
@@ -1107,6 +1115,7 @@ export const authRouter = router({
           "student",
           sanitize(identity.email),
           {
+            termsAcceptedAt: new Date(), termsVersion: TERMS_VERSION,
             googleId: identity.sub,
             teacherUsername: null,
             mustChangePassword: false,
@@ -1425,6 +1434,7 @@ import {
   resolveUploadReviewStatus,
 } from "../shared/examPolicy";
 export const appRouter = router({
+  launch: launchRouter,
   system: systemRouter,
   auth: authRouter,
   settings: settingsRouter,

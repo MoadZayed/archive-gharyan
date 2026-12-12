@@ -1,9 +1,10 @@
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { motion } from "framer-motion";
 import { ChevronRight, ShieldCheck, Database, Cpu, Cookie, UserCheck, Mail, FileWarning } from "lucide-react";
+import SupportLink from "@/components/SupportLink";
 import Logo from "@/components/Logo";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 
@@ -28,7 +29,7 @@ export default function PrivacyPolicy() {
         animate={{ opacity: 1, y: 0 }}
         className="max-w-4xl mx-auto relative z-10"
       >
-        <div className="flex justify-between items-center mb-12">
+        <div className="flex flex-wrap gap-4 justify-between items-center mb-8">
           <Logo />
           <Button 
             variant="outline" 
@@ -42,19 +43,19 @@ export default function PrivacyPolicy() {
         </div>
 
         <Card className="backdrop-blur-3xl border shadow-2xl rounded-[3rem] overflow-hidden" style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}>
-          <CardHeader className="p-10 text-center" style={{ backgroundColor: 'rgba(66,109,114,0.05)' }}>
+          <CardHeader className="p-5 sm:p-10 text-center" style={{ backgroundColor: 'rgba(66,109,114,0.05)' }}>
             <div className="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center mb-6 shadow-[0_10px_30px_rgba(66,109,114,0.3)]" style={{ background: 'var(--button-gradient)', color: 'white' }}>
               <ShieldCheck size={32} />
             </div>
-            <CardTitle className="text-4xl font-black" style={{ color: 'var(--text-primary)' }}>
+            <h1 className="text-3xl sm:text-4xl font-black" style={{ color: 'var(--text-primary)' }}>
               سياسة الخصوصية
-            </CardTitle>
+            </h1>
             <p className="mt-4 font-bold text-lg" style={{ color: 'var(--accent-primary)' }}>
               منصة الأرشيف الأكاديمي - كلية تقنية المعلومات غريان
             </p>
           </CardHeader>
 
-          <CardContent className="p-10 md:p-16 space-y-12">
+          <CardContent className="p-5 sm:p-10 md:p-16 space-y-12">
             <section className="space-y-4">
               <div className="flex items-center gap-3 mb-2">
                 <UserCheck style={{ color: 'var(--accent-primary)' }} />
@@ -89,7 +90,7 @@ export default function PrivacyPolicy() {
                   يتم تحليل الملفات المرفوعة ومعالجة الصور بواسطة <strong>AI</strong> لتسهيل الأرشفة التلقائية واستخراج البيانات الوصفية. 
                   <br />
                   <span className="text-sm mt-2 block italic opacity-80">
-                    "لا يتم تخزين ملفاتك في أي خادم خارجي للذكاء الاصطناعي بشكل دائم؛ المعالجة تتم لحظياً لغرض الفهرسة فقط."
+                    عند تفعيل خدمة التحليل قد يُرسل محتوى الملف إلى مزوّد الخدمة الخارجي. لا ترفع معلومات شخصية حساسة أو محتوى لا تملك إذناً بمشاركته.
                   </span>
                 </p>
               </div>
@@ -115,7 +116,7 @@ export default function PrivacyPolicy() {
                 <h3 className="text-xl font-black" style={{ color: 'var(--text-primary)' }}>حماية البيانات وحقوقك</h3>
               </div>
               <p className="leading-relaxed font-bold" style={{ color: 'var(--text-muted)' }}>
-                أنت تملك ملفاتك ومساهماتك بالكامل. تمنحك المنصة الصلاحية الكاملة لإدارة محتواك أو حذفه في أي وقت. يتم تشفير كافة البيانات المخزنة لضمان عدم الوصول غير المصرح به.
+                نستخدم صلاحيات الوصول وتجزئة كلمات المرور لحماية الحسابات. يمكنك التواصل مع الإدارة لطلب تصحيح بياناتك أو حذفها. تخضع إزالة المساهمات للمراجعة وحقوق أصحاب المحتوى، وقد تُحفظ سجلات الإدارة اللازمة لتتبع الإجراءات.
               </p>
             </section>
 
@@ -152,13 +153,14 @@ export default function PrivacyPolicy() {
                 <br />
                 (كلية تقنية المعلومات - غريان)
               </p>
+              <SupportLink />
             </div>
           </CardContent>
         </Card>
 
         <div className="mt-12 text-center">
            <p className="text-[10px] font-black uppercase tracking-[0.2em]" style={{ color: 'var(--text-muted)' }}>
-             GITA Platform • 2026 • Enterprise Security Standards
+             GITA • 2026
            </p>
         </div>
       </motion.div>

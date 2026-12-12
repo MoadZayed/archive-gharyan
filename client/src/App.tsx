@@ -44,6 +44,8 @@ const Admin = lazy(() => import("./pages/Admin"));
 const AdminLogin = lazy(() => import("./pages/AdminLogin"));
 const Onboarding = lazy(() => import("./pages/Onboarding"));
 const Leaderboard = lazy(() => import("./pages/Leaderboard"));
+const Terms = lazy(() => import("./pages/Terms"));
+const Contact = lazy(() => import("./pages/Contact"));
 const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy"));
 const Takedown = lazy(() => import("./pages/Takedown"));
 const Courses = lazy(() => import("./pages/Courses"));
@@ -102,6 +104,8 @@ function Router() {
             <Route path="/change-password" component={ChangePassword} />
             <Route path="/register" component={Register} />
             <Route path="/privacy" component={PrivacyPolicy} />
+            <Route path="/terms" component={Terms} />
+            <Route path="/contact" component={Contact} />
             <Route path="/takedown" component={Takedown} />
 
             <Route path="/onboarding">

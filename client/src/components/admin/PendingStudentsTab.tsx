@@ -2,123 +2,96 @@ import { useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
-import { Loader2, Check, X, ShieldAlert } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import { Skeleton } from "@/components/ui/skeleton";
 
-export default function PendingStudentsTab({ focusedStudentId }: { focusedStudentId?: number }) {
-  const { data: students, isLoading, refetch } = trpc.admin.getPendingStudents.useQuery();
-  const [rejectModalOpen, setRejectModalOpen] = useState(false);
-  const [selectedStudent, setSelectedStudent] = useState<number | null>(null);
-  const [rejectReason, setRejectReason] = useState("");
-
-  const approveMutation = trpc.admin.approveStudent.useMutation({
-    onSuccess: () => {
-      toast.success("تم قبول الطالب بنجاح ✓");
-      refetch();
-    },
-    onError: () => toast.error("حدث خطأ، يرجى المحاولة مرة أخرى")
-  });
-
-  const rejectMutation = trpc.admin.rejectStudent.useMutation({
-    onSuccess: () => {
-      toast.success("تم رفض طلب التسجيل");
-      setRejectModalOpen(false);
-      setRejectReason("");
-      setSelectedStudent(null);
-      refetch();
-    },
-    onError: () => toast.error("حدث خطأ، يرجى المحاولة مرة أخرى")
-  });
-
-  const handleReject = () => {
-    if (rejectReason.trim().length < 10) {
-      toast.error("يجب أن يكون سبب الرفض 10 أحرف على الأقل");
-      return;
-    }
-    if (selectedStudent) {
-      rejectMutation.mutate({ userId: selectedStudent, reason: rejectReason });
-    }
+export default function PendingStudentsTab({ focusedStudentId, allowBulk = false }: { focusedStudentId?: number; allowBulk?: boolean }) {
+  const utils = trpc.useUtils();
+  const query = trpc.admin.getPendingStudents.useQuery();
+  const [search, setSearch] = useState("");
+  const [age, setAge] = useState("all");
+  const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [decision, setDecision] = useState<{ ids: number[]; action: "approve" | "reject" } | null>(null);
+  const [reason, setReason] = useState("");
+  const [summary, setSummary] = useState("");
+  const bulk = trpc.launch.reviewStudents.useMutation({ retry: false });
+  const approve = trpc.admin.approveStudent.useMutation();
+  const reject = trpc.admin.rejectStudent.useMutation();
+  const busy = bulk.isPending || approve.isPending || reject.isPending;
+  const students = query.data ?? [];
+  const needle = search.trim().toLocaleLowerCase();
+  const filtered = students.filter(student =>
+    (!needle || student.fullName.toLocaleLowerCase().includes(needle) || student.studentID?.includes(needle)) &&
+    (age === "all" || Date.now() - new Date(student.createdAt).getTime() <= Number(age) * 86400000));
+  const lastPage = Math.max(0, Math.ceil(filtered.length / 50) - 1);
+  const currentPage = Math.min(page, lastPage);
+  const visible = filtered.slice(currentPage * 50, currentPage * 50 + 50);
+  const choose = (id: number, checked: boolean) => setSelected(previous =>
+    checked ? [...new Set([...previous, id])].slice(0, 600) : previous.filter(value => value !== id));
+  const confirm = async () => {
+    if (!decision || busy) return;
+    if (decision.action === "reject" && reason.trim().length < 3) { toast.error("اكتب سبب الرفض، ثلاثة أحرف على الأقل"); return; }
+    try {
+      if (allowBulk) {
+        const result = await bulk.mutateAsync({ ...decision, reason: decision.action === "reject" ? reason.trim() : undefined });
+        setSummary(`تمت معالجة ${result.changedIds.length} طلب. ${result.skipped} طلب سبق معالجته أو لم يعد متاحاً.`);
+      } else {
+        if (decision.action === "approve") await approve.mutateAsync({ userId: decision.ids[0] });
+        else await reject.mutateAsync({ userId: decision.ids[0], reason: reason.trim() });
+        setSummary("تمت معالجة الطلب.");
+      }
+      setSelected(previous => previous.filter(id => !decision.ids.includes(id)));
+      setDecision(null); setReason("");
+      await utils.admin.invalidate();
+    } catch (error) { toast.error(error instanceof Error ? error.message : "تعذّرت المعالجة. أعد المحاولة."); }
   };
-
-  if (isLoading) {
-    return (
-      <div className="space-y-4">
-        {[1, 2, 3].map(i => <Skeleton key={i} className="h-20 w-full rounded-2xl bg-muted/50" />)}
-      </div>
-    );
-  }
-
-  if (!students || students.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center p-12 text-center border-dashed border-2 rounded-3xl opacity-70">
-        <ShieldAlert size={64} className="mb-4 text-muted-foreground" />
-        <h3 className="text-xl font-bold text-muted-foreground">لا توجد طلبات تسجيل معلقة في الوقت الحالي</h3>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4">
-      {students.map((student) => (
-        <Card
-          key={student.id}
-          className={`p-4 flex flex-col md:flex-row items-center justify-between gap-4 rounded-2xl transition-all duration-1000 ${focusedStudentId === student.id ? 'ring-4 ring-primary shadow-[0_0_20px_rgba(66,109,114,0.5)] scale-[1.02]' : ''}`}
-          style={{ backgroundColor: 'var(--bg-cards)', borderColor: 'var(--border-pink)' }}
-        >
-          <div className="flex-1 text-right w-full">
-            <h3 className="font-bold text-lg">{student.fullName}</h3>
-            <div className="text-sm text-muted-foreground flex gap-4 flex-wrap mt-1">
-              {student.studentID && <span>رقم القيد: {student.studentID}</span>}
-              <span>تاريخ الطلب: {new Date(student.createdAt).toLocaleDateString('ar-LY')}</span>
-            </div>
-          </div>
-          
-          <div className="flex items-center gap-2 w-full md:w-auto">
-            <Button
-              disabled={approveMutation.isPending}
-              onClick={() => approveMutation.mutate({ userId: student.id })}
-              className="flex-1 md:flex-none bg-green-600 hover:bg-green-700 text-white rounded-xl h-10"
-            >
-              {approveMutation.isPending && approveMutation.variables?.userId === student.id ? <Loader2 className="animate-spin ml-2 h-4 w-4" /> : <Check className="ml-2 h-4 w-4" />}
-              قبول
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={() => { setSelectedStudent(student.id); setRejectModalOpen(true); }}
-              className="flex-1 md:flex-none rounded-xl h-10"
-            >
-              <X className="ml-2 h-4 w-4" />
-              رفض
-            </Button>
-          </div>
-        </Card>
-      ))}
-
-      <Dialog open={rejectModalOpen} onOpenChange={setRejectModalOpen}>
-        <DialogContent dir="rtl" className="max-w-md rounded-[2rem]">
-          <DialogHeader>
-            <DialogTitle>رفض طلب التسجيل</DialogTitle>
-          </DialogHeader>
-          <div className="py-4">
-            <Textarea 
-              placeholder="اكتب سبب الرفض هنا..." 
-              value={rejectReason}
-              onChange={e => setRejectReason(e.target.value)}
-              className="min-h-[120px] rounded-xl border outline-none"
-              style={{ backgroundColor: 'var(--glass-white)', borderColor: 'var(--border-pink)', color: 'var(--text-primary)' }}
-            />
-          </div>
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button variant="outline" onClick={() => setRejectModalOpen(false)} className="rounded-xl">إلغاء</Button>
-            <Button variant="destructive" onClick={handleReject} disabled={rejectMutation.isPending} className="rounded-xl">
-              {rejectMutation.isPending ? <Loader2 className="animate-spin ml-2 h-4 w-4" /> : 'تأكيد الرفض'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+  if (query.isLoading) return <p role="status" className="p-6">جاري تحميل طلبات التسجيل…</p>;
+  if (query.isError) return <div role="alert"><p>تعذّر تحميل طلبات التسجيل.</p><Button onClick={() => query.refetch()}>إعادة المحاولة</Button></div>;
+  return <section className="space-y-4" dir="rtl" aria-label="طلبات تسجيل الطلاب">
+    <h2 className="text-xl font-bold">طلبات التسجيل المعلّقة ({students.length})</h2>
+    <div className="flex flex-col sm:flex-row gap-3">
+      <Input aria-label="البحث باسم الطالب أو رقم القيد" placeholder="ابحث بالاسم أو رقم القيد" value={search} onChange={e => { setSearch(e.target.value); setPage(0); setSelected([]); }} className="min-h-12" />
+      <select aria-label="تصفية حسب تاريخ التسجيل" value={age} onChange={e => { setAge(e.target.value); setPage(0); setSelected([]); }} className="min-h-12 rounded-xl border bg-background text-foreground px-3">
+        <option value="all">كل التواريخ</option><option value="1">آخر 24 ساعة</option><option value="7">آخر أسبوع</option>
+      </select>
     </div>
-  );
+    {allowBulk && <div className="flex flex-wrap items-center gap-3 rounded-xl border p-3 bg-card">
+      <label className="min-h-12 flex items-center gap-2"><input type="checkbox" disabled={busy || !visible.length}
+        checked={visible.length > 0 && visible.every(s => selected.includes(s.id))}
+        onChange={e => setSelected(previous => e.target.checked ? [...new Set([...previous, ...visible.map(s => s.id)])].slice(0, 600) : previous.filter(id => !visible.some(s => s.id === id)))} /> تحديد الصفحة</label>
+      <Button variant="outline" className="min-h-12" disabled={busy || !filtered.length} onClick={() => setSelected(filtered.slice(0, 600).map(s => s.id))}>تحديد النتائج (حتى 600)</Button>
+      <Button variant="outline" className="min-h-12" disabled={busy || !selected.length} onClick={() => setSelected([])}>إلغاء التحديد</Button>
+      <span aria-live="polite">المحدد {selected.length}</span>
+      <Button className="min-h-12" disabled={busy || !selected.length} onClick={() => setDecision({ ids: selected, action: "approve" })}>اعتماد المحدد</Button>
+      <Button variant="destructive" className="min-h-12" disabled={busy || !selected.length} onClick={() => { setReason(""); setDecision({ ids: selected, action: "reject" }); }}>رفض المحدد</Button>
+    </div>}
+    {summary && <p role="status" className="rounded-xl border p-3">{summary}</p>}
+    {!visible.length && <p className="p-6 text-muted-foreground">لا توجد طلبات مطابقة.</p>}
+    {visible.map(student => <Card key={student.id} className={`p-4 flex flex-col sm:flex-row gap-4 sm:items-center ${focusedStudentId === student.id ? "ring-2 ring-primary" : ""}`}>
+      {allowBulk && <label className="flex min-h-12 items-center gap-2 shrink-0"><input type="checkbox" checked={selected.includes(student.id)}
+        disabled={busy || (!selected.includes(student.id) && selected.length >= 600)}
+        onChange={e => choose(student.id, e.target.checked)} aria-label={`تحديد ${student.fullName}`} /><span className="sm:sr-only">تحديد الطالب</span></label>}
+      <div className="flex-1 min-w-0"><h3 className="font-bold break-words">{student.fullName}</h3>
+        <p className="text-sm text-muted-foreground">{student.studentID && `رقم القيد: ${student.studentID} · `}{new Date(student.createdAt).toLocaleDateString("ar-LY")}</p></div>
+      <div className="flex gap-2"><Button className="min-h-12 flex-1" disabled={busy} onClick={() => setDecision({ ids: [student.id], action: "approve" })}>قبول</Button>
+        <Button variant="destructive" className="min-h-12 flex-1" disabled={busy} onClick={() => { setReason(""); setDecision({ ids: [student.id], action: "reject" }); }}>رفض</Button></div>
+    </Card>)}
+    {filtered.length > 50 && <nav aria-label="صفحات الطلبات" className="flex items-center justify-between gap-2">
+      <Button variant="outline" className="min-h-12" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>السابق</Button>
+      <span>{currentPage + 1} / {lastPage + 1}</span>
+      <Button variant="outline" className="min-h-12" disabled={currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}>التالي</Button>
+    </nav>}
+    <Dialog open={Boolean(decision)} onOpenChange={open => { if (!open && !busy) setDecision(null); }}>
+      <DialogContent dir="rtl" className="max-w-md">
+        <DialogHeader><DialogTitle>{decision?.action === "reject" ? "رفض" : "اعتماد"} {decision?.ids.length} طلب تسجيل</DialogTitle></DialogHeader>
+        <p className="text-sm">{decision?.action === "reject" ? "سيُرفض تسجيل الطلاب المحددين ويُحرّر رقم القيد والبريد لإعادة التسجيل." : "سيتمكن الطلاب المحددون من الرفع والتفاعل بعد الاعتماد."}</p>
+        {decision?.action === "reject" && <div><label htmlFor="rejection-reason">سبب الرفض</label><Textarea id="rejection-reason" value={reason} onChange={e => setReason(e.target.value)} maxLength={500} disabled={busy} /></div>}
+        <DialogFooter className="gap-2"><Button variant="outline" className="min-h-12" disabled={busy} onClick={() => setDecision(null)}>إلغاء</Button>
+          <Button variant={decision?.action === "reject" ? "destructive" : "default"} className="min-h-12" disabled={busy || (decision?.action === "reject" && reason.trim().length < 3)} onClick={confirm}>{busy ? "جاري المعالجة…" : "تأكيد"}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </section>;
 }

@@ -1,3 +1,4 @@
+import TermsConsent from "@/components/TermsConsent";
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
@@ -46,6 +47,7 @@ export default function Register() {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
@@ -116,6 +118,7 @@ export default function Register() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!termsAccepted) { toast.error("يلزم قبول شروط الاستخدام"); return; }
 
     const parsedEmail = optionalEmailSchema.safeParse(email);
     if (!parsedEmail.success) {
@@ -135,6 +138,7 @@ export default function Register() {
         return;
       }
       registerStudentMutation.mutate({
+        termsAccepted: true,
         studentID: parsedId.data,
         fullName: fullName.trim(),
         email: parsedEmail.data,
@@ -159,6 +163,7 @@ export default function Register() {
         return;
       }
       registerProfessorMutation.mutate({
+        termsAccepted: true,
         inviteCode: parsedInvite.data,
         teacherUsername: parsedTeacher.data,
         fullName: fullName.trim(),
@@ -347,10 +352,11 @@ export default function Register() {
               />
             </div>
           </div>
+          <div className="md:col-span-2"><TermsConsent checked={termsAccepted} onChange={setTermsAccepted} /></div>
 
           <button
             type="submit"
-            disabled={isPending}
+            disabled={isPending || !termsAccepted}
             className="md:col-span-2 w-full min-h-[52px] min-touch-target mt-2 rounded-xl font-semibold text-primary-foreground bg-primary hover:bg-primary/90 disabled:opacity-50"
           >
             {isPending ? (

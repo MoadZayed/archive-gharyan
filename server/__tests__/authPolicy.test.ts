@@ -86,6 +86,23 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
     return { status: res.status, body };
   }
 
+  it("requires explicit terms acceptance on every registration route", async () => {
+    for (const route of ["auth.register", "auth.registerStudent", "auth.registerProfessor", "auth.registerStudentWithGoogle"]) {
+      for (const consent of [undefined, false]) {
+        const result = await trpcPost(route, { termsAccepted: consent, fullName: "Consent Test", studentID: "665544", password: "ConsentTest123!" });
+        expect(result.status).toBe(400);
+        expect(JSON.stringify(result.body)).toContain("termsAccepted");
+      }
+    }
+  });
+
+  it("denies bulk review and contact changes without admin credentials", async () => {
+    for (const route of ["launch.reviewStudents", "launch.setSupport"]) {
+      const result = await trpcPost(route, { ids: [1], action: "approve", contact: "" });
+      expect(result.status).toBe(401);
+    }
+  });
+
   beforeAll(async () => {
     // Wire atomic in-memory relational mock into mysql2/promise before loading routers
     const mysql = await import("mysql2/promise");
@@ -526,6 +543,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
   it("1 & 3) يقبل رقم قيد من 8 أرقام (شاملاً الأصفار في البداية والأرقام العربية) ويمكّن الطالب من الدخول بكلمة المرور", async () => {
     // Register with leading zero using Arabic-Indic numerals "٠١٢٣٤٥٦٧" -> stored strictly as "01234567"
     const regRes = await trpcPost("auth.registerStudent", {
+      termsAccepted: true,
       studentID: "٠١٢٣٤٥٦٧",
       fullName: "طالب بصفر في البداية",
       email: "leading.zero@gu.edu.ly",
@@ -538,6 +556,8 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
     expect(saved?.studentID).toBe("01234567");
     expect(saved?.role).toBe("student");
     expect(saved?.registrationStatus).toBe("pending");
+    expect(saved?.termsVersion).toBe("2026-12-11");
+    expect(saved?.termsAcceptedAt).toBeTruthy();
 
     // Login using 8-digit studentID + password
     const loginRes = await trpcPost("auth.loginStudent", {
@@ -562,6 +582,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
     for (const badId of invalidIds) {
       resetAuthRateLimitBuckets();
       const rReg = await trpcPost("auth.registerStudent", {
+      termsAccepted: true,
         studentID: badId,
         fullName: "طالب غير صالح",
         email: `bad.${Math.random().toString(36).slice(2, 7)}@gu.edu.ly`,
@@ -759,6 +780,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
 
     // Test 6: Register professor WITHOUT email using code[0] + non-8-digit teacherUsername + password
     const profRegRes = await trpcPost("auth.registerProfessor", {
+      termsAccepted: true,
       inviteCode: codes[0],
       teacherUsername: "dr.sara_it",
       fullName: "د. سارة الغرياني",
@@ -782,6 +804,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
 
     // Test 7: Reject missing code, wrong code, already-used code, revoked code, and expired code
     const noCodeRes = await trpcPost("auth.registerProfessor", {
+      termsAccepted: true,
       teacherUsername: "dr.nocode",
       fullName: "د. بلا كود",
       password: "ProfPassword2026",
@@ -789,6 +812,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
     expect(noCodeRes.status).toBe(400);
 
     const wrongCodeRes = await trpcPost("auth.registerProfessor", {
+      termsAccepted: true,
       inviteCode: "PROF-WRONG-WRONG-WRONG-WRONG",
       teacherUsername: "dr.wrong",
       fullName: "د. كود خاطئ",
@@ -797,6 +821,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
     expect(wrongCodeRes.status).toBe(403);
 
     const usedCodeRes = await trpcPost("auth.registerProfessor", {
+      termsAccepted: true,
       inviteCode: codes[0],
       teacherUsername: "dr.reuse",
       fullName: "د. إعادة استعمال",
@@ -814,6 +839,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
     );
     expect(revRes.status).toBe(200);
     const revokedUseRes = await trpcPost("auth.registerProfessor", {
+      termsAccepted: true,
       inviteCode: codes[1],
       teacherUsername: "dr.revoked",
       fullName: "د. كود ملغى",
@@ -826,6 +852,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
     const code2Row = invitesTable.find((i) => i.codeHash === code2Hash)!;
     code2Row.expiresAt = new Date(Date.now() - 60_000);
     const expiredUseRes = await trpcPost("auth.registerProfessor", {
+      termsAccepted: true,
       inviteCode: codes[2],
       teacherUsername: "dr.expired",
       fullName: "د. كود منتهي",
@@ -837,12 +864,14 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
     resetAuthRateLimitBuckets();
     const [race1, race2] = await Promise.all([
       trpcPost("auth.registerProfessor", {
+      termsAccepted: true,
         inviteCode: codes[3],
         teacherUsername: "dr.race_one",
         fullName: "د. سباق أول",
         password: "ProfPassword2026",
       }),
       trpcPost("auth.registerProfessor", {
+      termsAccepted: true,
         inviteCode: codes[3],
         teacherUsername: "dr.race_two",
         fullName: "د. سباق ثاني",
@@ -933,6 +962,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
   it("9) يمنع الطالب والأستاذ من ترقية أنفسهم إلى مدير أو تغيير الدور عبر التلاعب بالطلب", async () => {
     // Student trying to pass role: "admin" or role: "professor" to auth.register -> 403
     const escStudentToAdmin = await trpcPost("auth.register", {
+      termsAccepted: true,
       studentID: "22119901",
       fullName: "محاولة تصعيد",
       email: "esc1@gu.edu.ly",
@@ -942,6 +972,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
     expect(escStudentToAdmin.status).toBe(403);
 
     const escStudentToProf = await trpcPost("auth.register", {
+      termsAccepted: true,
       studentID: "22119902",
       fullName: "محاولة تصعيد أستاذ",
       email: "esc2@gu.edu.ly",
@@ -952,6 +983,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
 
     // Professor registration trying to pass role: "admin" -> 403
     const escProfToAdmin = await trpcPost("auth.registerProfessor", {
+      termsAccepted: true,
       inviteCode: "PROF-AAAAA-BBBBB-CCCCC-DDDDD",
       teacherUsername: "dr.hacker",
       fullName: "محاولة تصعيد مدير",
@@ -1230,6 +1262,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
     // Reject common passwords on student registration
     for (const weak of ["12345678", "11111111", "00000000", "password", "PASSWORD"]) {
       const r = await trpcPost("auth.registerStudent", {
+      termsAccepted: true,
         studentID: "20268811",
         fullName: "طالب اختبار كلمة مرور",
         password: weak,
@@ -1240,6 +1273,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
 
     // Reject password equal to studentID (ASCII and Arabic numerals)
     const sameAsId = await trpcPost("auth.registerStudent", {
+      termsAccepted: true,
       studentID: "20268812",
       fullName: "طالب نفس الرقم",
       password: "20268812",
@@ -1248,6 +1282,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
     expect(sameAsId.body?.error?.json?.message).toContain("رقم القيد");
 
     const sameAsIdArabic = await trpcPost("auth.registerStudent", {
+      termsAccepted: true,
       studentID: "20268812",
       fullName: "طالب أرقام عربية",
       password: "٢٠٢٦٨٨١٢",
@@ -1256,6 +1291,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
 
     // Reject password equal to teacherUsername on professor registration
     const sameAsTeacher = await trpcPost("auth.registerProfessor", {
+      termsAccepted: true,
       inviteCode: "PROF-AAAAA-BBBBB-CCCCC-DDDDD",
       teacherUsername: "dr.khalid_cs",
       fullName: "د. خالد",
@@ -1266,6 +1302,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
 
     // Accept simple Arabic/lowercase passphrase WITHOUT uppercase, digits, or special chars
     const simpleValid = await trpcPost("auth.registerStudent", {
+      termsAccepted: true,
       studentID: "20268819",
       fullName: "طالب عبارة بسيطة",
       email: "simple.pass@gu.edu.ly",
@@ -1278,6 +1315,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
   it("13) رفض أو حذف طالب معلّق يحرّر رقم القيد والبريد، والأدمن يصدر كلمة مرور مؤقتة للطلبة مع سجل تدقيق", async () => {
     // 13a. Register a pending student
     const reg1 = await trpcPost("auth.registerStudent", {
+      termsAccepted: true,
       studentID: "20267711",
       fullName: "طالب مرفوض",
       email: "reusable.student@gu.edu.ly",
@@ -1303,6 +1341,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
 
     // 13c. Another student registers with the EXACT SAME studentID & email -> succeeds!
     const reg2 = await trpcPost("auth.registerStudent", {
+      termsAccepted: true,
       studentID: "20267711",
       fullName: "طالب جديد بنفس الرقم",
       email: "reusable.student@gu.edu.ly",
@@ -1815,6 +1854,7 @@ describe("Student & Professor Authentication, Google OIDC, Invite Codes, and Adm
 
     // 1) Use issued[0] to register a professor (now status='used', linked via usedByStudentId)
     const regProf = await trpcPost("auth.registerProfessor", {
+      termsAccepted: true,
       inviteCode: issued[0],
       teacherUsername: "dr.invite_lifecycle",
       fullName: "د. دورة حياة الكود",

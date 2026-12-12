@@ -65,6 +65,8 @@ export const students = mysqlTable('students', {
   passwordHash: varchar('passwordHash', { length: 255 }),
   passwordChangedAt: timestamp("passwordChangedAt", { fsp: 3 }),
   mustChangePassword: boolean("mustChangePassword").default(false).notNull(),
+  termsAcceptedAt: timestamp("termsAcceptedAt"),
+  termsVersion: varchar("termsVersion", { length: 20 }),
   fullName: varchar('fullName', { length: 255 }).notNull(),
   role: mysqlEnum('role', ['student', 'professor', 'moderator', 'admin']).default('student').notNull(),
   isModerator: boolean("isModerator").default(false).notNull(),
@@ -513,6 +515,7 @@ export type InsertAdminAuthState = typeof adminAuthState.$inferInsert;
  * Phase 0: Per-college application & exam upload policy settings (`app_settings`).
  */
 export const appSettings = mysqlTable("app_settings", {
+  supportContact: varchar("supportContact", { length: 500 }),
   id: int("id").autoincrement().primaryKey(),
   collegeId: int("collegeId").default(DEFAULT_COLLEGE_ID).notNull().references(() => colleges.id, { onDelete: "restrict" }),
   currentAcademicYear: varchar("currentAcademicYear", { length: 20 }).default("2025-2026").notNull(),

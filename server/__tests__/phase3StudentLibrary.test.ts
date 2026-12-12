@@ -797,6 +797,7 @@ describe("Phase 3: Student Library (`مكتبتي`), Subject Tabs, Views/Reviews
       "0018_phase3_student_library.sql",
       "0019_invite_codes_hidden_at.sql",
       "0020_system_archive_uploader.sql",
+      "0021_launch_terms_support.sql",
     ]);
 
     // Production guard blocks running on DATABASE_URL without --confirm-production (and never leaks password!)

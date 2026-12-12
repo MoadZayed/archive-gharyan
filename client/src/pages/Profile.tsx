@@ -1,3 +1,4 @@
+import SupportLink from "@/components/SupportLink";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -83,6 +84,7 @@ export default function Profile() {
       />
 
       <Navbar />
+      <div className="max-w-6xl mx-auto px-4"><SupportLink /></div>
 
       <div className="w-full px-4 md:px-12 lg:px-20 mx-auto pb-12 relative z-10" style={{ paddingTop: 'calc(100px + var(--sat))' }}>
 
