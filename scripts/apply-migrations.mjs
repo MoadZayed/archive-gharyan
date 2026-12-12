@@ -147,6 +147,22 @@ export function normalizeStatementForMysqlAndTidb(stmt) {
   return stmt.replace(/\bADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\b/gi, "ADD COLUMN");
 }
 
+async function launchColumnExists(connection, statement) {
+  const match = statement.match(/^ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)\s+(TIMESTAMP|VARCHAR\((\d+)\))\s+NULL$/i);
+  if (!match) throw new Error("Expected one nullable column in launch migration");
+  const [rows] = await connection.query(
+    "SELECT DATA_TYPE AS type, CHARACTER_MAXIMUM_LENGTH AS length, IS_NULLABLE AS nullable FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?",
+    [match[1], match[2]]
+  );
+  const [existing] = rows;
+  if (!existing) return false;
+  const expectedType = match[4] ? "varchar" : "timestamp";
+  if (existing.type.toLowerCase() !== expectedType || existing.nullable !== "YES" || (match[4] && Number(existing.length) !== Number(match[4]))) {
+    throw new Error(`Unexpected definition for ${match[1]}.${match[2]}`);
+  }
+  return true;
+}
+
 function isBenignAlreadyExistsDdlError(stmt, err) {
   const errno = Number(err?.errno || 0);
   const code = String(err?.code || "");
@@ -324,6 +340,10 @@ export async function applyPendingMigrations({
     for (let idx = 0; idx < statements.length; idx++) {
       const normalizedStmt = normalizeStatementForMysqlAndTidb(statements[idx]);
       try {
+        if (migration.name === "0021_launch_terms_support.sql" && await launchColumnExists(connection, statements[idx])) {
+          logger.log(`   ℹ️ [${migration.name} #${idx + 1}] Column already present; skipping ADD.`);
+          continue;
+        }
         // Legacy 0010 contains backfills. Preserve existing rows under the launch policy.
         const backfill = normalizedStmt.match(/^UPDATE\s+(`\w+`)\s+SET\s+`collegeId`\s*=\s*1\s+WHERE\s+([\s\S]+)$/i);
         if (backfill) {
@@ -335,7 +355,8 @@ export async function applyPendingMigrations({
         }
         await connection.query(normalizedStmt);
       } catch (err) {
-        if (isBenignAlreadyExistsDdlError(normalizedStmt, err)) {
+        if (isBenignAlreadyExistsDdlError(normalizedStmt, err) &&
+          (migration.name !== "0021_launch_terms_support.sql" || await launchColumnExists(connection, statements[idx]))) {
           logger.log(
             `   ℹ️ [${migration.name} #${idx + 1}] Already exists in schema; continuing.`
           );
@@ -373,10 +394,12 @@ export async function applyPendingMigrations({
 }
 
 function parseCliArgs(argv) {
+  const expected = argv.find(arg => arg.startsWith("--expect-pending="));
   return {
     dryRun: argv.includes("--dry-run"),
     staging: argv.includes("--staging"),
     confirmProduction: argv.includes("--confirm-production"),
+    expectPending: expected?.slice("--expect-pending=".length).split(","),
   };
 }
 
@@ -393,6 +416,12 @@ async function runCli() {
   });
 
   try {
+    if (args.expectPending && !args.dryRun) {
+      const inspection = await applyPendingMigrations({ connection: conn, dryRun: true });
+      if (inspection.pending.join(",") !== args.expectPending.join(",")) {
+        throw new Error("Pending migration list differs from the reviewed list");
+      }
+    }
     const result = await applyPendingMigrations({
       connection: conn,
       dryRun: args.dryRun,
@@ -405,6 +434,7 @@ async function runCli() {
       for (const name of result.pending) {
         console.log(`   • Pending: ${name}`);
       }
+      for (const name of result.alreadyApplied) console.log(`   • Recorded: ${name}`);
     } else {
       console.log(
         `🎉 Migrations complete on ${target.mode} (${target.dbName}): newly applied ${result.appliedNow.length}, previously applied ${result.alreadyApplied.length}, skipped optional: ${result.skippedOptional.join(",") || "none"}`
@@ -421,7 +451,8 @@ const isDirectExecution =
 
 if (isDirectExecution) {
   runCli().catch((err) => {
-    console.error(`❌ [db:migrate] ${err?.message || err}`);
+    // Driver messages can contain connection identities or SQL data. Never print them.
+    console.error(`❌ [db:migrate] Failed${err?.failedMigration ? ` at ${err.failedMigration} statement #${err.failedStatementIndex}` : ""}; code=${/^[A-Z0-9_]+$/.test(err?.code || "") ? err.code : "MIGRATION_CHECK_FAILED"}`);
     process.exit(1);
   });
 }

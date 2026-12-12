@@ -1364,6 +1364,8 @@ describe.skipIf(!canRunRealMysql)("Real MySQL / TiDB Integration Tests (drizzle-
     // Verify `applyPendingMigrations` runs 0010 + 0012..0019 (skipping 0011) cleanly on real MySQL 8 and is idempotent on re-run
     const conn = await pool.getConnection();
     try {
+      // Only on the disposable local schema, simulate a partially upgraded dev database.
+      if (tempDataDir) await conn.query("ALTER TABLE app_settings DROP COLUMN supportContact");
       const run1 = await applyPendingMigrations({
         connection: conn,
         logger: { log: () => {} },
@@ -1379,6 +1381,8 @@ describe.skipIf(!canRunRealMysql)("Real MySQL / TiDB Integration Tests (drizzle-
       });
       expect(run2.alreadyApplied.length).toBe(11);
       expect(run2.appliedNow.length).toBe(0);
+      const [settings] = await db.select({ contact: schema.appSettings.supportContact }).from(schema.appSettings).limit(1);
+      expect(settings.contact).toBeNull();
       const [systemUploader] = await db.select().from(schema.students).where(eq(schema.students.id, -1));
       expect(systemUploader.isAccountLocked).toBe(true);
       expect(systemUploader.passwordHash).toBeNull();
