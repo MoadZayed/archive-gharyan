@@ -1,3 +1,4 @@
+import { BRAND } from "@shared/brand";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -51,7 +52,7 @@ export default function PrivacyPolicy() {
               سياسة الخصوصية
             </h1>
             <p className="mt-4 font-bold text-lg" style={{ color: 'var(--accent-primary)' }}>
-              منصة الأرشيف الأكاديمي - كلية تقنية المعلومات غريان
+              {BRAND.nameAr} — كلية تقنية المعلومات غريان
             </p>
           </CardHeader>
 
@@ -74,7 +75,7 @@ export default function PrivacyPolicy() {
                 <h3 className="text-xl font-black" style={{ color: 'var(--text-primary)' }}>جمع المعلومات</h3>
               </div>
               <p className="leading-relaxed font-bold" style={{ color: 'var(--text-muted)' }}>
-                نحن نجمع فقط المعلومات الضرورية للأغراض الأكاديمية والتنظيمية داخل الكلية، والتي تشمل: (رقم القيد، الاسم الكامل، والبريد الإلكتروني). لا يتم استخدام هذه البيانات لأي أغراض تجارية أو تسويقية.
+                نعالج رقم القيد والاسم والبريد لإدارة الحسابات، ومعلومات الاستخدام اللازمة للمكتبة وسجل الإدارة. عند اختيار الدخول عبر Google، نستعمل معرّف حساب Google والبريد والاسم لربط الحساب. إذا فعّلت الإدارة سجل الطلاب في Google Sheets، تُرسل إليه بيانات التسجيل المخصصة للسجل.
               </p>
             </section>
 
@@ -87,7 +88,7 @@ export default function PrivacyPolicy() {
               </div>
               <div className="p-6 rounded-2xl border" style={{ backgroundColor: 'rgba(66,109,114,0.05)', borderColor: 'var(--border-pink)' }}>
                 <p className="leading-relaxed font-bold" style={{ color: 'var(--text-muted)' }}>
-                  يتم تحليل الملفات المرفوعة ومعالجة الصور بواسطة <strong>AI</strong> لتسهيل الأرشفة التلقائية واستخراج البيانات الوصفية. 
+                  تُحفظ الملفات في مخزن Backblaze B2 الخاص عند ربطه. يمكن استخدام تحليل آلي لاستخراج بيانات الأرشفة، وقد تتم المعالجة قبل اعتماد الملف للنشر.
                   <br />
                   <span className="text-sm mt-2 block italic opacity-80">
                     عند تفعيل خدمة التحليل قد يُرسل محتوى الملف إلى مزوّد الخدمة الخارجي. لا ترفع معلومات شخصية حساسة أو محتوى لا تملك إذناً بمشاركته.
@@ -160,7 +161,7 @@ export default function PrivacyPolicy() {
 
         <div className="mt-12 text-center">
            <p className="text-[10px] font-black uppercase tracking-[0.2em]" style={{ color: 'var(--text-muted)' }}>
-             GITA • 2026
+             {BRAND.nameAr} • 2026
            </p>
         </div>
       </motion.div>

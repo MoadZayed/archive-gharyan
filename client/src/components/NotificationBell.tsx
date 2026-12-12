@@ -1,3 +1,4 @@
+import { BRAND } from "@shared/brand";
 import { Bell } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -88,7 +89,7 @@ export default function NotificationBell() {
         </ScrollArea>
         {notifications && notifications.length > 0 && (
           <div className="p-2 border-t bg-muted/10 text-center">
-            <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">GITA Interaction Hub</p>
+            <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">{BRAND.nameAr}</p>
           </div>
         )}
       </PopoverContent>

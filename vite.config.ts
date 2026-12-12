@@ -1,4 +1,6 @@
-import { defineConfig } from "vite";
+import { frontendCsp } from "./scripts/frontend-csp";
+import { BRAND } from "./shared/brand";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
@@ -9,36 +11,52 @@ import { visualizer } from "rollup-plugin-visualizer";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename).replace(/\\/g, "/");
 
+function frontendHeaders(): Plugin {
+  let policy = "";
+  return {
+    name: "frontend-csp",
+    apply: "build",
+    configResolved(config) {
+      policy = frontendCsp(config.env.VITE_API_URL, config.env.VITE_STORAGE_ORIGIN);
+    },
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "_headers", source: `/*\n  Content-Security-Policy: ${policy}\n` });
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     react(),
+    frontendHeaders(),
+    { name: "platform-brand", transformIndexHtml: (html) => html.replaceAll("__BRAND_NAME__", BRAND.nameAr).replaceAll("__BRAND_DESCRIPTION__", BRAND.description) },
     tailwindcss(),
     visualizer({ filename: "stats.json", template: "raw-data", gzipSize: true, brotliSize: true }),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'logo.png', 'social-preview.png'],
+      includeAssets: ['brand-mark.svg'],
       manifest: {
-        name: 'GITA - IT Archive',
-        short_name: 'GITA',
-        description: 'المنصة الرسمية لطلاب كلية تقنية المعلومات لتبادل الملفات الأكاديمية.',
+        name: BRAND.nameAr,
+        short_name: BRAND.nameAr,
+        description: BRAND.description,
         theme_color: '#1e40af',
         background_color: '#ffffff',
         display: 'standalone',
         icons: [
           {
-            src: 'logo.png',
-            sizes: '192x192',
-            type: 'image/png'
+            src: BRAND.logo,
+            sizes: 'any',
+            type: 'image/svg+xml'
           },
           {
-            src: 'logo.png',
-            sizes: '512x512',
-            type: 'image/png'
+            src: BRAND.logo,
+            sizes: 'any',
+            type: 'image/svg+xml'
           },
           {
-            src: 'logo.png',
-            sizes: '512x512',
-            type: 'image/png',
+            src: BRAND.logo,
+            sizes: 'any',
+            type: 'image/svg+xml',
             purpose: 'any maskable'
           }
         ]

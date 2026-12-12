@@ -1,10 +1,11 @@
+import { BRAND } from "@shared/brand";
 import SupportSettings from "@/components/admin/SupportSettings";
 import { useState, useRef, useEffect, lazy, Suspense } from "react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { buildApiUrl } from "@/lib/apiBase";
+import { downloadArchiveFile } from "@/lib/archiveDownload";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useTranslation } from "react-i18next";
@@ -399,7 +400,7 @@ export default function Admin() {
             </div>
             <div>
               <h1 className="text-xl font-black tracking-tight text-slate-900 dark:text-white">لوحة تحكم الإدارة</h1>
-              <p className="text-[10px] font-black text-primary dark:text-slate-300 uppercase tracking-[0.2em]">Academic Archive CMS</p>
+              <p className="text-[10px] font-black text-primary dark:text-slate-300 uppercase tracking-[0.2em]">{BRAND.nameLatin}</p>
             </div>
           </div>
           <div className="flex items-center gap-3 flex-wrap">
@@ -1135,13 +1136,10 @@ export default function Admin() {
                                     size="sm" 
                                     variant="outline" 
                                     onClick={() => {
-                                      const absoluteUrl = file.fileUrl.startsWith("http")
-                                        ? file.fileUrl
-                                        : buildApiUrl(file.fileUrl);
-                                      window.open(absoluteUrl, "_blank");
+                                      void downloadArchiveFile(file.id, file.fileName);
                                     }} 
                                     className="h-8 border-primary/20 text-primary hover:bg-primary hover:text-white rounded-lg px-3"
-                                    title="معاينة الملف"
+                                    title="تنزيل الملف"
                                   >
                                     <Eye className="h-4 w-4" />
                                   </Button>

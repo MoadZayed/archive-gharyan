@@ -3,7 +3,7 @@ import { useLocation } from "wouter";
 import { useEffect, useMemo, useState, lazy, Suspense } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { trpc } from "@/lib/trpc";
-import { buildApiUrl } from "@/lib/apiBase";
+import { downloadArchiveFile } from "@/lib/archiveDownload";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { toast } from "sonner";
@@ -342,7 +342,7 @@ export default function ModeratorPanel() {
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => window.open(buildApiUrl(`/api/files/download/${file.id}`), "_blank")}
+                              onClick={() => void downloadArchiveFile(file.id, file.fileName)}
                               className="gap-1.5 rounded-xl"
                               aria-label={`تنزيل الملف ${file.fileName}`}
                             >

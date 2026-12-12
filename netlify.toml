@@ -9,6 +9,7 @@
 # Environment Variables (configure in Netlify Dashboard -> Site configuration -> Environment variables):
 # - Production context ONLY:
 #     VITE_API_URL          = https://<YOUR_PRODUCTION_BACKEND_HOST>   (no trailing slash)
+#     VITE_STORAGE_ORIGIN   = exact HTTPS origin of signed B2 file URLs
 #     VITE_GOOGLE_CLIENT_ID = <YOUR_GOOGLE_OAUTH_CLIENT_ID>            (public OAuth client ID only)
 # - Deploy Preview / Branch Deploy context ONLY (isolated staging backend!):
 #     VITE_API_URL          = https://<YOUR_STAGING_BACKEND_HOST>
@@ -59,6 +60,8 @@
     X-Frame-Options = "DENY"
     Referrer-Policy = "strict-origin-when-cross-origin"
     Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+    Strict-Transport-Security = "max-age=31536000"
+    # The Vite build emits Content-Security-Policy into _headers using the configured HTTPS origins.
 
 # Explicit indexing allowlist: ONLY `/` and `/privacy` are indexable
 [[headers]]

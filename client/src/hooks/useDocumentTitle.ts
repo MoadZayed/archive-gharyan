@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { BRAND } from '@shared/brand';
 
 /**
  * Hook to dynamically update the document title.
@@ -7,7 +8,7 @@ import { useEffect } from 'react';
 export const useDocumentTitle = (title: string) => {
   useEffect(() => {
     const originalTitle = document.title;
-    document.title = `${title} | GITA`;
+    document.title = `${title} | ${BRAND.nameAr}`;
 
     return () => {
       document.title = originalTitle;

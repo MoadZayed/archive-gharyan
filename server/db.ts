@@ -1009,12 +1009,12 @@ export async function getAdminStats() {
 
 export async function getPublicPlatformStats() {
   const db = await getDb();
-  if (!db) return { students: 0, files: 0, aiFeatures: 3 };
+  if (!db) throw new Error("Database unavailable");
   const [s, f] = await Promise.all([
-    db.select({ count: sql<number>`count(*)` }).from(students).where(and(isNull(students.deletedAt), gt(students.id, 0))),
-    db.select({ count: sql<number>`count(*)` }).from(academicFiles).where(isNull(academicFiles.deletedAt)),
+    db.select({ count: sql<number>`count(*)` }).from(students).where(and(eq(students.collegeId, DEFAULT_COLLEGE_ID), eq(students.role, "student"), eq(students.isModerator, false), eq(students.registrationStatus, "approved"), eq(students.isAccountLocked, false), isNull(students.deletedAt), gt(students.id, 0))),
+    db.select({ count: sql<number>`count(*)` }).from(academicFiles).where(and(eq(academicFiles.collegeId, DEFAULT_COLLEGE_ID), eq(academicFiles.status, "approved"), eq(academicFiles.isApproved, true), isNull(academicFiles.deletedAt))),
   ]);
-  return { students: Number(s[0].count), files: Number(f[0].count), aiFeatures: 3 };
+  return { students: Number(s[0].count), files: Number(f[0].count) };
 }
 
 export async function getAdvancedSystemStats() {

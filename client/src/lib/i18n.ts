@@ -1,3 +1,4 @@
+import { BRAND } from "@shared/brand";
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import LanguageDetector from 'i18next-browser-languagedetector';
@@ -5,7 +6,7 @@ import LanguageDetector from 'i18next-browser-languagedetector';
 const resources = {
   ar: {
     translation: {
-      "app_name": "GITA - أرشيف تقنية المعلومات غريان",
+      "app_name": BRAND.nameAr,
       "login": "تسجيل الدخول",
       "register": "إنشاء حساب",
       "dont_have_account": "ليس لديك حساب؟",
@@ -58,7 +59,7 @@ const resources = {
   },
   en: {
     translation: {
-      "app_name": "GITA - Gharyan IT Archive",
+      "app_name": BRAND.nameLatin,
       "login": "Login",
       "register": "Register",
       "dont_have_account": "Don't have an account?",

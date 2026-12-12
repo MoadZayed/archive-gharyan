@@ -1,3 +1,4 @@
+import { BRAND } from "@shared/brand";
 import TermsConsent from "@/components/TermsConsent";
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
@@ -211,7 +212,7 @@ export default function Register() {
           </div>
           <h1 className="text-2xl font-semibold mb-2 text-foreground">{t("register")}</h1>
           <p className="text-sm font-medium text-muted-foreground">
-            إنشاء حساب في الأرشيف الأكاديمي
+            إنشاء حساب في {BRAND.nameAr}
           </p>
         </div>
 

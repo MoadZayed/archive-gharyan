@@ -8,6 +8,12 @@ if (!JWT_SECRET) {
   throw new Error("JWT_SECRET is missing. Set it in .env (no quotes, no trailing spaces).");
 }
 const JWT_SECRET_SAFE = JWT_SECRET as string;
+if (process.env.NODE_ENV === "production") {
+  const secrets = [JWT_SECRET_SAFE, process.env.RESET_TOKEN_SECRET?.trim(), process.env.ADMIN_JWT_SECRET?.trim()];
+  if (secrets.some(secret => !secret || secret.length < 32) || new Set(secrets).size !== secrets.length) {
+    throw new Error("Production requires three distinct session and reset secrets of at least 32 characters");
+  }
+}
 const RESET_SECRET_SAFE = process.env.RESET_TOKEN_SECRET?.trim() || `${JWT_SECRET_SAFE}::password-reset-only`;
 
 function getAdminJwtSecret(): string {

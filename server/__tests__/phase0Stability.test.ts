@@ -611,7 +611,9 @@ describe("Phase 0: Stability, Launch Readiness, Indexing, Exam Policy, Takedowns
     const port = (server.address() as net.AddressInfo).port;
     const sockets: any[] = [];
     const connect = async (id: number) => {
-      const ws = new WebSocketClient(`ws://127.0.0.1:${port}/ws?token=${generateToken(String(id), id, "student")}`);
+      const ws = new WebSocketClient(`ws://127.0.0.1:${port}/ws`, {
+        headers: { Authorization: `Bearer ${generateToken(String(id), id, "student")}` },
+      });
       sockets.push(ws);
       await new Promise<void>((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
       return ws;
@@ -621,7 +623,15 @@ describe("Phase 0: Stability, Launch Readiness, Indexing, Exam Policy, Takedowns
       ws.send("ping");
     });
     try {
-      const professor = new WebSocketClient(`ws://127.0.0.1:${port}/ws?token=${generateToken("professor", 30, "professor")}`);
+      const queryOnly = new WebSocketClient(`ws://127.0.0.1:${port}/ws?token=${generateToken("10", 10, "student")}`);
+      sockets.push(queryOnly);
+      const queryCode = await new Promise<number>((resolve, reject) => {
+        queryOnly.once("close", resolve); queryOnly.once("error", reject);
+      });
+      expect(queryCode).toBe(1008);
+      const professor = new WebSocketClient(`ws://127.0.0.1:${port}/ws`, {
+        headers: { Authorization: `Bearer ${generateToken("professor", 30, "professor")}` },
+      });
       sockets.push(professor);
       const code = await new Promise<number>((resolve, reject) => {
         professor.once("close", resolve); professor.once("error", reject);

@@ -1,8 +1,10 @@
 import { Link } from "wouter";
 import { trpc } from "@/lib/trpc";
 import Footer from "@/components/Footer";
+import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 
 export default function Contact() {
+  useDocumentTitle("مشكلة أو اقتراح");
   const query = trpc.launch.getSupport.useQuery();
   return <div className="min-h-screen bg-background text-foreground px-4 py-10" dir="rtl">
     <section className="max-w-xl mx-auto space-y-6">

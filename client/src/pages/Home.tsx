@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { BRAND } from "@shared/brand";
 import { useLocation } from "wouter";
 import { Sparkles } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -26,14 +27,14 @@ export default function Home() {
 
   useEffect(() => {
     if (user) {
-      navigate("/library");
+      navigate(user.isAdmin ? "/admin" : user.role === "professor" ? "/professor/dashboard" : "/library");
     }
   }, [user, navigate]);
 
   useDocumentTitle("الرئيسية");
 
   const statsQuery = trpc.stats.getPlatformStats.useQuery();
-  const stats = statsQuery.data || { students: 0, files: 0, aiFeatures: 3 };
+  const stats = statsQuery.data;
 
   return (
     <div
@@ -65,12 +66,10 @@ export default function Home() {
             className="text-4xl sm:text-6xl md:text-7xl lg:text-8xl font-black leading-[1.2] md:leading-[1.08] tracking-tighter select-none"
             style={{ color: "var(--text-primary)" }}
           >
-            مش مجرد منصة قراية..
+            {BRAND.nameAr}
             <br />
             <span className="text-transparent bg-clip-text" style={{ backgroundImage: "var(--button-gradient)" }}>
-              هني مجتمعك الأكاديمي
-              <br />
-              اللي يجمعنا
+              {BRAND.tagline}
             </span>
           </m.h1>
 
@@ -85,7 +84,7 @@ export default function Home() {
               className="text-lg md:text-2xl font-black tracking-[0.15em] md:tracking-[0.25em] uppercase"
               style={{ color: "var(--accent-secondary)" }}
             >
-              كلية تقنية المعلومات - غريان
+              {BRAND.description}
             </p>
 
             {/* Live platform stats with visible loading skeleton & clear Arabic error fallback */}
@@ -96,25 +95,25 @@ export default function Home() {
                   <Skeleton className="h-10 w-32 rounded-full" />
                 </>
               ) : statsQuery.isError ? (
-                <p className="text-sm font-bold text-amber-400">
+                <p className="text-sm font-bold text-amber-900 dark:text-amber-200">
                   {formatArabicError(statsQuery.error, "تعذّر جلب إحصائيات المنصة حالياً")}
                 </p>
-              ) : (
+              ) : stats ? (
                 <>
                   <span
                     className="px-4 py-2 rounded-full border text-base font-bold"
                     style={{ backgroundColor: "var(--glass-white)", borderColor: "var(--border-pink)" }}
                   >
-                    {stats.students} طالب مسجّل
+                    {stats.students} طالب معتمد
                   </span>
                   <span
                     className="px-4 py-2 rounded-full border text-base font-bold"
                     style={{ backgroundColor: "var(--glass-white)", borderColor: "var(--border-pink)" }}
                   >
-                    {stats.files} ملف أكاديمي
+                    {stats.files} ملف منشور
                   </span>
                 </>
-              )}
+              ) : null}
             </div>
           </m.div>
 
@@ -136,7 +135,7 @@ export default function Home() {
               style={{ background: "var(--button-gradient)" }}
             >
               <span className="relative z-10 text-white flex items-center justify-center gap-2.5">
-                ادخل للمنصة من هنا <Sparkles size={20} />
+                سجّل وابدأ معانا <Sparkles size={20} />
               </span>
             </m.button>
 
@@ -154,7 +153,7 @@ export default function Home() {
                 backgroundColor: "var(--glass-white)",
               }}
             >
-              لدي حساب بالفعل
+              عندي حساب
             </m.button>
           </m.div>
         </div>

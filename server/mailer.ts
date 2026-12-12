@@ -1,3 +1,4 @@
+import { BRAND } from "../shared/brand";
 /**
  * Brevo Transactional Email HTTP API client (HTTPS port 443).
  * Official documentation: POST https://api.brevo.com/v3/smtp/email
@@ -7,7 +8,7 @@
  */
 
 export const BREVO_TRANSACTIONAL_EMAIL_URL = "https://api.brevo.com/v3/smtp/email";
-const DEFAULT_SENDER_NAME = "GITA Platform";
+const DEFAULT_SENDER_NAME = BRAND.nameAr;
 
 export interface ParsedSender {
   email: string;
@@ -68,12 +69,12 @@ export async function sendResetEmail(
       email: sender.email,
     },
     to: [{ email: to.trim() }],
-    subject: "استعادة كلمة المرور - منصة الأرشيف الأكاديمي",
+    subject: `استعادة كلمة المرور - ${BRAND.nameAr}`,
     textContent: `لقد طلبت استعادة كلمة المرور الخاصة بك.\n\nالرجاء الضغط على الرابط التالي لإعادة تعيين كلمة المرور:\n${resetLink}\n\nإذا لم تقم بهذا الطلب، يرجى تجاهل هذه الرسالة.\n\nالرابط صالح لمدة 15 دقيقة فقط.`,
     htmlContent: `
       <div dir="rtl" style="font-family: Arial, sans-serif; max-w-lg mx-auto p-6 bg-white rounded-lg shadow-sm border border-gray-100">
         <h2 style="color: #e91e63;">استعادة كلمة المرور</h2>
-        <p style="font-size: 16px; color: #333;">لقد طلبت استعادة كلمة المرور الخاصة بك على منصة الأرشيف الأكاديمي.</p>
+        <p style="font-size: 16px; color: #333;">لقد طلبت استعادة كلمة المرور الخاصة بك على ${BRAND.nameAr}.</p>
         <p style="font-size: 16px; color: #333;">الرجاء الضغط على الزر أدناه لإعادة تعيين كلمة المرور:</p>
 
         <div style="text-align: center; margin: 30px 0;">

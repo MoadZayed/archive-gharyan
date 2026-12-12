@@ -56,15 +56,6 @@ export function setupWebSocket(server: any) {
         return;
       }
 
-      // Allow token via Authorization header, auth_token cookie, or ?token= fallback
-      if (!req.headers?.authorization && !req.headers?.cookie?.includes("auth_token=") && req.url?.includes("token=")) {
-        const params = new URLSearchParams(req.url.split("?")[1]);
-        const queryToken = params.get("token");
-        if (queryToken) {
-          req.headers = { ...req.headers, authorization: `Bearer ${queryToken}` };
-        }
-      }
-
       const actor = await resolveRequestActor(req);
       if (!actor || actor.role === "professor" || typeof actor.studentDbId !== "number" || actor.studentDbId <= 0) {
         ws.close(1008, "Unauthorized");

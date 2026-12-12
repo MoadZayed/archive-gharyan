@@ -133,6 +133,7 @@ async function startServer() {
 
     // ✅ Direct HTTP download route — enforces private/pending/college auth BEFORE incrementing downloads
     app.get("/api/files/download/:fileId", async (req, res) => {
+      res.setHeader("Cache-Control", "private, no-store");
       const sendDownloadError = (status: number, message: string) => {
         if ((req.get("accept") || "").includes("text/html")) {
           const safeMessage = message.replace(/[&<>\"']/g, (character) => ({
@@ -186,7 +187,8 @@ async function startServer() {
               if (head.exists) {
                  recordDownloadActivity();
                  const signedUrl = await storageGetSignedUrl(file.fileKey);
-                 res.redirect(302, signedUrl);
+                 if (req.get("accept") === "application/json") res.json({ url: signedUrl });
+                 else res.redirect(302, signedUrl);
                  return;
               }
            } catch (s3Err) {
@@ -202,8 +204,13 @@ async function startServer() {
         } else if (file.fileKey && !file.fileKey.startsWith("http")) {
           filePath = path.resolve(UPLOAD_DIR, file.fileKey);
         } else {
+          if (!/^https:\/\//i.test(file.fileUrl)) {
+            sendDownloadError(404, "نسخة الملف غير متاحة حالياً على الخادم.");
+            return;
+          }
           recordDownloadActivity();
-          res.redirect(302, file.fileUrl);
+          if (req.get("accept") === "application/json") res.json({ url: file.fileUrl });
+          else res.redirect(302, file.fileUrl);
           return;
         }
 

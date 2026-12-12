@@ -1,3 +1,4 @@
+import { BRAND } from "@shared/brand";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
@@ -134,7 +135,7 @@ export default function Onboarding() {
           <div className="flex items-center justify-between w-full">
             <div className="flex items-center gap-3">
               <GraduationCap className="h-6 w-6" style={{ color: 'var(--accent-primary)' }} />
-              <span className="font-semibold text-lg tracking-tight hidden sm:inline-block" style={{ color: 'var(--text-primary)' }}>GITA <span style={{ color: 'var(--accent-primary)' }}>Archive</span></span>
+              <span className="font-semibold text-lg tracking-tight hidden sm:inline-block" style={{ color: 'var(--text-primary)' }}>{BRAND.nameAr} <span style={{ color: 'var(--accent-primary)' }}>{BRAND.tagline}</span></span>
             </div>
             
             <div className="flex items-center gap-2">
@@ -245,8 +246,8 @@ export default function Onboarding() {
           >
             {isOnboarding ? (
               <>
-                <span style={{ color: 'var(--text-primary)' }}>GITA </span>
-                <span style={{ color: 'var(--accent-primary)' }}>Archive</span>
+                <span style={{ color: 'var(--text-primary)' }}>{BRAND.nameAr} </span>
+                <span style={{ color: 'var(--accent-primary)' }}>{BRAND.tagline}</span>
               </>
             ) : (
               <span>قائمة موادك</span>

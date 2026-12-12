@@ -30,6 +30,7 @@ async function fixture(page: Page, mode: string, admin = false) {
       if (name === 'library.getSubjectContent') data = {subject:book,fromDoctor:[],summariesAndSheets:[file],examsByYear:[],curriculum:[],availableYears:[2025],availableDoctors:[],progress:{totalFilesCount:1,reviewedCount:0,unopenedCount:1,progressPercent:0}};
       if (name === 'files.download') data = {url:'/local-fixture.pdf',fileName:'local-fixture.pdf',shouldShowProfessorNote:false};
       if (name === 'launch.getSupport') data = {contact};
+      if (name === 'stats.getPlatformStats') data = {students: 27, files: 43};
       if (name === 'launch.setSupport') { contact = input.contact; data = {success:true}; }
       if (name === 'admin.getPendingStudents') data = pending;
       if (name === 'launch.reviewStudents') { const ids = input.ids; pending = pending.filter(s => !ids.includes(s.id)); data = {changedIds:ids,skipped:0}; }
@@ -50,6 +51,11 @@ async function noOverflow(page: Page) {
 for (const mode of ['light','dark']) {
   test(`${mode}: mobile terms, consent and contact`, async ({page}) => {
     await fixture(page, mode);
+    await page.goto('/');
+    await expect(page.getByRole('heading', {name: /منصة طالب/})).toBeVisible();
+    await expect(page.getByText('27 طالب معتمد')).toBeVisible();
+    await expect(page.getByText('43 ملف منشور')).toBeVisible();
+    await noOverflow(page);
     for (const path of ['/terms','/privacy','/contact','/register','/login']) {
       await page.goto(path);
       await expect(page.locator('main, h1, h2').first()).toBeVisible();

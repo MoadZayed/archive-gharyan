@@ -1,18 +1,15 @@
 <!doctype html>
-<html lang="ar" dir="rtl" data-gender="male" data-mode="dark">
+<html lang="ar" dir="rtl" data-gender="male" data-mode="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
-    <title>GITA - الأرشيف الأكاديمي</title>
-    <meta name="description" content="المنصة الرسمية لطلاب كلية تقنية المعلومات لتبادل الملفات الأكاديمية." />
+    <title>__BRAND_NAME__</title>
+    <meta name="description" content="__BRAND_DESCRIPTION__" />
     <meta name="robots" id="gita-robots-meta" content="noindex, nofollow" />
     <meta name="theme-color" content="#1e40af" />
-    <meta name="color-scheme" content="dark" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://www.googletagmanager.com https://accounts.google.com; script-src-elem 'self' 'unsafe-inline' https://apis.google.com https://www.googletagmanager.com https://accounts.google.com; script-src-attr 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; style-src-elem 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://i.ytimg.com http: https:; media-src 'self' data: blob: http: https:; connect-src 'self' http: https: ws: wss:; frame-src 'self' data: blob: https://www.youtube-nocookie.com https://accounts.google.com http: https:;">
+    <meta name="color-scheme" content="light dark" />
 
     <link rel="modulepreload" href="/src/main.tsx" />
-    <link rel="dns-prefetch" href="https://gita-server-production.up.railway.app" />
-    <link rel="preconnect" href="https://gita-server-production.up.railway.app" />
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -24,46 +21,27 @@
     <link
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&family=Outfit:wght@400;500;600&display=swap"
-      media="print"
-      onload="this.media='all'"
     />
-    <script>
-      (function() {
-        try {
-          var rawPath = (window.location.pathname || '/').replace(/\/{2,}/g, '/');
-          var normPath = rawPath === '/' ? '/' : (rawPath.replace(/\/+$/, '') || '/');
-          var robotsMeta = document.getElementById('gita-robots-meta');
-          if (robotsMeta) {
-            robotsMeta.setAttribute('content', (normPath === '/' || normPath === '/privacy') ? 'index, follow' : 'noindex, nofollow');
-          }
-          var gender = localStorage.getItem('gita-gender') || 'male';
-          var mode = localStorage.getItem('gita-mode') || 'dark';
-          document.documentElement.setAttribute('data-gender', gender);
-          document.documentElement.setAttribute('data-mode', mode);
-        } catch (e) {}
-      })();
-    </script>
+    <script src="/platform-init.js"></script>
 
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://gita.ly/" />
-    <meta property="og:title" content="GITA - الأرشيف الأكاديمي" />
-    <meta property="og:description" content="المنصة الرسمية لطلاب كلية تقنية المعلومات لتبادل الملفات الأكاديمية." />
-    <meta property="og:image" content="/social-preview.png" />
+    <meta property="og:title" content="__BRAND_NAME__" />
+    <meta property="og:description" content="__BRAND_DESCRIPTION__" />
+    <meta property="og:image" content="/brand-mark.svg" />
 
     <!-- Twitter -->
     <meta property="twitter:card" content="summary_large_image" />
-    <meta property="twitter:url" content="https://gita.ly/" />
-    <meta property="twitter:title" content="GITA - الأرشيف الأكاديمي" />
-    <meta property="twitter:description" content="المنصة الرسمية لطلاب كلية تقنية المعلومات لتبادل الملفات الأكاديمية." />
-    <meta property="twitter:image" content="/social-preview.png" />
+    <meta property="twitter:title" content="__BRAND_NAME__" />
+    <meta property="twitter:description" content="__BRAND_DESCRIPTION__" />
+    <meta property="twitter:image" content="/brand-mark.svg" />
 
 
-    <link rel="apple-touch-icon" href="/logo.png">
+    <link rel="apple-touch-icon" href="/brand-mark.svg">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="apple-mobile-web-app-title" content="GITA">
-    <link rel="icon" href="logo.png">
+    <meta name="apple-mobile-web-app-title" content="__BRAND_NAME__">
+    <link rel="icon" href="/brand-mark.svg">
 
   </head>
   <body>

@@ -17,7 +17,7 @@ import {
   type ReportReasonCategory,
 } from "@shared/moderationPolicy";
 import FilePreviewModal from "@/components/FilePreviewModal";
-import { buildApiUrl } from "@/lib/apiBase";
+import { downloadArchiveFile } from "@/lib/archiveDownload";
 
 const PAGE_SIZE = 15;
 
@@ -284,7 +284,7 @@ export default function ReportedFilesTab() {
         file={previewFile}
         onDownload={() => {
           if (previewFile) {
-            window.open(buildApiUrl(`/api/files/download/${previewFile.id}`), "_blank");
+            void downloadArchiveFile(previewFile.id, previewFile.fileName);
           }
         }}
       />

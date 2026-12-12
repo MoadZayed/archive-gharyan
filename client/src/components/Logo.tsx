@@ -1,5 +1,5 @@
 import type React from "react";
-import { Hexagon, Sparkles } from "lucide-react";
+import { BRAND } from "@shared/brand";
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 
@@ -15,22 +15,14 @@ export default function Logo({ className = "", style }: { className?: string; st
       style={style}
       aria-label="الانتقال إلى الصفحة الرئيسية"
     >
-      <div className="relative">
-        <Hexagon
-          className="w-10 h-10 text-primary fill-primary drop-shadow-[0_0_4px_rgba(66,109,114,0.12)]"
-          style={{ color: "var(--accent-primary)", fill: "rgba(66,109,114,0.2)" }}
-        />
-        <span className="absolute -top-1 -right-1" style={{ color: "var(--accent-secondary)" }}>
-          <Sparkles size={12} />
-        </span>
-      </div>
+      <img src={BRAND.logo} alt="" className="w-10 h-10 shrink-0" />
 
       <div className="flex flex-col leading-none text-right">
-        <span className="text-3xl font-black tracking-tighter" style={{ color: "var(--text-primary)" }}>
-          GITA
+        <span className="text-xl font-black" style={{ color: "var(--text-primary)" }}>
+          {BRAND.nameAr}
         </span>
         <span className="text-[9px] font-black uppercase tracking-[0.25em]" style={{ color: "var(--accent-secondary)" }}>
-          Academic Archive
+          {BRAND.nameLatin}
         </span>
       </div>
     </button>

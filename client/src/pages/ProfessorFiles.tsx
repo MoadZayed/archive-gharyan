@@ -2,7 +2,7 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
-import { buildApiUrl } from "@/lib/apiBase";
+import { downloadArchiveFile } from "@/lib/archiveDownload";
 import { toast } from "sonner";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
@@ -451,10 +451,7 @@ export default function ProfessorFiles() {
                               youtubeId: f.youtubeId,
                             });
                           } else {
-                            window.open(
-                              buildApiUrl(`/api/files/download/${f.id}`),
-                              "_blank"
-                            );
+                            void downloadArchiveFile(f.id, f.fileName);
                           }
                         }}
                       >

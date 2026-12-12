@@ -2,9 +2,11 @@
 
 جرد من استخدامات الكود المباشرة. أسماء فقط. المتغيرات المستخرجة ديناميكياً أو عبر destructuring تحتاج مراجعة إضافية. القيم المحلية ليست مرجعاً للإنتاج.
 
+للبوابة C اضبط `VITE_API_URL` و`VITE_STORAGE_ORIGIN` في سياق Netlify الخاص بالبيئة، واضبط `VITE_GOOGLE_CLIENT_ID` فقط عند تفعيل Google. القيم الثلاث عامة. يحتاج Render إلى `FRONTEND_URL` و`ALLOWED_ORIGINS` لأصل الواجهة، و`BACKEND_URL` لأصل الخادم، و`GOOGLE_REDIRECT_URI` على أصل الخادم عند تفعيل Google. مفاتيح `JWT_SECRET` و`ADMIN_JWT_SECRET` و`RESET_TOKEN_SECRET` أسرار مستقلة بطول 32 حرفاً على الأقل. `ADMIN_BACKUP_CODE_HASHES` سر في Render ويجب حمايته.
+
 | المتغير | المكان | سري | موجود في القالب | المصدر |
 |---|---|---|---|---|
-| ADMIN_BACKUP_CODE_HASHES | GitHub Actions / جهاز المشغل | لا | نعم | server/auth.ts |
+| ADMIN_BACKUP_CODE_HASHES | Render | نعم | نعم | server/auth.ts |
 | ADMIN_JWT_SECRET | Render | نعم | نعم | server/auth.ts |
 | ADMIN_PASSWORD | Render | نعم | **غير موثق** | server/_core/env.ts |
 | ADMIN_PASSWORD_HASH | Render | نعم | نعم | server/routers.ts |
@@ -31,10 +33,10 @@
 | GOOGLE_CLIENT_ID | Render | لا | نعم | server/googleAuth.ts |
 | GOOGLE_CLIENT_SECRET | Render | نعم | نعم | server/googleAuth.ts |
 | GOOGLE_REDIRECT_URI | Render | لا | نعم | server/googleAuth.ts |
-| GOOGLE_SERVICE_ACCOUNT_EMAIL | Render | لا | **غير موثق** | server/studentExport.ts |
-| GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY | Render | نعم | **غير موثق** | server/studentExport.ts |
-| GOOGLE_SHEET_ID | Render | لا | **غير موثق** | server/studentExport.ts |
-| GOOGLE_SHEET_RANGE | Render | لا | **غير موثق** | server/studentExport.ts |
+| GOOGLE_SERVICE_ACCOUNT_EMAIL | Render عند تفعيل تصدير الطلاب | لا | render.yaml | server/studentExport.ts |
+| GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY | Render عند تفعيل تصدير الطلاب | نعم | render.yaml | server/studentExport.ts |
+| GOOGLE_SHEET_ID | Render عند تفعيل تصدير الطلاب | لا | render.yaml | server/studentExport.ts |
+| GOOGLE_SHEET_RANGE | Render عند تفعيل تصدير الطلاب | لا | render.yaml | server/studentExport.ts |
 | JWT_SECRET | Render | نعم | نعم | server/_core/env.ts, server/auth.ts, server/googleAuth.ts |
 | MAIL_DAILY_LIMIT | Render | لا | نعم | server/_core/authRateLimit.ts |
 | MAIL_FROM | Render | لا | نعم | server/mailer.ts |
@@ -43,7 +45,7 @@
 | OAUTH_SERVER_URL | Render | لا | **غير موثق** | server/_core/env.ts |
 | OWNER_OPEN_ID | Render | لا | **غير موثق** | server/_core/env.ts |
 | PORT | Render | لا | نعم | server/index.ts |
-| PROD | Render | لا | **غير موثق** | client/src/main.tsx |
+| PROD | يحدده Vite تلقائياً | لا | مدمج | client/src/main.tsx |
 | RAILWAY_ENVIRONMENT | Render | لا | **غير موثق** | server/_core/fileStorageCleanup.ts, server/index.ts |
 | RAILWAY_STATIC_URL | Render | لا | **غير موثق** | server/_core/env.ts, server/_core/fileStorageCleanup.ts, server/index.ts |
 | RESET_TOKEN_SECRET | Render | نعم | نعم | server/auth.ts |
@@ -51,9 +53,10 @@
 | TEST_RESTORE_DATABASE_URL | GitHub Actions / جهاز المشغل | نعم | نعم | scripts/restore-db.mjs, scripts/verify-backup-restore.mjs |
 | VITE_API_URL | Netlify | لا | نعم | server/_core/env.ts |
 | VITE_APP_ID | Netlify | لا | **غير موثق** | client/src/const.ts, server/_core/env.ts |
-| VITE_FRONTEND_FORGE_API_KEY | Netlify | نعم | **غير موثق** | client/src/components/Map.tsx |
+| VITE_FRONTEND_FORGE_API_KEY | Netlify، مفتاح متصفح عام ومقيّد بالأصل فقط عند تفعيل الخريطة | لا | **غير موثق** | client/src/components/Map.tsx |
 | VITE_FRONTEND_FORGE_API_URL | Netlify | لا | **غير موثق** | client/src/components/Map.tsx |
 | VITE_GOOGLE_CLIENT_ID | Netlify | لا | نعم | client/src/main.tsx |
+| VITE_STORAGE_ORIGIN | Netlify، أصل B2 من الرابط الموقع | لا | نعم | vite.config.ts |
 | VITE_OAUTH_PORTAL_URL | Netlify | لا | **غير موثق** | client/src/const.ts |
 | VITE_OAUTH_SERVER_URL | Netlify | لا | **غير موثق** | client/src/const.ts |
 

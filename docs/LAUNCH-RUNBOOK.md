@@ -1,4 +1,8 @@
-# دليل إطلاق GITA
+# دليل إطلاق منصة طالب
+
+يعتمد نشر «منصة طالب» بدومين خاص على أصلين HTTPS تحت الدومين نفسه. اربط `app` في Netlify و`api` في Render. اضبط `VITE_API_URL` على أصل `api`، و`VITE_STORAGE_ORIGIN` على أصل روابط B2 الموقّعة. يولّد البناء ترويسة CSP في `_headers`. ضع أصل `app` في `FRONTEND_URL` و`ALLOWED_ORIGINS` وأصل `api` في `BACKEND_URL`. تستخدم طلبات التطبيق رمز الجلسة في ترويسة التفويض. كوكي Google المؤقتة تبقى على مضيف API لأن بدء OAuth والعودة يتمان على المضيف نفسه. افحص Safari الفعلي بعد ربط DNS وGoogle قبل فتح التسجيل.
+
+شغّل `node scripts/smoke-deploy.mjs <APP_HTTPS_ORIGIN> <API_HTTPS_ORIGIN>` بعد توصيل الأصلين. يفحص الصفحة وCSP وCORS وواجهتي الصحة والعدادات دون جلسة أو تعديل بيانات. يبقى اختبار Google وتسجيل الدخول وتنزيل ملف خاص على iPhone خطوة مستقلة. [نطاقات Render](https://render.com/docs/custom-domains) و[قواعد إعادة الكتابة في Netlify](https://docs.netlify.com/manage/routing/redirects/rewrites-proxies/).
 
 خدمات Render وNetlify وB2 لم تُربط بعد بحسب تأكيد المالك. عناوين القالب لا تثبت وجود نشر. فرع التجهيز codex/gita-launch.
 

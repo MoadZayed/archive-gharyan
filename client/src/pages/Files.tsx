@@ -13,7 +13,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import { buildApiUrl } from "@/lib/apiBase";
+import { downloadArchiveFile } from "@/lib/archiveDownload";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { PROFESSORS, COURSES } from "@/constants/academicData";
@@ -571,16 +571,7 @@ export default function Files() {
       return;
     }
 
-    const url = buildApiUrl(`/api/files/download/${fileId}`);
-
-    const link = document.createElement("a");
-    link.href = url;
-    link.setAttribute("download", fileName);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-
-    toast.success("بدء التحميل...");
+    await downloadArchiveFile(fileId, fileName);
   };
 
   if (!user) return null;

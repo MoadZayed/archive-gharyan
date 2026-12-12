@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import FilePreviewModal from "@/components/FilePreviewModal";
-import { buildApiUrl } from "@/lib/apiBase";
+import { downloadArchiveFile } from "@/lib/archiveDownload";
 import { isExamFileType } from "@shared/examPolicy";
 
 export default function PendingFilesTab({ focusedFileId }: { focusedFileId?: number }) {
@@ -181,7 +181,7 @@ export default function PendingFilesTab({ focusedFileId }: { focusedFileId?: num
         file={previewFile}
         onDownload={() => {
           if (previewFile) {
-            window.open(buildApiUrl(`/api/files/download/${previewFile.id}`), "_blank");
+            void downloadArchiveFile(previewFile.id, previewFile.fileName);
           }
         }}
       />

@@ -1,3 +1,4 @@
+import { BRAND } from "@shared/brand";
 import TermsConsent from "@/components/TermsConsent";
 import { useEffect, useState } from "react";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
@@ -312,7 +313,7 @@ export default function Login() {
             {googleTicket ? "إكمال ربط حساب Google (للطلبة)" : t("login")}
           </h1>
           <p className="text-sm font-medium" style={{ color: "var(--text-muted)" }}>
-            بوابة الأرشيف الأكاديمي
+            بوابة {BRAND.nameAr}
           </p>
         </div>
 
