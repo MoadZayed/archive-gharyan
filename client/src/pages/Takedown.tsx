@@ -12,16 +12,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { m, scaleVariants } from "@/lib/motion";
 import {
-  ChevronRight,
   FileWarning,
   CheckCircle2,
   Loader2,
   ShieldAlert,
 } from "lucide-react";
-import Logo from "@/components/Logo";
-import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import PublicHeader from "@/components/PublicHeader";
+import Footer from "@/components/Footer";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 
 type RequesterRole =
@@ -100,46 +98,18 @@ export default function Takedown() {
 
   return (
     <div
-      className="min-h-screen p-4 md:p-10 relative overflow-hidden"
+      className="min-h-screen flex flex-col relative overflow-x-hidden"
       style={{ backgroundColor: "var(--bg-primary)", color: "var(--text-primary)" }}
       dir="rtl"
     >
-      <div
-        className="fixed top-[-12%] left-[-12%] w-[55%] h-[55%] rounded-full blur-[130px] pointer-events-none opacity-20"
-        style={{ backgroundColor: "var(--accent-primary)" }}
-      />
-      <div
-        className="fixed bottom-[-12%] right-[-12%] w-[55%] h-[55%] rounded-full blur-[130px] pointer-events-none opacity-15"
-        style={{ backgroundColor: "var(--accent-secondary)" }}
-      />
+      <PublicHeader />
 
-      <div className="max-w-3xl mx-auto relative z-10">
-        <div className="flex items-center justify-between gap-3 mb-8">
-          <Logo />
-          <div className="flex items-center gap-2">
-            <ThemeToggle />
-            <Button
-              variant="outline"
-              onClick={() => navigate("/")}
-              className="rounded-2xl gap-2 font-black backdrop-blur-xl"
-              style={{
-                borderColor: "var(--border-pink)",
-                color: "var(--text-primary)",
-                backgroundColor: "var(--bg-cards)",
-              }}
-            >
-              <ChevronRight className="w-4 h-4" />
-              الرئيسية
-            </Button>
-          </div>
-        </div>
-
-        <m.div variants={scaleVariants} initial="hidden" animate="visible">
+      <main className="flex-1 w-full max-w-3xl mx-auto px-4 md:px-8 py-8 md:py-12 relative z-10">
           <Card
-            className="backdrop-blur-3xl border shadow-2xl rounded-3xl overflow-hidden"
+            className="border shadow-sm rounded-3xl overflow-hidden"
             style={{
               backgroundColor: "var(--bg-cards)",
-              borderColor: "var(--border-pink)",
+              borderColor: "var(--border-color)",
             }}
           >
             <CardHeader
@@ -356,8 +326,9 @@ export default function Takedown() {
               )}
             </CardContent>
           </Card>
-        </m.div>
-      </div>
+      </main>
+
+      <Footer />
     </div>
   );
 }

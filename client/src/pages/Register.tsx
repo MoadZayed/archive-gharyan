@@ -8,7 +8,7 @@ import { Card } from "@/components/ui/card";
 import { trpc } from "@/lib/trpc";
 import { getApiBaseUrl } from "@/lib/apiBase";
 import { useAuth } from "@/_core/hooks/useAuth";
-import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import PublicHeader from "@/components/PublicHeader";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
@@ -178,28 +178,15 @@ export default function Register() {
 
   return (
     <div
-      className="min-h-screen flex flex-col items-center justify-center px-4 py-8 relative overflow-hidden"
+      className="min-h-screen flex flex-col relative overflow-x-hidden"
       style={{ backgroundColor: "var(--bg-primary)", color: "var(--text-primary)" }}
       dir="rtl"
     >
-      <div
-        className="flex items-center gap-4 absolute left-4 z-50"
-        style={{ top: "calc(1rem + env(safe-area-inset-top))" }}
-      >
-        <ThemeToggle />
-        <Button
-          variant="outline"
-          size="icon"
-          onClick={() => navigate("/")}
-          className="rounded-xl border-border bg-card text-foreground shadow-sm hover:bg-muted"
-          aria-label="العودة إلى الرئيسية"
-        >
-          <ArrowRight className="h-5 w-5" aria-hidden="true" />
-        </Button>
-      </div>
+      <PublicHeader />
 
+      <div className="flex-1 flex flex-col items-center justify-center px-4 py-6 md:py-10 w-full">
       <Card
-        className="w-full max-w-2xl relative z-10 my-12 rounded-2xl border border-border bg-card p-6 shadow-sm md:p-10"
+        className="w-full max-w-2xl relative z-10 rounded-3xl border border-border bg-card p-6 shadow-sm md:p-10"
       >
         <div className="text-center mb-6">
           <div
@@ -358,7 +345,8 @@ export default function Register() {
           <button
             type="submit"
             disabled={isPending || !termsAccepted}
-            className="md:col-span-2 w-full min-h-[52px] min-touch-target mt-2 rounded-xl font-semibold text-primary-foreground bg-primary hover:bg-primary/90 disabled:opacity-50"
+            className="md:col-span-2 w-full min-h-[52px] min-touch-target mt-2 rounded-xl font-semibold text-white disabled:opacity-50 shadow-sm"
+            style={{ background: "var(--button-gradient)" }}
           >
             {isPending ? (
               <Loader2 className="animate-spin mx-auto" />
@@ -397,10 +385,9 @@ export default function Register() {
           </div>
         </form>
       </Card>
-
-      <div className="w-full max-w-7xl">
-        <Footer />
       </div>
+
+      <Footer />
     </div>
   );
 }

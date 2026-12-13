@@ -7,7 +7,7 @@ import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { KeyRound, Mail, ArrowRight, Loader2, CheckCircle2, ChevronRight, BookOpen } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import Logo from "@/components/Logo";
+import PublicHeader from "@/components/PublicHeader";
 import Footer from "@/components/Footer";
 import { teacherUsernameSchema } from "@shared/authValidation";
 
@@ -69,18 +69,16 @@ export default function ForgotPassword() {
 
   return (
     <div
-      className="min-h-screen transition-all duration-1000 flex flex-col items-center justify-center p-6 pb-20 relative overflow-hidden"
+      className="min-h-screen flex flex-col relative overflow-x-hidden"
       style={{ backgroundColor: "var(--bg-primary)", color: "var(--text-primary)" }}
       dir="rtl"
     >
-      <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-md relative z-10">
-        <div className="flex justify-center mb-10">
-          <Logo className="scale-125" />
-        </div>
-
+      <PublicHeader />
+      <div className="flex-1 flex flex-col items-center justify-center p-4 md:p-8 w-full">
+      <div className="w-full max-w-md relative z-10">
         <Card
-          className="backdrop-blur-3xl border shadow-[0_20px_50px_rgba(66,109,114,0.15)] rounded-[3rem] overflow-hidden"
-          style={{ backgroundColor: "var(--bg-cards)", borderColor: "var(--border-pink)" }}
+          className="border shadow-sm rounded-3xl overflow-hidden"
+          style={{ backgroundColor: "var(--bg-cards)", borderColor: "var(--border-color)" }}
         >
           <CardHeader className="p-8 text-center pb-2">
             <div
@@ -139,7 +137,7 @@ export default function ForgotPassword() {
                         </span>
                       </p>
                       <div className="space-y-2">
-                        <label className="text-[10px] font-black px-4 uppercase tracking-widest" style={{ color: "var(--text-muted)" }}>
+                        <label className="text-xs font-bold px-2" style={{ color: "var(--text-secondary)" }}>
                           البريد الإلكتروني
                         </label>
                         <div className="relative group">
@@ -162,7 +160,7 @@ export default function ForgotPassword() {
                         إذا لم تربط حسابك ببريد إلكتروني، أدخل معرّف الأستاذ لتسجيل طلب استعادة مدقّق لدى الإدارة لإصدار كلمة مرور مؤقتة.
                       </p>
                       <div className="space-y-2">
-                        <label className="text-[10px] font-black px-4 uppercase tracking-widest" style={{ color: "var(--text-muted)" }}>
+                        <label className="text-xs font-bold px-2" style={{ color: "var(--text-secondary)" }}>
                           معرّف الأستاذ
                         </label>
                         <Input
@@ -226,10 +224,9 @@ export default function ForgotPassword() {
             </div>
           </CardContent>
         </Card>
-      </motion.div>
-      <div className="mt-20 w-full">
-        <Footer />
       </div>
+      </div>
+      <Footer />
     </div>
   );
 }

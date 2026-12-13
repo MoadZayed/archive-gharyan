@@ -17,6 +17,7 @@ import {
   Menu,
   Loader2,
   WifiOff,
+  Timer,
 } from "lucide-react";
 import { useDataSaver } from "@/contexts/DataSaverContext";
 import { toast } from "sonner";
@@ -87,6 +88,7 @@ export default function Navbar() {
           {[
             { path: "/library", label: "مكتبتي" },
             { path: "/files", label: "البحث العام" },
+            { path: "/study-now", label: "فضاء المذاكرة" },
             { path: "/leaderboard", label: "لوحة الصدارة" },
             { path: "/my-subjects", label: "موادي" },
           ].map((link) => (
@@ -232,6 +234,15 @@ export default function Navbar() {
                   >
                     <Search size={20} style={{ color: "var(--accent-secondary)" }} />
                     البحث العام
+                  </Button>
+                  <Button
+                    onClick={() => navigate("/study-now")}
+                    variant="ghost"
+                    className="w-full h-12 justify-start rounded-xl font-medium text-base gap-3 px-4 hover:bg-muted"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <Timer size={20} style={{ color: "var(--accent-tertiary)" }} />
+                    فضاء المذاكرة
                   </Button>
                   <Button
                     onClick={toggleDataSaver}

@@ -9,6 +9,7 @@ import {
   Search,
   Settings2,
   Sparkles,
+  Timer,
   WifiOff,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
@@ -139,6 +140,21 @@ export default function Library() {
               <WifiOff className="w-4 h-4 shrink-0" />
               <span>توفير البيانات: {dataSaverEnabled ? "مفعّل" : "متوقف"}</span>
             </button>
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => navigate("/study-now")}
+              className="rounded-xl font-bold text-xs md:text-sm gap-1.5"
+              style={{
+                backgroundColor: "var(--bg-cards)",
+                borderColor: "var(--border-color)",
+                color: "var(--accent-primary)",
+              }}
+            >
+              <Timer className="w-4 h-4" />
+              فضاء المذاكرة
+            </Button>
 
             <Button
               type="button"

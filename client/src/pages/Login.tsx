@@ -1,7 +1,7 @@
 import { BRAND } from "@shared/brand";
 import TermsConsent from "@/components/TermsConsent";
 import { useEffect, useState } from "react";
-import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import PublicHeader from "@/components/PublicHeader";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -273,31 +273,18 @@ export default function Login() {
 
   return (
     <div
-      className="min-h-screen flex flex-col items-center justify-center px-4 py-8 relative overflow-hidden"
+      className="min-h-screen flex flex-col relative overflow-x-hidden"
       style={{ backgroundColor: "var(--bg-primary)", color: "var(--text-primary)" }}
       dir="rtl"
     >
-      <div
-        className="flex items-center gap-4 absolute left-4 z-50"
-        style={{ top: "calc(1rem + env(safe-area-inset-top))" }}
-      >
-        <ThemeToggle />
-        <Button
-          variant="outline"
-          size="icon"
-          onClick={() => navigate("/")}
-          className="rounded-xl border-border bg-card text-foreground shadow-sm hover:bg-muted"
-          aria-label="العودة إلى الرئيسية"
-        >
-          <ArrowRight className="h-5 w-5" aria-hidden="true" />
-        </Button>
-      </div>
+      <PublicHeader />
 
+      <div className="flex-1 flex flex-col items-center justify-center px-4 py-8 md:py-12 w-full">
       <Card
-        className="w-full max-w-md relative z-10 rounded-2xl border p-6 shadow-sm md:p-8"
+        className="w-full max-w-md relative z-10 rounded-3xl border p-6 shadow-sm md:p-8"
         style={{
           backgroundColor: "var(--bg-cards)",
-          borderColor: "var(--border-pink)",
+          borderColor: "var(--border-color)",
         }}
       >
         <div className="text-center mb-6">
@@ -490,8 +477,8 @@ export default function Login() {
 
               <div className="space-y-2">
                 <div className="flex justify-between items-center px-4">
-                  <label className="text-sm font-black uppercase tracking-widest" style={{ color: "var(--accent-secondary)" }}>
-                    {t("password")}
+                  <label className="text-sm font-black" style={{ color: "var(--accent-secondary)" }}>
+                    كلمة المرور
                   </label>
                 </div>
                 <div className="relative">
@@ -585,7 +572,7 @@ export default function Login() {
                 <Button
                   variant="link"
                   onClick={() => navigate("/admin-login")}
-                  className="text-[10px] font-black uppercase tracking-[0.2em] opacity-40 hover:opacity-100 transition-all"
+                  className="text-xs font-bold opacity-50 hover:opacity-100 transition-all"
                   style={{ color: "var(--text-muted)" }}
                 >
                   بوابة الإدارة 🛡️
@@ -595,10 +582,9 @@ export default function Login() {
           </>
         )}
       </Card>
-
-      <div className="mt-12 w-full max-w-7xl">
-        <Footer />
       </div>
+
+      <Footer />
     </div>
   );
 }

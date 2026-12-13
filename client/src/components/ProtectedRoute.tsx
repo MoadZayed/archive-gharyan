@@ -22,10 +22,10 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
         navigate(getLoginUrlWithRedirect(), { replace: true });
         return;
       }
-      
-      // ONLY redirect if user is null AND it's an unauthorized error
-      // Do NOT redirect if it's a network error or a timeout
-      if (!user && error && (error.data?.code === "UNAUTHORIZED" || error.data?.httpStatus === 401)) {
+
+      // When auth.me returns null with no network error, the visitor is simply unauthenticated.
+      // Redirect cleanly to /login?redirect=... instead of showing the server wakeup screen.
+      if (!user && !error) {
         navigate(getLoginUrlWithRedirect(), { replace: true });
         return;
       }
@@ -90,11 +90,12 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
     );
   }
 
-  // Only block if it's an actual auth failure
+  // Block immediately when unauthenticated (no user and either 401 or clean null auth.me response)
   if (error && (error.data?.code === "UNAUTHORIZED" || error.data?.httpStatus === 401)) return null;
+  if (!user && !isLoading && !error) return null;
 
   // Transient cold-start or network error: show calm wakeup/retry screen instead of blank page or crashing child
-  if (!user && !isLoading) {
+  if (!user && !isLoading && error) {
     return (
       <div
         className="min-h-screen flex items-center justify-center p-6"

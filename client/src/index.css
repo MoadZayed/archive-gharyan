@@ -160,8 +160,8 @@ body {
 }
 
 :root {
-  --font-arabic: 'Cairo', sans-serif;
-  --font-english: 'Outfit', sans-serif;
+  --font-arabic: 'Cairo', 'Segoe UI', Tahoma, system-ui, -apple-system, sans-serif;
+  --font-english: 'Outfit', 'Segoe UI', system-ui, -apple-system, sans-serif;
 
   /* Shared neutral theme before the saved light/dark mode is applied. */
   --gender-primary: 195 34% 38%;
@@ -677,78 +677,84 @@ html[data-gender="female"][data-mode="light"] {
   }
 }
 
-/* Quiet, consistent palette. Theme selection applies across every route. */
+/* Taleb.tn-inspired Royal Blue & Vibrant Cyan Academic Palette */
 html[data-mode="light"][data-gender],
-html:not([data-mode="dark"]) {
+html:not([data-mode="dark"]),
+html[data-gender][data-mode="light"] {
   color-scheme: light;
-  --background: 0 0% 100%;
-  --foreground: 222 20% 13%;
+  --gender-primary: 199 98% 41%;
+  --gender-secondary: 210 45% 96%;
+  --gender-bg: 210 50% 99%;
+  --background: 210 50% 99%;
+  --foreground: 222 47% 11%;
   --card: 0 0% 100%;
-  --card-foreground: 222 20% 13%;
+  --card-foreground: 222 47% 11%;
   --popover: 0 0% 100%;
-  --popover-foreground: 222 20% 13%;
-  --primary: 195 34% 38%;
+  --popover-foreground: 222 47% 11%;
+  --primary: 201 96% 38%;
   --primary-foreground: 0 0% 100%;
-  --secondary: 210 20% 96%;
-  --secondary-foreground: 222 20% 18%;
-  --muted: 210 20% 96%;
-  --muted-foreground: 215 12% 43%;
-  --accent: 195 30% 94%;
-  --accent-foreground: 222 20% 13%;
-  --destructive: 0 68% 46%;
+  --secondary: 210 45% 95%;
+  --secondary-foreground: 220 45% 18%;
+  --muted: 210 40% 95%;
+  --muted-foreground: 215 20% 38%;
+  --accent: 199 85% 94%;
+  --accent-foreground: 215 55% 18%;
+  --destructive: 0 72% 48%;
   --destructive-foreground: 0 0% 100%;
-  --border: 214 18% 88%;
-  --input: 214 18% 88%;
-  --ring: 195 34% 38%;
-  --chart-1: 195 34% 38%;
-  --chart-2: 156 24% 42%;
-  --chart-3: 33 38% 54%;
-  --chart-4: 215 18% 55%;
-  --chart-5: 8 36% 58%;
+  --border: 212 32% 88%;
+  --input: 212 32% 88%;
+  --ring: 199 98% 43%;
+  --chart-1: 201 96% 38%;
+  --chart-2: 162 63% 38%;
+  --chart-3: 36 88% 50%;
+  --chart-4: 226 64% 46%;
+  --chart-5: 346 72% 54%;
   --sidebar: 0 0% 100%;
-  --sidebar-foreground: 222 20% 13%;
-  --sidebar-primary: 195 34% 38%;
+  --sidebar-foreground: 222 47% 11%;
+  --sidebar-primary: 201 96% 38%;
   --sidebar-primary-foreground: 0 0% 100%;
-  --sidebar-accent: 210 20% 96%;
-  --sidebar-accent-foreground: 222 20% 13%;
-  --sidebar-border: 214 18% 88%;
-  --sidebar-ring: 195 34% 38%;
+  --sidebar-accent: 210 45% 95%;
+  --sidebar-accent-foreground: 222 47% 11%;
+  --sidebar-border: 212 32% 88%;
+  --sidebar-ring: 199 98% 43%;
 
-  --bg-primary: #ffffff;
-  --bg-secondary: #f7f8fa;
+  --bg-primary: #f8fbff;
+  --bg-secondary: #eef5fc;
   --bg-cards: #ffffff;
-  --accent-primary: #426d72;
-  --accent-secondary: #587b80;
-  --accent-tertiary: #35595e;
-  --text-primary: #20272d;
-  --text-secondary: #46525b;
-  --text-muted: #68747c;
-  --border-pink: #dfe5e8;
-  --border-color: #dfe5e8;
-  --glass-white: #f7f8fa;
-  --button-gradient: #426d72;
-  --navbar-bg: #ffffff;
-  --glow-color: transparent;
-  --skeleton-base: #edf0f2;
-  --skeleton-highlight: #f7f8fa;
-  --hero-gradient: #f7f8fa;
+  --accent-primary: #0284c7;
+  --accent-secondary: #15539e;
+  --accent-tertiary: #00adef;
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #5b6b7f;
+  --border-pink: #dbe6f3;
+  --border-color: #dbe6f3;
+  --glass-white: rgb(255 255 255 / 92%);
+  --button-gradient: linear-gradient(135deg, #15539e 0%, #00adef 100%);
+  --navbar-bg: rgb(255 255 255 / 92%);
+  --glow-color: rgba(0, 173, 239, 0.18);
+  --skeleton-base: #e6eef7;
+  --skeleton-highlight: #f4f8fd;
+  --hero-gradient: linear-gradient(135deg, #103c78 0%, #15539e 52%, #0095d9 100%);
+  --taleb-hero-bg: linear-gradient(135deg, #103c78 0%, #15539e 52%, #0095d9 100%);
+  --taleb-section-tint: #e8f1fb;
   --card-gradient: #ffffff;
-  --navbar-gradient: #ffffff;
+  --navbar-gradient: rgb(255 255 255 / 94%);
 
   /* Phase 3 Book Cover Palette — derived from theme variables & harmonized with --accent-primary (Light Mode) */
   --book-spine-1: var(--accent-primary);
   --book-spine-2: color-mix(in srgb, var(--accent-primary) 55%, hsl(var(--chart-2)) 45%);
-  --book-spine-3: color-mix(in srgb, var(--accent-primary) 52%, hsl(var(--chart-4)) 48%);
+  --book-spine-3: color-mix(in srgb, var(--accent-secondary) 62%, hsl(var(--chart-4)) 38%);
   --book-spine-4: color-mix(in srgb, var(--accent-primary) 52%, hsl(var(--chart-5)) 48%);
   --book-spine-5: color-mix(in srgb, var(--accent-primary) 58%, hsl(var(--chart-3)) 42%);
-  --book-spine-6: var(--accent-tertiary);
+  --book-spine-6: var(--accent-secondary);
 
-  --book-cover-1: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-1) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-1) 6%, var(--bg-cards)));
-  --book-cover-2: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-2) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-2) 6%, var(--bg-cards)));
-  --book-cover-3: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-3) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-3) 6%, var(--bg-cards)));
-  --book-cover-4: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-4) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-4) 6%, var(--bg-cards)));
-  --book-cover-5: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-5) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-5) 6%, var(--bg-cards)));
-  --book-cover-6: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-6) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-6) 6%, var(--bg-cards)));
+  --book-cover-1: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-1) 14%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-1) 5%, var(--bg-cards)));
+  --book-cover-2: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-2) 14%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-2) 5%, var(--bg-cards)));
+  --book-cover-3: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-3) 14%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-3) 5%, var(--bg-cards)));
+  --book-cover-4: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-4) 14%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-4) 5%, var(--bg-cards)));
+  --book-cover-5: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-5) 14%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-5) 5%, var(--bg-cards)));
+  --book-cover-6: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-6) 14%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-6) 5%, var(--bg-cards)));
 
   --book-accent-1: var(--book-spine-1);
   --book-accent-2: var(--book-spine-2);
@@ -766,61 +772,67 @@ html:not([data-mode="dark"]) {
 }
 
 html[data-mode="dark"][data-gender],
-html[data-mode="dark"] {
+html[data-mode="dark"],
+html[data-gender][data-mode="dark"] {
   color-scheme: dark;
-  --background: 220 16% 10%;
-  --foreground: 210 18% 92%;
-  --card: 220 15% 13%;
-  --card-foreground: 210 18% 92%;
-  --popover: 220 15% 13%;
-  --popover-foreground: 210 18% 92%;
-  --primary: 190 32% 61%;
-  --primary-foreground: 220 18% 10%;
-  --secondary: 220 12% 19%;
-  --secondary-foreground: 210 18% 92%;
-  --muted: 220 12% 19%;
-  --muted-foreground: 215 12% 68%;
-  --accent: 190 24% 21%;
-  --accent-foreground: 210 18% 92%;
-  --destructive: 0 58% 48%;
+  --gender-primary: 199 95% 58%;
+  --gender-secondary: 218 32% 17%;
+  --gender-bg: 222 47% 9%;
+  --background: 222 47% 9%;
+  --foreground: 210 40% 96%;
+  --card: 220 40% 13%;
+  --card-foreground: 210 40% 96%;
+  --popover: 220 40% 13%;
+  --popover-foreground: 210 40% 96%;
+  --primary: 199 95% 56%;
+  --primary-foreground: 222 47% 9%;
+  --secondary: 218 32% 18%;
+  --secondary-foreground: 210 40% 96%;
+  --muted: 218 32% 18%;
+  --muted-foreground: 215 20% 72%;
+  --accent: 206 45% 20%;
+  --accent-foreground: 210 40% 96%;
+  --destructive: 0 65% 52%;
   --destructive-foreground: 0 0% 100%;
-  --border: 220 10% 26%;
-  --input: 220 10% 26%;
-  --ring: 190 32% 61%;
-  --chart-1: 190 32% 61%;
-  --chart-2: 156 22% 55%;
-  --chart-3: 35 35% 63%;
-  --chart-4: 215 16% 66%;
-  --chart-5: 8 32% 62%;
-  --sidebar: 220 15% 13%;
-  --sidebar-foreground: 210 18% 92%;
-  --sidebar-primary: 190 32% 61%;
-  --sidebar-primary-foreground: 220 18% 10%;
-  --sidebar-accent: 220 12% 19%;
-  --sidebar-accent-foreground: 210 18% 92%;
-  --sidebar-border: 220 10% 26%;
-  --sidebar-ring: 190 32% 61%;
+  --border: 217 28% 24%;
+  --input: 217 28% 24%;
+  --ring: 199 95% 56%;
+  --chart-1: 199 95% 56%;
+  --chart-2: 160 55% 52%;
+  --chart-3: 38 85% 60%;
+  --chart-4: 224 70% 68%;
+  --chart-5: 346 68% 64%;
+  --sidebar: 220 40% 13%;
+  --sidebar-foreground: 210 40% 96%;
+  --sidebar-primary: 199 95% 56%;
+  --sidebar-primary-foreground: 222 47% 9%;
+  --sidebar-accent: 218 32% 18%;
+  --sidebar-accent-foreground: 210 40% 96%;
+  --sidebar-border: 217 28% 24%;
+  --sidebar-ring: 199 95% 56%;
 
-  --bg-primary: #171b20;
-  --bg-secondary: #1d2329;
-  --bg-cards: #20262c;
-  --accent-primary: #426d72;
-  --accent-secondary: #9bc2c4;
-  --accent-tertiary: #5e9296;
-  --text-primary: #e8edef;
-  --text-secondary: #c0c9cc;
-  --text-muted: #9ba8ad;
-  --border-pink: #343d43;
-  --border-color: #343d43;
-  --glass-white: #20262c;
-  --button-gradient: #426d72;
-  --navbar-bg: #1d2329;
-  --glow-color: transparent;
-  --skeleton-base: #252d33;
-  --skeleton-highlight: #303a41;
-  --hero-gradient: #171b20;
-  --card-gradient: #20262c;
-  --navbar-gradient: #1d2329;
+  --bg-primary: #0b1324;
+  --bg-secondary: #101c33;
+  --bg-cards: #15233d;
+  --accent-primary: #38bdf8;
+  --accent-secondary: #93c5fd;
+  --accent-tertiary: #00adef;
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --border-pink: #243656;
+  --border-color: #243656;
+  --glass-white: rgb(21 35 61 / 92%);
+  --button-gradient: linear-gradient(135deg, #1d4ed8 0%, #00adef 100%);
+  --navbar-bg: rgb(15 25 46 / 92%);
+  --glow-color: rgba(56, 189, 248, 0.2);
+  --skeleton-base: #192947;
+  --skeleton-highlight: #22365c;
+  --hero-gradient: linear-gradient(135deg, #0d254c 0%, #154588 55%, #0277bd 100%);
+  --taleb-hero-bg: linear-gradient(135deg, #0d254c 0%, #154588 55%, #0277bd 100%);
+  --taleb-section-tint: #101d35;
+  --card-gradient: #15233d;
+  --navbar-gradient: rgb(15 25 46 / 94%);
 
   /* Phase 3 Book Cover Palette — derived from theme variables & harmonized with --accent-primary (Dark Mode) */
   --book-spine-1: var(--accent-tertiary);
@@ -830,12 +842,12 @@ html[data-mode="dark"] {
   --book-spine-5: color-mix(in srgb, var(--accent-primary) 52%, hsl(var(--chart-3)) 48%);
   --book-spine-6: var(--accent-primary);
 
-  --book-cover-1: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-1) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-1) 10%, var(--bg-cards)));
-  --book-cover-2: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-2) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-2) 10%, var(--bg-cards)));
-  --book-cover-3: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-3) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-3) 10%, var(--bg-cards)));
-  --book-cover-4: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-4) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-4) 10%, var(--bg-cards)));
-  --book-cover-5: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-5) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-5) 10%, var(--bg-cards)));
-  --book-cover-6: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-6) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-6) 10%, var(--bg-cards)));
+  --book-cover-1: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-1) 26%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-1) 9%, var(--bg-cards)));
+  --book-cover-2: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-2) 26%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-2) 9%, var(--bg-cards)));
+  --book-cover-3: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-3) 26%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-3) 9%, var(--bg-cards)));
+  --book-cover-4: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-4) 26%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-4) 9%, var(--bg-cards)));
+  --book-cover-5: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-5) 26%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-5) 9%, var(--bg-cards)));
+  --book-cover-6: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-6) 26%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-6) 9%, var(--bg-cards)));
 
   --book-accent-1: color-mix(in srgb, var(--accent-secondary) 70%, var(--book-spine-1) 30%);
   --book-accent-2: color-mix(in srgb, var(--accent-secondary) 55%, var(--book-spine-2) 45%);
@@ -844,12 +856,12 @@ html[data-mode="dark"] {
   --book-accent-5: color-mix(in srgb, var(--accent-secondary) 55%, var(--book-spine-5) 45%);
   --book-accent-6: var(--accent-secondary);
 
-  --book-badge-1: color-mix(in srgb, var(--book-spine-1) 26%, var(--bg-cards));
-  --book-badge-2: color-mix(in srgb, var(--book-spine-2) 26%, var(--bg-cards));
-  --book-badge-3: color-mix(in srgb, var(--book-spine-3) 26%, var(--bg-cards));
-  --book-badge-4: color-mix(in srgb, var(--book-spine-4) 26%, var(--bg-cards));
-  --book-badge-5: color-mix(in srgb, var(--book-spine-5) 26%, var(--bg-cards));
-  --book-badge-6: color-mix(in srgb, var(--book-spine-6) 26%, var(--bg-cards));
+  --book-badge-1: color-mix(in srgb, var(--book-spine-1) 24%, var(--bg-cards));
+  --book-badge-2: color-mix(in srgb, var(--book-spine-2) 24%, var(--bg-cards));
+  --book-badge-3: color-mix(in srgb, var(--book-spine-3) 24%, var(--bg-cards));
+  --book-badge-4: color-mix(in srgb, var(--book-spine-4) 24%, var(--bg-cards));
+  --book-badge-5: color-mix(in srgb, var(--book-spine-5) 24%, var(--bg-cards));
+  --book-badge-6: color-mix(in srgb, var(--book-spine-6) 24%, var(--bg-cards));
 }
 
 html,
@@ -878,10 +890,10 @@ body,
 
 .gita-btn-primary,
 .btn-rgb {
-  background: var(--accent-primary) !important;
-  border-color: var(--accent-primary) !important;
+  background: var(--button-gradient) !important;
+  border-color: transparent !important;
   color: #ffffff !important;
-  box-shadow: none !important;
+  box-shadow: 0 8px 22px -6px rgba(0, 173, 239, 0.35) !important;
 }
 
 .glow-text,
@@ -914,162 +926,6 @@ html[data-mode="dark"] .announcement-card[data-tone="sage"] { background: rgb(36
 html[data-mode="dark"] .announcement-card[data-tone="sky"] { background: rgb(36 50 58 / 0.9); border-color: #3a4b56; color: #e2edf2; }
 html[data-mode="dark"] .announcement-card[data-tone="amber"] { background: rgb(57 51 38 / 0.92); border-color: #574b35; color: #f0e8d7; }
 html[data-mode="dark"] .announcement-card[data-tone="rose"] { background: rgb(43 48 52 / 0.92); border-color: #424a50; color: #e8edef; }
-
-/* One calm palette for every account in both display modes. */
-html[data-gender][data-mode="light"] {
-  color-scheme: light;
-  --gender-primary: 195 34% 38%;
-  --gender-secondary: 210 20% 96%;
-  --gender-bg: 0 0% 100%;
-  --background: 0 0% 100%;
-  --foreground: 222 20% 13%;
-  --popover: 0 0% 100%;
-  --popover-foreground: 222 20% 13%;
-  --card: 0 0% 100%;
-  --card-foreground: 222 20% 13%;
-  --primary: 195 34% 38%;
-  --primary-foreground: 0 0% 100%;
-  --secondary: 210 20% 96%;
-  --secondary-foreground: 222 20% 18%;
-  --muted: 210 20% 96%;
-  --muted-foreground: 215 12% 43%;
-  --accent: 195 24% 93%;
-  --accent-foreground: 222 20% 13%;
-  --border: 214 18% 88%;
-  --input: 214 18% 88%;
-  --ring: 195 34% 38%;
-  --chart-1: 195 34% 38%;
-  --chart-2: 156 24% 42%;
-  --chart-3: 33 38% 54%;
-  --chart-4: 215 18% 55%;
-  --chart-5: 8 36% 58%;
-  --bg-primary: #ffffff;
-  --bg-secondary: #f7f8fa;
-  --bg-cards: #ffffff;
-  --accent-primary: #426d72;
-  --accent-secondary: #587b80;
-  --accent-tertiary: #35595e;
-  --text-primary: #20272d;
-  --text-secondary: #46525b;
-  --text-muted: #68747c;
-  --border-pink: #dfe5e8;
-  --border-color: #dfe5e8;
-  --glass-white: rgb(255 255 255 / 88%);
-  --button-gradient: #426d72;
-  --navbar-bg: rgb(255 255 255 / 94%);
-  --glow-color: transparent;
-  --skeleton-base: #edf0f2;
-  --skeleton-highlight: #f7f8fa;
-  --hero-gradient: #f7f8fa;
-  --card-gradient: #ffffff;
-  --navbar-gradient: #ffffff;
-
-  /* Phase 3 Book Cover Palette — derived from theme variables & harmonized with --accent-primary (Light Mode) */
-  --book-spine-1: var(--accent-primary);
-  --book-spine-2: color-mix(in srgb, var(--accent-primary) 55%, hsl(var(--chart-2)) 45%);
-  --book-spine-3: color-mix(in srgb, var(--accent-primary) 52%, hsl(var(--chart-4)) 48%);
-  --book-spine-4: color-mix(in srgb, var(--accent-primary) 52%, hsl(var(--chart-5)) 48%);
-  --book-spine-5: color-mix(in srgb, var(--accent-primary) 58%, hsl(var(--chart-3)) 42%);
-  --book-spine-6: var(--accent-tertiary);
-
-  --book-cover-1: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-1) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-1) 6%, var(--bg-cards)));
-  --book-cover-2: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-2) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-2) 6%, var(--bg-cards)));
-  --book-cover-3: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-3) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-3) 6%, var(--bg-cards)));
-  --book-cover-4: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-4) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-4) 6%, var(--bg-cards)));
-  --book-cover-5: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-5) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-5) 6%, var(--bg-cards)));
-  --book-cover-6: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-6) 15%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-6) 6%, var(--bg-cards)));
-
-  --book-accent-1: var(--book-spine-1);
-  --book-accent-2: var(--book-spine-2);
-  --book-accent-3: var(--book-spine-3);
-  --book-accent-4: var(--book-spine-4);
-  --book-accent-5: var(--book-spine-5);
-  --book-accent-6: var(--book-spine-6);
-
-  --book-badge-1: color-mix(in srgb, var(--book-spine-1) 14%, var(--bg-cards));
-  --book-badge-2: color-mix(in srgb, var(--book-spine-2) 14%, var(--bg-cards));
-  --book-badge-3: color-mix(in srgb, var(--book-spine-3) 14%, var(--bg-cards));
-  --book-badge-4: color-mix(in srgb, var(--book-spine-4) 14%, var(--bg-cards));
-  --book-badge-5: color-mix(in srgb, var(--book-spine-5) 14%, var(--bg-cards));
-  --book-badge-6: color-mix(in srgb, var(--book-spine-6) 14%, var(--bg-cards));
-}
-html[data-gender][data-mode="dark"] {
-  color-scheme: dark;
-  --gender-primary: 190 32% 61%;
-  --gender-secondary: 220 12% 19%;
-  --gender-bg: 220 16% 10%;
-  --background: 220 16% 10%;
-  --foreground: 210 18% 92%;
-  --popover: 220 15% 13%;
-  --popover-foreground: 210 18% 92%;
-  --card: 220 15% 13%;
-  --card-foreground: 210 18% 92%;
-  --primary: 190 32% 61%;
-  --primary-foreground: 220 18% 10%;
-  --secondary: 220 12% 19%;
-  --secondary-foreground: 210 18% 92%;
-  --muted: 220 12% 19%;
-  --muted-foreground: 215 12% 68%;
-  --accent: 190 24% 21%;
-  --accent-foreground: 210 18% 92%;
-  --border: 220 10% 26%;
-  --input: 220 10% 26%;
-  --ring: 190 32% 61%;
-  --chart-1: 190 32% 61%;
-  --chart-2: 156 22% 55%;
-  --chart-3: 35 35% 63%;
-  --chart-4: 215 16% 66%;
-  --chart-5: 8 32% 62%;
-  --bg-primary: #171b20;
-  --bg-secondary: #1d2329;
-  --bg-cards: #20262c;
-  --accent-primary: #426d72;
-  --accent-secondary: #9bc2c4;
-  --accent-tertiary: #5e9296;
-  --text-primary: #e8edef;
-  --text-secondary: #c0c9cc;
-  --text-muted: #9ba8ad;
-  --border-pink: #343d43;
-  --border-color: #343d43;
-  --glass-white: rgb(32 38 44 / 92%);
-  --button-gradient: #426d72;
-  --navbar-bg: #1d2329;
-  --glow-color: transparent;
-  --skeleton-base: #252d33;
-  --skeleton-highlight: #303a41;
-  --hero-gradient: #171b20;
-  --card-gradient: #20262c;
-  --navbar-gradient: #1d2329;
-
-  /* Phase 3 Book Cover Palette — derived from theme variables & harmonized with --accent-primary (Dark Mode) */
-  --book-spine-1: var(--accent-tertiary);
-  --book-spine-2: color-mix(in srgb, var(--accent-primary) 50%, hsl(var(--chart-2)) 50%);
-  --book-spine-3: color-mix(in srgb, var(--accent-primary) 48%, hsl(var(--chart-4)) 52%);
-  --book-spine-4: color-mix(in srgb, var(--accent-primary) 48%, hsl(var(--chart-5)) 52%);
-  --book-spine-5: color-mix(in srgb, var(--accent-primary) 52%, hsl(var(--chart-3)) 48%);
-  --book-spine-6: var(--accent-primary);
-
-  --book-cover-1: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-1) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-1) 10%, var(--bg-cards)));
-  --book-cover-2: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-2) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-2) 10%, var(--bg-cards)));
-  --book-cover-3: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-3) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-3) 10%, var(--bg-cards)));
-  --book-cover-4: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-4) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-4) 10%, var(--bg-cards)));
-  --book-cover-5: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-5) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-5) 10%, var(--bg-cards)));
-  --book-cover-6: linear-gradient(155deg, color-mix(in srgb, var(--book-spine-6) 28%, var(--bg-cards)), color-mix(in srgb, var(--book-spine-6) 10%, var(--bg-cards)));
-
-  --book-accent-1: color-mix(in srgb, var(--accent-secondary) 70%, var(--book-spine-1) 30%);
-  --book-accent-2: color-mix(in srgb, var(--accent-secondary) 55%, var(--book-spine-2) 45%);
-  --book-accent-3: color-mix(in srgb, var(--accent-secondary) 55%, var(--book-spine-3) 45%);
-  --book-accent-4: color-mix(in srgb, var(--accent-secondary) 55%, var(--book-spine-4) 45%);
-  --book-accent-5: color-mix(in srgb, var(--accent-secondary) 55%, var(--book-spine-5) 45%);
-  --book-accent-6: var(--accent-secondary);
-
-  --book-badge-1: color-mix(in srgb, var(--book-spine-1) 26%, var(--bg-cards));
-  --book-badge-2: color-mix(in srgb, var(--book-spine-2) 26%, var(--bg-cards));
-  --book-badge-3: color-mix(in srgb, var(--book-spine-3) 26%, var(--bg-cards));
-  --book-badge-4: color-mix(in srgb, var(--book-spine-4) 26%, var(--bg-cards));
-  --book-badge-5: color-mix(in srgb, var(--book-spine-5) 26%, var(--bg-cards));
-  --book-badge-6: color-mix(in srgb, var(--book-spine-6) 26%, var(--bg-cards));
-}
 
 .files-screen select.appearance-none {
   appearance: none !important;

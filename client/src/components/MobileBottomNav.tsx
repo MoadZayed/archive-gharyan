@@ -1,5 +1,5 @@
 import { useLocation } from "wouter";
-import { Folder, User, Star, Search, GraduationCap, Upload, Library as LibraryIcon } from "lucide-react";
+import { Folder, User, Star, Search, GraduationCap, Upload, Library as LibraryIcon, Timer } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
 
 const HIDDEN_ROUTES = new Set([
@@ -14,6 +14,8 @@ const HIDDEN_ROUTES = new Set([
   "/onboarding",
   "/professor/onboarding",
   "/privacy",
+  "/terms",
+  "/contact",
   "/takedown",
 ]);
 
@@ -46,6 +48,7 @@ export default function MobileBottomNav() {
       : [
           { icon: LibraryIcon, label: "مكتبتي", path: "/library" },
           { icon: Search, label: "البحث", path: "/files" },
+          { icon: Timer, label: "مذاكرة", path: "/study-now" },
           { icon: Star, label: "المفضلة", path: "/files?tab=favorites" },
           { icon: User, label: "ملفي", path: "/profile" },
         ];

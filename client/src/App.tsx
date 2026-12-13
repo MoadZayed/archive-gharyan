@@ -49,6 +49,7 @@ const Contact = lazy(() => import("./pages/Contact"));
 const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy"));
 const Takedown = lazy(() => import("./pages/Takedown"));
 const Courses = lazy(() => import("./pages/Courses"));
+const StudyNow = lazy(() => import("./pages/StudyNow"));
 const NotFound = lazy(() => import("@/pages/NotFound"));
 const ModeratorPanel = lazy(() => import("./pages/ModeratorPanel"));
 
@@ -107,6 +108,7 @@ function Router() {
             <Route path="/terms" component={Terms} />
             <Route path="/contact" component={Contact} />
             <Route path="/takedown" component={Takedown} />
+            <Route path="/study-now" component={StudyNow} />
 
             <Route path="/onboarding">
               <ProtectedRoute>
@@ -231,9 +233,8 @@ function App() {
   }, []);
 
   useEffect(() => {
-    const dir = i18n.language === "ar" ? "rtl" : "ltr";
-    document.documentElement.dir = dir;
-    document.documentElement.lang = i18n.language;
+    document.documentElement.dir = "rtl";
+    document.documentElement.lang = "ar";
 
     // Keep browser shortcuts and context-menu available for accessibility and normal navigation.
   }, [i18n.language]);

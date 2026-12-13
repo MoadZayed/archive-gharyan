@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { useLocation } from "wouter";
-import { GraduationCap, BookOpen } from "lucide-react";
+import { GraduationCap } from "lucide-react";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
-import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import PublicHeader from "@/components/PublicHeader";
+import Footer from "@/components/Footer";
 
 export default function RoleSelector() {
   const [, navigate] = useLocation();
@@ -24,24 +25,17 @@ export default function RoleSelector() {
 
   return (
     <div 
-      className="min-h-screen flex flex-col items-center justify-center relative overflow-hidden"
+      className="min-h-screen flex flex-col relative overflow-x-hidden"
       style={{ backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }}
       dir="rtl"
     >
-      <div className="three-background-fallback" />
+      <PublicHeader />
 
-      <div className="fixed left-4 z-[100]" style={{ top: 'calc(16px + var(--sat))' }}>
-        <ThemeToggle />
+      <div className="flex-1 flex flex-col items-center justify-center py-12 px-4">
+      <div className="relative z-10 text-center mb-10">
+        <h1 className="text-4xl md:text-5xl font-black mb-3">من أنت؟</h1>
+        <p className="text-muted-foreground text-base md:text-lg font-bold">يرجى تحديد دورك في المنصة للبدء</p>
       </div>
-
-      <motion.div 
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="relative z-10 text-center mb-12"
-      >
-        <h1 className="text-4xl md:text-5xl font-black mb-4 dark:text-white">من أنت؟</h1>
-        <p className="text-muted-foreground text-lg font-bold">يرجى تحديد دورك في المنصة للبدء</p>
-      </motion.div>
 
       <div className="relative z-10 flex flex-col md:flex-row gap-6 md:gap-8 px-4 w-full max-w-4xl justify-center items-center perspective-1000">
         <motion.button
@@ -76,6 +70,9 @@ export default function RoleSelector() {
           <div className="absolute inset-0 rounded-3xl bg-blue-500/5 opacity-0 group-hover:opacity-100 transition-opacity" />
         </motion.button>
       </div>
+      </div>
+
+      <Footer />
     </div>
   );
 }
