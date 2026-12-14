@@ -20,6 +20,7 @@ import {
   Timer,
 } from "lucide-react";
 import { useDataSaver } from "@/contexts/DataSaverContext";
+import { usePomodoro } from "@/contexts/PomodoroContext";
 import { toast } from "sonner";
 import {
   Tooltip,
@@ -40,6 +41,7 @@ import { formatArabicError } from "@/lib/utils";
 export default function Navbar() {
   const { user, logout, login } = useAuth();
   const { dataSaverEnabled, toggleDataSaver } = useDataSaver();
+  const { running: pomoRunning, mm: pomoMm, ss: pomoSs, dockOpen, setDockOpen } = usePomodoro();
   const [location, navigate] = useLocation();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
@@ -110,6 +112,34 @@ export default function Navbar() {
         </nav>
 
         <div className="flex items-center gap-2.5 lg:gap-4">
+          {location !== "/study-now" && !user.isAdmin && user.role !== "professor" && (
+            <button
+              type="button"
+              onClick={() => setDockOpen(!dockOpen)}
+              aria-pressed={dockOpen || pomoRunning}
+              title="مؤقت بومودورو داخل المنصة"
+              className="hidden sm:inline-flex items-center gap-1.5 h-11 px-3.5 rounded-full border text-xs font-black transition-colors"
+              style={
+                pomoRunning
+                  ? {
+                      background: "var(--button-gradient)",
+                      borderColor: "transparent",
+                      color: "#ffffff",
+                    }
+                  : {
+                      backgroundColor: "var(--glass-white)",
+                      borderColor: "var(--border-color)",
+                      color: "var(--text-primary)",
+                    }
+              }
+            >
+              <Timer size={15} className={pomoRunning ? "text-white" : "text-[var(--accent-primary)]"} />
+              <span dir="ltr" className="tabular-nums">
+                {pomoMm}:{pomoSs}
+              </span>
+            </button>
+          )}
+
           <ThemeToggle />
 
           {isVerified ? (

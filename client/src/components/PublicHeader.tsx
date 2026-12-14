@@ -59,7 +59,7 @@ export default function PublicHeader({ onCatalogClick }: PublicHeaderProps) {
         <div className="flex items-center gap-3 min-w-0">
           <Logo className="scale-95 sm:scale-100 origin-right" />
           <span
-            className="hidden xl:inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold border"
+            className="hidden 2xl:inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold border"
             style={{
               backgroundColor: "var(--bg-secondary)",
               borderColor: "var(--border-color)",

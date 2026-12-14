@@ -8,6 +8,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { DataSaverProvider } from "./contexts/DataSaverContext";
+import { PomodoroProvider } from "./contexts/PomodoroContext";
+import InPlatformPomodoroDock from "./components/study/InPlatformPomodoroDock";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { useAuth } from "./_core/hooks/useAuth";
 import {
@@ -244,29 +246,32 @@ function App() {
       <MotionProvider>
         <ThemeProvider>
           <DataSaverProvider>
-            <TooltipProvider>
-            <AnimatePresence>
-              {!isOnline && (
-                <m.div
-                  key="offline-banner"
-                  initial="hidden"
-                  animate="visible"
-                  exit="exit"
-                  variants={notificationVariants}
-                  role="status"
-                  aria-live="polite"
-                  className="fixed top-0 left-0 right-0 z-[9999] bg-red-600 text-white text-center py-2.5 px-4 pt-[calc(0.5rem+var(--safe-top))] text-base font-bold shadow-lg"
-                >
-                  لا يوجد اتصال بالإنترنت — بعض الميزات غير متاحة حالياً
-                </m.div>
-              )}
-            </AnimatePresence>
-            <ServerWakeupBanner />
-            <Toaster />
-            <AppContent />
-              <MobileBottomNav />
-              <WhatsAppButton />
-            </TooltipProvider>
+            <PomodoroProvider>
+              <TooltipProvider>
+              <AnimatePresence>
+                {!isOnline && (
+                  <m.div
+                    key="offline-banner"
+                    initial="hidden"
+                    animate="visible"
+                    exit="exit"
+                    variants={notificationVariants}
+                    role="status"
+                    aria-live="polite"
+                    className="fixed top-0 left-0 right-0 z-[9999] bg-red-600 text-white text-center py-2.5 px-4 pt-[calc(0.5rem+var(--safe-top))] text-base font-bold shadow-lg"
+                  >
+                    لا يوجد اتصال بالإنترنت — بعض الميزات غير متاحة حالياً
+                  </m.div>
+                )}
+              </AnimatePresence>
+              <ServerWakeupBanner />
+              <Toaster />
+              <AppContent />
+                <InPlatformPomodoroDock />
+                <MobileBottomNav />
+                <WhatsAppButton />
+              </TooltipProvider>
+            </PomodoroProvider>
           </DataSaverProvider>
         </ThemeProvider>
       </MotionProvider>

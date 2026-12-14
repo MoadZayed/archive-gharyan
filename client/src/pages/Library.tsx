@@ -25,6 +25,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import FilePreviewModal from "@/components/FilePreviewModal";
 import BookCoverCard from "@/components/library/BookCoverCard";
 import EditSubjectsModal from "@/components/library/EditSubjectsModal";
+import { InlineStudyFocusBar } from "@/components/study/InPlatformPomodoroDock";
 import { formatFileSizeAr } from "@shared/libraryCatalog";
 
 export default function Library() {
@@ -182,6 +183,9 @@ export default function Library() {
             </Button>
           </div>
         </section>
+
+        {/* In-Platform Pomodoro Study Bar */}
+        <InlineStudyFocusBar />
 
         {/* "تابع من حيث توقفت" Resume Card */}
         {lastViewed && (

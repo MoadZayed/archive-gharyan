@@ -26,6 +26,7 @@ import ReportFileDialog from "@/components/ReportFileDialog";
 import SubjectFileItem, {
   type SubjectContentItem,
 } from "@/components/library/SubjectFileItem";
+import { InlineStudyFocusBar } from "@/components/study/InPlatformPomodoroDock";
 import { getBookCoverCssVars } from "@shared/libraryCatalog";
 
 type SubjectTabKey = "doctor" | "summaries" | "exams" | "curriculum";
@@ -354,6 +355,16 @@ export default function SubjectPage() {
             </div>
           </div>
         </header>
+
+        {/* Embedded In-Platform Pomodoro Bar scoped to this Subject */}
+        <InlineStudyFocusBar
+          compact
+          defaultGoal={
+            subjectInfo?.name
+              ? `${subjectInfo.code ? `${subjectInfo.code} - ` : ""}${subjectInfo.name}`
+              : rawSubjectId
+          }
+        />
 
         {/* Lightweight Filters: Year & Doctor */}
         {((contentQuery.data?.availableYears.length ?? 0) > 0 ||
